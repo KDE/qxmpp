@@ -23,6 +23,8 @@
 #include "Algorithms.h"
 #include "Stream.h"
 #include "StringLiterals.h"
+#include "packets/Csi.h"
+#include "packets/Starttls.h"
 
 #include <algorithm>
 #include <array>
@@ -1118,7 +1120,7 @@ namespace QXmpp::Private {
 
 HandleElementResult StarttlsManager::handleElement(const QDomElement &el)
 {
-    if (StarttlsProceed::fromDom(el)) {
+    if (isElementType<StarttlsProceed>(el)) {
         m_promise.finish();
         return Finished;
     }
