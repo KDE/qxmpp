@@ -10,8 +10,8 @@
 #include "QXmppError.h"
 #include "QXmppJid.h"
 #include "QXmppTask.h"
-
 #include "QXmppUtils_p.h"
+
 #include "StringLiterals.h"
 #include "XmlWriter.h"
 
