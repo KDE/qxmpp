@@ -89,7 +89,7 @@ static void applyDecrypted(Context &context, E2ee::Decrypted &&decrypted, const 
         return;
     }
     const auto isGroupChat = message.type() == QXmppMessage::GroupChat;
-    const auto expectedRecipient = isGroupChat ? d.conversationJid : jidOrNull(message.to()).bare();
+    const auto expectedRecipient = isGroupChat ? d.conversationJid : message.toJid().bare();
     if (!decrypted.sceTo().isNull() && decrypted.sceTo() != expectedRecipient) {
         fail(context, DecryptionState::Failed, u"The recipient of the encrypted content does not match the recipient of the message"_s);
         return;
