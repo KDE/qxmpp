@@ -368,7 +368,7 @@ bool QXmppJingleMessageInitiationManager::handleMessage(const QXmppMessage &mess
 
     // Carbon copies of messages sent by other own clients are not from the call partner, e.g. a
     // proposal to a contact would be handled as a call from the own account.
-    if (message.isCarbonForwarded() && bareJidsEqual(message.from(), client()->configuration().jidBare())) {
+    if (message.isCarbonForwarded() && bareJidsEqual(message.from(), client()->configuration().accountJid().toString())) {
         return false;
     }
 

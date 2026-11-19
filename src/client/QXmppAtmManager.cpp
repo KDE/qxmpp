@@ -7,6 +7,7 @@
 #include "QXmppCarbonManager.h"
 #include "QXmppCarbonManagerV2.h"
 #include "QXmppClient.h"
+#include "QXmppClient_p.h"
 #include "QXmppConstants_p.h"
 #include "QXmppE2eeMetadata.h"
 #include "QXmppJid_p.h"
@@ -100,7 +101,7 @@ QXmppTask<void> QXmppAtmManager::makeTrustDecisions(QString encryption, QString 
 
     const auto authenticatedKeys = retrievedKeys.value(TrustLevel::Authenticated);
     const auto manuallyDistrustedKeys = retrievedKeys.value(TrustLevel::ManuallyDistrusted);
-    const auto ownJid = client()->configuration().jidBare();
+    const auto ownJid = client()->configuration().accountJid().toString();
     const auto ownAuthenticatedKeys = authenticatedKeys.values(ownJid);
 
     // Create a key owner for the keys being authenticated or
@@ -300,7 +301,7 @@ QXmppTask<void> QXmppAtmManager::handleMessage(QXmppMessage message, std::option
     //    so the sender key is not one of that encryption.
     if (!trustMessageElement ||
         trustMessageElement->usage() != ns_atm ||
-        jidsEqual(message.from(), client()->configuration().jid()) ||
+        jidsEqual(message.from(), ownFullJid(client()).toString()) ||
         !e2eeMetadata ||
         e2eeMetadata->senderKey().isEmpty() ||
         e2eeMetadata->contentEncryption() != QXmpp::E2ee::ContentEncryption::Sce ||
@@ -320,7 +321,7 @@ QXmppTask<void> QXmppAtmManager::handleMessage(QXmppMessage message, std::option
 
     QList<QXmppTrustMessageKeyOwner> keyOwnersForPostponedTrustDecisions;
 
-    const auto ownJid = client()->configuration().jidBare();
+    const auto ownJid = client()->configuration().accountJid().toString();
     const auto isOwnTrustMessage = senderJid == ownJid;
     const auto keyOwners = trustMessageElement->keyOwners();
 

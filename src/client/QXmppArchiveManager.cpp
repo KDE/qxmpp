@@ -37,7 +37,7 @@ bool QXmppArchiveManager::handleIncomingStanza(const QDomElement &element)
     if (element.tagName() != u"iq" || element.attribute(u"type"_s) != u"result") {
         return false;
     }
-    if (const auto from = element.attribute(u"from"_s); !from.isEmpty() && !jidsEqual(from, client()->configuration().jidBare())) {
+    if (const auto from = element.attribute(u"from"_s); !from.isEmpty() && !jidsEqual(from, client()->configuration().accountJid().toString())) {
         return false;
     }
 

@@ -78,7 +78,7 @@ bool QXmppMessageReceiptManager::processMessage(const QXmppMessage &message, con
         // we check whether sender and receiver have the same bare JID.
         // Receipts of other own clients (carbon copies) refer to messages of others.
         if (!bareJidsEqual(message.from(), message.to()) &&
-            !bareJidsEqual(message.from(), client()->configuration().jidBare())) {
+            !bareJidsEqual(message.from(), client()->configuration().accountJid().toString())) {
             Q_EMIT messageDelivered(message.from(), message.receiptId());
         }
         return true;

@@ -134,7 +134,7 @@ bool QXmppBookmarkManager::handleIncomingStanza(const QDomElement &stanza)
         const auto id = stanza.attribute(u"id"_s);
         const auto from = stanza.attribute(u"from"_s);
         if (id.isEmpty() || (id != d->pendingRequestId && id != d->pendingId) ||
-            (!from.isEmpty() && !jidsEqual(from, client()->configuration().jidBare()))) {
+            (!from.isEmpty() && !jidsEqual(from, client()->configuration().accountJid().toString()))) {
             return false;
         }
 

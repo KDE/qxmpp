@@ -794,7 +794,7 @@ void tst_QXmppSasl::saslManagerNoMechanisms()
     auto &sent = test.socket.sent;
 
     QXmppConfiguration config;
-    config.setUser("marc");
+    config.setAccountJid(u"marc@example.org"_jid);
     config.setPassword("1234");
     config.setDisabledSaslMechanisms({ "SCRAM-SHA-1" });
 
@@ -839,7 +839,7 @@ void tst_QXmppSasl::saslManagerScramServerSignature()
     SaslManagerTest test;
 
     QXmppConfiguration config;
-    config.setUser("user");
+    config.setAccountJid(u"user@example.org"_jid);
     config.setPassword("pencil");
 
     auto task = test.manager.authenticate(config, { "SCRAM-SHA-1" }, false, test.loggable.get());
@@ -866,7 +866,7 @@ void tst_QXmppSasl::sasl2ManagerScramServerSignature()
         Sasl2ManagerTest test;
 
         QXmppConfiguration config;
-        config.setUser("user");
+        config.setAccountJid(u"user@example.org"_jid);
         config.setPassword("pencil");
 
         auto task = test.manager.authenticate(Sasl2::Authenticate(), config, Sasl2::StreamFeature { { "SCRAM-SHA-1" }, {}, {}, false }, true, test.loggable.get());
@@ -890,7 +890,7 @@ void tst_QXmppSasl::sasl2ManagerScramServerSignature()
 void tst_QXmppSasl::saslManagerPlainOnlyEncrypted()
 {
     QXmppConfiguration config;
-    config.setUser("marc");
+    config.setAccountJid(u"marc@example.org"_jid);
     config.setPassword("1234");
     config.setDisabledSaslMechanisms({});
 
@@ -952,7 +952,7 @@ void tst_QXmppSasl::sasl2ManagerPlain()
     auto &sent = test.socket.sent;
 
     QXmppConfiguration config;
-    config.setUser("bowman");
+    config.setAccountJid(u"bowman@example.org"_jid);
     config.setPassword("1234");
     // use PLAIN
     config.setSaslAuthMechanism("PLAIN");
@@ -990,7 +990,7 @@ void tst_QXmppSasl::sasl2ManagerFailure()
     auto &sent = test.socket.sent;
 
     QXmppConfiguration config;
-    config.setUser("bowman");
+    config.setAccountJid(u"bowman@example.org"_jid);
     config.setPassword("1234");
 
     auto task = test.manager.authenticate(
@@ -1023,7 +1023,7 @@ void tst_QXmppSasl::sasl2ManagerUnsupportedTasks()
     auto &sent = test.socket.sent;
 
     QXmppConfiguration config;
-    config.setUser("bowman");
+    config.setAccountJid(u"bowman@example.org"_jid);
     config.setPassword("1234");
 
     auto task = test.manager.authenticate(
@@ -1065,7 +1065,7 @@ void tst_QXmppSasl::sasl2Fast()
     auto &sent = test.socket.sent;
 
     QXmppConfiguration config;
-    config.setUser("bowman");
+    config.setAccountJid(u"bowman@example.org"_jid);
     config.setPassword("1234");
     config.setDisabledSaslMechanisms({});
     config.setSasl2UserAgent(QXmppSasl2UserAgent {
@@ -1141,7 +1141,7 @@ void tst_QXmppSasl::sasl2FastTokenRejected()
     auto &sent = test.socket.sent;
 
     QXmppConfiguration config;
-    config.setUser("bowman");
+    config.setAccountJid(u"bowman@example.org"_jid);
     config.setPassword("1234");
     config.setDisabledSaslMechanisms({});
     config.setSasl2UserAgent(QXmppSasl2UserAgent {
@@ -1239,7 +1239,7 @@ void tst_QXmppSasl::sasl2FastTokenRejectedNoPassword()
     auto &sent = test.socket.sent;
 
     QXmppConfiguration config;
-    config.setUser("bowman");
+    config.setAccountJid(u"bowman@example.org"_jid);
     // No password set — token-only authentication
     config.setDisabledSaslMechanisms({});
     config.setSasl2UserAgent(QXmppSasl2UserAgent {

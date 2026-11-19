@@ -4,6 +4,7 @@
 
 #include "QXmppAtmManager.h"
 #include "QXmppClient.h"
+#include "QXmppClient_p.h"
 #include "QXmppConstants_p.h"
 #include "QXmppDiscoveryManager.h"
 #include "QXmppJid_p.h"
@@ -47,7 +48,7 @@ OmemoManagerPrivate::OmemoManagerPrivate(OmemoManager *q, std::shared_ptr<OmemoS
 
 QString OmemoManagerPrivate::ownJid() const
 {
-    return jidBare(q->client()->configuration().jid());
+    return q->client()->configuration().accountJid().toString();
 }
 
 void OmemoManagerPrivate::setUpSessionLayers()
@@ -591,7 +592,7 @@ void OmemoManagerPrivate::removeExpiredDevices()
 
 QString OmemoManagerPrivate::ownFullJid() const
 {
-    return q->client()->configuration().jid();
+    return QXmpp::Private::ownFullJid(q->client()).toString();
 }
 
 // The IDs of the devices of the JID listed in its device list of the version, sorted. For the own

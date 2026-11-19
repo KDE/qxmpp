@@ -1096,7 +1096,7 @@ void QXmppDiscoveryManager::onRegistered(QXmppClient *client)
         if (newStream) {
             using enum QXmppDiscoInfoWatch::State;
             Qt::beginPropertyUpdateGroup();
-            if (d->discoveredServicesDomain != client->configuration().domain()) {
+            if (d->discoveredServicesDomain != client->configuration().accountJid().domain().toString()) {
                 // services of the previous account are not shown as stale services
                 d->discoveredServices.clear();
                 d->setServicesState(Unknown);
@@ -1581,7 +1581,8 @@ QString QXmppDiscoveryManagerPrivate::resolveJid(const QXmppDiscoInfoWatch::Data
         return data.key.jid;
     }
     if (auto *client = q->client()) {
-        return data.key.target == Server ? client->configuration().domain() : client->configuration().jidBare();
+        const auto &accountJid = client->configuration().accountJid();
+        return data.key.target == Server ? accountJid.domain().toString() : accountJid.toString();
     }
     return {};
 }
@@ -1737,7 +1738,7 @@ void QXmppDiscoveryManagerPrivate::discoverServices()
         Qt::endPropertyUpdateGroup();
     }
 
-    q->items(q->client()->configuration().domain(), {}, cachePolicy).then(q, [this, generation, cachePolicy](auto &&result) {
+    q->items(q->client()->configuration().accountJid().domain().toString(), {}, cachePolicy).then(q, [this, generation, cachePolicy](auto &&result) {
         if (generation != discoveryGeneration) {
             return;
         }
@@ -1747,7 +1748,7 @@ void QXmppDiscoveryManagerPrivate::discoverServices()
                 discoveryRunning = false;
                 servicesRefreshRequested = false;
                 discoveredServices.clear();
-                discoveredServicesDomain = q->client()->configuration().domain();
+                discoveredServicesDomain = q->client()->configuration().accountJid().domain().toString();
                 setServicesState(Error);
                 for (const auto &data : lockServicesWatches()) {
                     updateServices(*data);
@@ -1834,7 +1835,7 @@ void QXmppDiscoveryManagerPrivate::finishDiscovery(uint64_t generation)
     discoveryRunning = false;
     servicesRefreshRequested = false;
     discoveredServices = std::exchange(pendingServices, {});
-    discoveredServicesDomain = q->client()->configuration().domain();
+    discoveredServicesDomain = q->client()->configuration().accountJid().domain().toString();
 
     Qt::beginPropertyUpdateGroup();
     setServicesState(QXmppDiscoInfoWatch::State::Loaded);

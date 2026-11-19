@@ -5,6 +5,7 @@
 #ifndef FAKEPUBSUBSERVICE_H
 #define FAKEPUBSUBSERVICE_H
 
+#include "QXmppClient_p.h"
 #include "QXmppJid_p.h"
 
 #include "StringLiterals.h"
@@ -195,7 +196,7 @@ private:
         m_current = &client;
         const auto id = iq.attribute(u"id"_s);
         // like a server, the canonical form of the JID is used
-        const auto jid = QXmpp::Private::jidBare(iq.attribute(u"to"_s, client.configuration().jidBare()));
+        const auto jid = QXmpp::Private::jidBare(iq.attribute(u"to"_s, client.configuration().accountJid().toString()));
         m_requestCounts[request.tagName()]++;
         m_nodeRequestCounts[{ request.tagName(), nodeName }]++;
 
@@ -312,7 +313,7 @@ private:
             return;
         }
         for (auto *client : std::as_const(m_clients)) {
-            client->inject(u"<message from='"_s + jid + u"' to='"_s + client->configuration().jid() +
+            client->inject(u"<message from='"_s + jid + u"' to='"_s + QXmpp::Private::ownFullJid(client).toString() +
                            u"' type='headline'><event xmlns='http://jabber.org/protocol/pubsub#event'>"_s + event + u"</event></message>"_s);
         }
     }

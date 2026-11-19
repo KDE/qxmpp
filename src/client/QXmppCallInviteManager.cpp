@@ -5,6 +5,7 @@
 #include "QXmppCallInviteManager.h"
 
 #include "QXmppClient.h"
+#include "QXmppClient_p.h"
 #include "QXmppConstants_p.h"
 #include "QXmppDiscoveryManager.h"
 #include "QXmppJid_p.h"
@@ -267,7 +268,7 @@ bool QXmppCallInviteManager::handleMessage(const QXmppMessage &message)
 
     // Carbon copies of messages sent by other own clients are not from the call partner, e.g. an
     // invite to a contact would be handled as an invite from the own account.
-    if (message.isCarbonForwarded() && bareJidsEqual(message.from(), client()->configuration().jidBare())) {
+    if (message.isCarbonForwarded() && bareJidsEqual(message.from(), client()->configuration().accountJid().toString())) {
         return false;
     }
 
@@ -276,7 +277,7 @@ bool QXmppCallInviteManager::handleMessage(const QXmppMessage &message)
         // The sender is the call partner. The JID of the Jingle element is only the address for
         // the Jingle session and set by the sender, so it must not identify the call partner.
         // Messages without 'from' are sent by the server on behalf of the own account.
-        const auto senderJid = message.from().isEmpty() ? client()->configuration().jidBare() : message.from();
+        const auto senderJid = message.from().isEmpty() ? client()->configuration().accountJid().toString() : message.from();
         if (senderJid.isEmpty()) {
             return false;
         }
