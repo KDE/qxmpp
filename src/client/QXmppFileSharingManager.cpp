@@ -13,6 +13,7 @@
 #include "QXmppE2eeMetadata.h"
 #include "QXmppEncryptedFileSource.h"
 #include "QXmppFallback.h"
+#include "QXmppFileEncryption.h"
 #include "QXmppFileMetadata.h"
 #include "QXmppFileShare.h"
 #include "QXmppHashing_p.h"
@@ -1523,9 +1524,15 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
             download->reportFinished(Cancelled());
             return;
         }
-        if (std::holds_alternative<QXmppError>(result)) {
-            download->reportFinished(std::get<QXmppError>(std::move(result)));
-            return;
+        // Files encrypted with AES-GCM do not need to end with the authentication tag if a hash of the
+        // file is known (XEP-0448).
+        std::optional<QXmppError> unauthenticatedError;
+        if (auto *error = std::get_if<QXmppError>(&result)) {
+            if (filePath.isEmpty() || !error->holdsType<Encryption::UnauthenticatedDataError>()) {
+                download->reportFinished(std::move(*error));
+                return;
+            }
+            unauthenticatedError = std::move(*error);
         }
 
         // try to do hash verification
@@ -1546,13 +1553,17 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
             transform<std::vector<QXmppHash>>(download->d->hashes, [](auto hash) { return hash; }));
 
         auto *watcher = new QFutureWatcher<HashVerificationResultPtr>(this);
-        connect(watcher, &QFutureWatcherBase::finished, this, [watcher, download]() {
+        connect(watcher, &QFutureWatcherBase::finished, this, [watcher, download, unauthenticatedError]() {
             watcher->deleteLater();
             if (watcher->isCanceled()) {
                 download->reportFinished(Cancelled());
                 return;
             }
             const auto hashResult = watcher->result();
+            if (unauthenticatedError && !std::holds_alternative<HashVerificationResult::Verified>(hashResult->result)) {
+                download->reportFinished(*unauthenticatedError);
+                return;
+            }
             auto convert = overloaded {
                 [](HashVerificationResult::NoStrongHashes) {
                     return QXmppFileDownload::Downloaded {

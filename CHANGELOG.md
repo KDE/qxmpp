@@ -122,6 +122,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - Add `QXmpp::Messages::Context::isContentEncrypted()` (@lnj, !875)
  - FileSharingManager: Add the hook `QXmpp::FileSharing::GenerateMetadata` for generating e.g. thumbnails of sent files; deprecate `setMetadataGenerator()` (@lnj, !875)
  - Add the header `QXmppKioMetadata.h` with `QXmpp::FileSharing::addKioMetadataGenerator()` to generate thumbnails via KIO, QXmpp itself does not depend on KIO (@lnj, !875)
+ - EncryptedFileSharingProvider: Add `setCipher()` to choose the cipher of uploaded files (@lnj, !873)
 
 Breaking changes:
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)
@@ -155,6 +156,7 @@ Breaking changes:
  - HttpUploadManager: Add `watchServices()`; deprecate `services()`, `servicesChanged()`, `support()` and `supportChanged()`; uploads wait for a running service discovery (@lnj, !881)
  - MixManager: Add `watchServices()`; deprecate `services()` and `servicesChanged()` (@lnj, !881)
  - MucManagerV2: Add `watchServices()`; deprecate `mucServices()`, `mucServiceInfos()` and `mucServicesLoaded()` (@lnj, !881)
+ - EncryptedFileSharingProvider: Files are encrypted with AES-256-GCM instead of AES-256-CBC by default; the authentication tag is appended to files encrypted with AES-GCM (recommended by XEP-0448); when downloading them, a valid tag or a matching strong hash is required. Older versions of QXmpp do not remove the tag and report a wrong checksum (@lnj, !873)
 
 QXmpp 1.17.2 (November 9, 2026)
 -------------------------------
