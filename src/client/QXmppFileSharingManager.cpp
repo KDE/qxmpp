@@ -13,6 +13,7 @@
 #include "QXmppE2eeMetadata.h"
 #include "QXmppEncryptedFileSource.h"
 #include "QXmppFallback.h"
+#include "QXmppFileEncryption.h"
 #include "QXmppFileMetadata.h"
 #include "QXmppFileShare.h"
 #include "QXmppFileSharingManager_p.h"
@@ -111,6 +112,9 @@ static FileSharing::TransferError::Type transferErrorType(const QXmppError &erro
     }
     if (error.holdsType<TimeoutError>()) {
         return Type::ConnectionFailed;
+    }
+    if (error.holdsType<Encryption::UnauthenticatedDataError>()) {
+        return Type::IntegrityError;
     }
     if (error.isFileError()) {
         return Type::FileError;
@@ -3328,9 +3332,15 @@ std::shared_ptr<QXmppFileDownload> QXmpp::Private::FileSharingManagerImpl::start
             finish(Cancelled());
             return;
         }
+        // Files encrypted with AES-GCM do not need to end with the authentication tag if a hash of the
+        // file is known (XEP-0448).
+        std::optional<QXmppError> unauthenticatedError;
         if (auto *error = std::get_if<QXmppError>(&result)) {
-            finish(std::move(*error));
-            return;
+            if (!verification->digest || !error->holdsType<Encryption::UnauthenticatedDataError>()) {
+                finish(std::move(*error));
+                return;
+            }
+            unauthenticatedError = std::move(*error);
         }
         if (verification->remaining && *verification->remaining > 0) {
             finish(transferError(u"The file is smaller than its specified size."_s, FileSharing::TransferError::Type::IntegrityError));
@@ -3341,7 +3351,7 @@ std::shared_ptr<QXmppFileDownload> QXmpp::Private::FileSharingManagerImpl::start
             return;
         }
         if (verification->digest->result() != verification->expectedHash) {
-            finish(transferError(u"Checksum does not match"_s, FileSharing::TransferError::Type::IntegrityError));
+            finish(unauthenticatedError ? std::move(*unauthenticatedError) : transferError(u"Checksum does not match"_s, FileSharing::TransferError::Type::IntegrityError));
             return;
         }
         finish(QXmppFileDownload::Downloaded { QXmppFileDownload::HashVerified });
@@ -3397,13 +3407,18 @@ void QXmpp::Private::FileSharingManagerImpl::downloadNextSource(QXmppFileSharing
     // also the incomplete file, e.g. if it is left after a crash; the mark is kept when renaming it
     markAsDownloaded(data->partialFilePath);
 
+    const auto nextSource = sources.takeFirst();
+    // AES-GCM authenticates the data, downloads without a valid authentication tag fail unless
+    // the hash is verified
+    const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&nextSource);
+    const bool authenticated = encryptedSource && (encryptedSource->cipher() == Aes128GcmNoPad || encryptedSource->cipher() == Aes256GcmNoPad);
     QXmppFileShare source;
     source.setMetadata(fileShare.metadata());
-    source.addSource(sources.takeFirst());
+    source.addSource(nextSource);
     auto transfer = startDownload(manager, source, std::move(output));
 
     std::weak_ptr<QXmppFileDownload> weakTransfer = transfer;
-    auto onFinished = [manager, data, weakTransfer, fileShare, sources]() {
+    auto onFinished = [manager, data, weakTransfer, fileShare, sources, authenticated]() {
         const auto transfer = weakTransfer.lock();
         data->cancelTransfer = {};
         if (data->cancelled) {
@@ -3413,7 +3428,12 @@ void QXmpp::Private::FileSharingManagerImpl::downloadNextSource(QXmppFileSharing
         const auto result = transfer->result();
         if (auto *downloaded = std::get_if<QXmppFileDownload::Downloaded>(&result)) {
             if (auto filePath = moveToUniqueName(data->partialFilePath, data->directory, data->fileName)) {
-                const auto integrity = downloaded->hashVerificationResult == QXmppFileDownload::HashVerified ? FileSharing::Integrity::HashVerified : FileSharing::Integrity::Unverified;
+                auto integrity = FileSharing::Integrity::Unverified;
+                if (downloaded->hashVerificationResult == QXmppFileDownload::HashVerified) {
+                    integrity = FileSharing::Integrity::HashVerified;
+                } else if (authenticated) {
+                    integrity = FileSharing::Integrity::Authenticated;
+                }
                 data->finish(FileSharing::Downloaded { *filePath, integrity });
             } else {
                 data->finish(transferError(u"The downloaded file could not be renamed"_s, FileSharing::TransferError::Type::FileError));

@@ -136,6 +136,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - HttpFileSharingProvider: Report cancelled downloads as cancelled instead of failed (@lnj, !875)
  - HttpUploadManager, HttpFileSharingProvider: Abort downloads without progress for 20 seconds and uploads without progress for 5 minutes, unless the `QNetworkAccessManager` has a transfer timeout, and when the network changes or is lost (@lnj, !875)
  - HttpFileSharingProvider: Continue interrupted downloads where they stopped, via range requests if supported by the server, also after the network has changed or was lost (@lnj, !875)
+ - EncryptedFileSharingProvider: Add `setCipher()` to choose the cipher of uploaded files (@lnj, !873)
 
 Breaking changes:
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)
@@ -169,6 +170,7 @@ Breaking changes:
  - HttpUploadManager: Add `watchServices()`; deprecate `services()`, `servicesChanged()`, `support()` and `supportChanged()`; uploads wait for a running service discovery (@lnj, !881)
  - MixManager: Add `watchServices()`; deprecate `services()` and `servicesChanged()` (@lnj, !881)
  - MucManagerV2: Add `watchServices()`; deprecate `mucServices()`, `mucServiceInfos()` and `mucServicesLoaded()` (@lnj, !881)
+ - EncryptedFileSharingProvider: Files are encrypted with AES-256-GCM instead of AES-256-CBC by default; the authentication tag is appended to files encrypted with AES-GCM (recommended by XEP-0448); when downloading them, a valid tag or a matching strong hash is required. Older versions of QXmpp do not remove the tag and report a wrong checksum (@lnj, !873)
 
 QXmpp 1.17.2 (November 9, 2026)
 -------------------------------
