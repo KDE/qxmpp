@@ -137,6 +137,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - HttpUploadManager, HttpFileSharingProvider: Abort downloads without progress for 20 seconds and uploads without progress for 5 minutes, unless the `QNetworkAccessManager` has a transfer timeout, and when the network changes or is lost (@lnj, !875)
  - HttpFileSharingProvider: Continue interrupted downloads where they stopped, via range requests if supported by the server, also after the network has changed or was lost (@lnj, !875)
  - EncryptedFileSharingProvider: Add `setCipher()` to choose the cipher of uploaded files (@lnj, !873)
+ - FileSharing: Report errors of writing decrypted files and abort the download (@lnj, !873)
 
 Breaking changes:
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)

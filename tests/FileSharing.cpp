@@ -1086,6 +1086,7 @@ private:
     Q_SLOT void paddingSize();
     Q_SLOT void deviceEncryptReadAfterEnd();
     Q_SLOT void deviceDecryptFinishTwice();
+    Q_SLOT void deviceDecryptWriteError();
     Q_SLOT void errorQueueCleared();
     Q_SLOT void gcmTag();
     Q_SLOT void gcmTagMismatch_data();
@@ -1238,6 +1239,32 @@ void tst_QXmppFileEncryption::deviceDecryptFinishTwice()
 
     QCOMPARE(decrypted, data);
     QCOMPARE(ERR_peek_error(), 0UL);
+}
+
+// Errors of writing the decrypted data, e.g. because the disk is full, are reported.
+void tst_QXmppFileEncryption::deviceDecryptWriteError()
+{
+    class FailingDevice : public QIODevice
+    {
+    public:
+        FailingDevice() { open(QIODevice::WriteOnly); }
+        qint64 readData(char *, qint64) override { return -1; }
+        qint64 writeData(const char *, qint64) override
+        {
+            setErrorString(u"No space left on device"_s);
+            return -1;
+        }
+    };
+
+    QByteArray data = "This is an example text message";
+    QByteArray key = "12345678901234567890123456789012";
+    QByteArray iv = "1234567890123456";
+    auto encrypted = process(data, Aes256CbcPkcs7, Encode, key, iv);
+
+    DecryptionDevice device(std::make_unique<FailingDevice>(), Aes256CbcPkcs7, key, iv);
+    QCOMPARE(device.write(encrypted), -1);
+    QCOMPARE(device.errorString(), u"No space left on device"_s);
+    QCOMPARE(device.finish(), DecryptionDevice::Failure);
 }
 
 void tst_QXmppFileEncryption::errorQueueCleared()
