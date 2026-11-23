@@ -123,8 +123,10 @@ QXmpp 1.18.0 (UNRELEASED)
  - FileSharingManager: Add the hook `QXmpp::FileSharing::GenerateMetadata` for generating e.g. thumbnails of sent files; deprecate `setMetadataGenerator()` (@lnj, !875)
  - Add the header `QXmppKioMetadata.h` with `QXmpp::FileSharing::addKioMetadataGenerator()` to generate thumbnails via KIO, QXmpp itself does not depend on KIO (@lnj, !875)
  - EncryptedFileSharingProvider: Add `setCipher()` to choose the cipher of uploaded files (@lnj, !873)
+ - FileSharingManager: Cut off additional bytes of decrypted files using the size in the metadata, as required by XEP-0448; downloads much larger than that size are aborted (@lnj, !873)
  - FileSharing: Report errors of writing decrypted files and abort the download (@lnj, !873)
  - EncryptedFileSharingProvider: Fix crashes with received files with too short keys or IVs or without sources (@lnj, !873)
+ - FileMetadata: Fix parsing invalid sizes and, on platforms with 32-bit `long`, sizes of 4 GiB or more (@lnj, !873)
  - Implement XEP-0454: OMEMO Media Sharing: `QXmppFileSharingManager` replaces the fallback body of messages with files encrypted with AES-256-GCM (shared files or attached sources) by an `aesgcm://` URL and a JPEG thumbnail for recipients of OMEMO 0, `sendFiles()` sends texts and several files in separate messages to them; such bodies of received OMEMO 0 messages are parsed into `QXmppMessage::sharedFiles()` with a fallback marker for the body (@lnj, !873)
 
 Breaking changes:
