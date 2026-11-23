@@ -190,6 +190,11 @@ Run by:
 \li QXmppClient
 \endlist
 
+Handlers are added by:
+\list
+\li QXmppFileSharingManager
+\endlist
+
 //! [QXmpp::Messages::PrepareBodyOnly]
 
 //! [QXmpp::Messages::Received]
@@ -447,6 +452,7 @@ Adds handlers to the hooks:
 Adds handlers to the hooks:
 \list
 \li QXmpp::Mam::MessageReceived
+\li QXmpp::Messages::PrepareBodyOnly
 \li QXmpp::Messages::Received
 \endlist
 
