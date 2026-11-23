@@ -682,6 +682,13 @@ published, it is shown next to the implemented version.
     \li 1.5
     \li
 \row
+    \li \target xep-0454
+        \xep{0454}{OMEMO Media sharing}
+    \li 0.1.0
+    \li complete
+    \li 1.18
+    \li
+\row
     \li \target xep-0461
         \xep{0461}{Message Replies}
     \li 0.2.0 (latest: 0.2.1)
