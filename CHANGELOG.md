@@ -123,6 +123,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - FileSharingManager: Add the hook `QXmpp::FileSharing::GenerateMetadata` for generating e.g. thumbnails of sent files; deprecate `setMetadataGenerator()` (@lnj, !875)
  - Add the header `QXmppKioMetadata.h` with `QXmpp::FileSharing::addKioMetadataGenerator()` to generate thumbnails via KIO, QXmpp itself does not depend on KIO (@lnj, !875)
  - EncryptedFileSharingProvider: Add `setCipher()` to choose the cipher of uploaded files (@lnj, !873)
+ - FileSharing: Report errors of writing decrypted files and abort the download (@lnj, !873)
 
 Breaking changes:
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)
