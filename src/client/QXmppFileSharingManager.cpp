@@ -357,6 +357,51 @@ private:
     std::shared_ptr<DownloadVerification> m_verification;
 };
 
+// Writes only the first bytes to the output and discards the rest. Fails if there are far more bytes
+// than expected, so e.g. a server can't cause endless downloads. Some are allowed, since files may be
+// padded to hide their size.
+class TruncatingDevice : public QIODevice
+{
+public:
+    TruncatingDevice(std::unique_ptr<QIODevice> output, quint64 size, std::shared_ptr<bool> sizeExceeded)
+        : m_output(std::move(output)), m_remaining(size), m_allowedExcess(std::max(size / 10, MIN_ALLOWED_EXCESS)), m_sizeExceeded(std::move(sizeExceeded))
+    {
+        setOpenMode(m_output->openMode());
+    }
+
+    void close() override
+    {
+        QIODevice::close();
+        m_output->close();
+    }
+    qint64 readData(char *, qint64) override { return -1; }
+    qint64 writeData(const char *data, qint64 len) override
+    {
+        const auto writtenLen = qint64(std::min(quint64(len), m_remaining));
+        const auto excess = quint64(len - writtenLen);
+        if (excess > m_allowedExcess) {
+            *m_sizeExceeded = true;
+            setErrorString(u"The file is much larger than its specified size."_s);
+            return -1;
+        }
+        if (writtenLen > 0 && m_output->write(data, writtenLen) != writtenLen) {
+            setErrorString(m_output->errorString());
+            return -1;
+        }
+        m_remaining -= quint64(writtenLen);
+        m_allowedExcess -= excess;
+        return len;
+    }
+
+private:
+    static constexpr quint64 MIN_ALLOWED_EXCESS = 1024 * 1024;
+
+    std::unique_ptr<QIODevice> m_output;
+    quint64 m_remaining;
+    quint64 m_allowedExcess;
+    std::shared_ptr<bool> m_sizeExceeded;
+};
+
 class QXmppFileUploadPrivate
 {
 public:
@@ -3293,6 +3338,10 @@ void QXmpp::Private::FileSharingManagerImpl::startUploading(QXmppFileSharingMana
     encryption does not authenticate the data. Downloads of unencrypted files fail if the size of
     the file differs from the one in the metadata.
 
+    Decrypted files larger than the size in the metadata of the file share are cut off
+    (\xep{0448}{Encryption for stateless file sharing}). The download fails if the additional bytes
+    are more than 10 % of the size and more than 1 MiB.
+
     Returns an object that allows to track the progress of the download.
 */
 std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
@@ -3459,7 +3508,10 @@ std::shared_ptr<QXmppFileDownload> QXmpp::Private::FileSharingManagerImpl::start
     auto onProgress = [download](quint64 received, quint64 total) {
         download->reportProgress(received, total);
     };
-    auto onFinished = [download, verification, fileToRestore](QXmppFileSharingProvider::DownloadResult result) mutable {
+    // set if the decrypted file is much larger than specified
+    auto sizeExceeded = std::make_shared<bool>(false);
+
+    auto onFinished = [download, verification, fileToRestore, sizeExceeded](QXmppFileSharingProvider::DownloadResult result) mutable {
         // reduce ref count
         download->d->providerDownload.reset();
 
@@ -3470,6 +3522,10 @@ std::shared_ptr<QXmppFileDownload> QXmpp::Private::FileSharingManagerImpl::start
             download->reportFinished(std::move(result));
         };
 
+        if (*sizeExceeded) {
+            finish(transferError(u"The file is much larger than its specified size."_s, FileSharing::TransferError::Type::IntegrityError));
+            return;
+        }
         if (verification->sizeExceeded) {
             finish(transferError(u"The file is larger than its specified size."_s, FileSharing::TransferError::Type::IntegrityError));
             return;
@@ -3514,12 +3570,19 @@ std::shared_ptr<QXmppFileDownload> QXmpp::Private::FileSharingManagerImpl::start
             hashMissing = true;
             return false;
         }
+        const auto size = fileShare.metadata().size();
+        const bool encrypted = source.type() == typeid(QXmppEncryptedFileSource);
         // The size of encrypted files may differ, e.g. by a padding.
-        if (const auto size = fileShare.metadata().size(); size && source.type() != typeid(QXmppEncryptedFileSource)) {
+        if (size && !encrypted) {
             verification->remaining = *size;
         }
+        std::unique_ptr<QIODevice> target = std::make_unique<VerifyingDevice>(std::move(output), verification);
+        // additional bytes of decrypted files must be cut off (XEP-0448), e.g. a padding
+        if (size && encrypted) {
+            target = std::make_unique<TruncatingDevice>(std::move(target), *size, sizeExceeded);
+        }
         hasProvider = true;
-        auto providerDownload = provider->downloadFile(source, std::make_unique<VerifyingDevice>(std::move(output), verification), std::move(onProgress), std::move(onFinished));
+        auto providerDownload = provider->downloadFile(source, std::move(target), std::move(onProgress), std::move(onFinished));
         if (!download->d->finished) {
             download->d->providerDownload = std::move(providerDownload);
         }
