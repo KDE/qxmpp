@@ -135,9 +135,6 @@ following programmes of the [Next Generation Internet](https://ngi.eu/) initiati
 Commission:
 
 <p>
-    <a href="https://nlnet.nl/foundation/">
-        <img alt="NLnet" src="https://nlnet.nl/logo/banner.svg" height="60">
-    </a>
     <a href="https://nlnet.nl/PET/">
         <img alt="NGI Zero PET" src="https://nlnet.nl/image/logos/NGI0PET_tag.svg" height="60">
     </a>
