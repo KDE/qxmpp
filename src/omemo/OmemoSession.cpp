@@ -540,7 +540,7 @@ std::variant<Success, QXmppError> SessionLayer::buildSession(const Address &addr
     const auto signedPreKey = decodePreKey(bundle.signedPreKey, m_version, m_context.get());
     const auto preKey = decodePreKey(bundle.preKey, m_version, m_context.get());
     if (!identityKey || !signedPreKey || !preKey) {
-        return error(u"Bundle of %1/%2 contains invalid keys"_s.arg(address.jid).arg(address.deviceId));
+        return error(u"OMEMO bundle of %1 (device %2) contains invalid keys"_s.arg(address.jid).arg(address.deviceId));
     }
 
     RefCountedPtr<session_pre_key_bundle> libBundle;
@@ -568,9 +568,9 @@ std::variant<Success, QXmppError> SessionLayer::buildSession(const Address &addr
     case SG_SUCCESS:
         return Success();
     case SG_ERR_INVALID_KEY:
-        return error(u"Signature of the signed pre key of %1/%2 is invalid"_s.arg(address.jid).arg(address.deviceId));
+        return error(u"Signed pre key of %1 (device %2) has invalid signature"_s.arg(address.jid).arg(address.deviceId));
     default:
-        return error(u"Bundle of %1/%2 could not be processed"_s.arg(address.jid).arg(address.deviceId));
+        return error(u"OMEMO bundle of %1 (device %2) could not be processed"_s.arg(address.jid).arg(address.deviceId));
     }
 }
 
@@ -590,7 +590,7 @@ std::variant<EncryptedKey, QXmppError> SessionLayer::encrypt(const Address &addr
 
     RefCountedPtr<ciphertext_message> message;
     if (session_cipher_encrypt(cipher.get(), bytes(key), size_t(key.size()), message.ptrRef()) != SG_SUCCESS) {
-        return error(u"Key could not be encrypted for %1/%2"_s.arg(address.jid).arg(address.deviceId));
+        return error(u"OMEMO key could not be encrypted for %1 (device %2)"_s.arg(address.jid).arg(address.deviceId));
     }
 
     auto *serialized = ciphertext_message_get_serialized(message.get());
@@ -620,11 +620,11 @@ std::variant<DecryptedKey, QXmppError> SessionLayer::decrypt(const Address &addr
             ? pre_key_signal_message_deserialize_omemo(message.ptrRef(), bytes(data), size_t(data.size()), address.deviceId, m_context.get())
             : pre_key_signal_message_deserialize(message.ptrRef(), bytes(data), size_t(data.size()), m_context.get());
         if (deserialized < 0) {
-            return error(u"Key exchange of %1/%2 could not be parsed"_s.arg(address.jid).arg(address.deviceId));
+            return error(u"OMEMO key exchange of %1 (device %2) could not be parsed"_s.arg(address.jid).arg(address.deviceId));
         }
         result.senderIdentityKey = serializeIdentityKey(pre_key_signal_message_get_identity_key(message.get()), m_version);
         if (!expectedIdentityKey.isEmpty() && result.senderIdentityKey != expectedIdentityKey) {
-            return error(u"Key exchange of %1/%2 uses another identity key than before"_s.arg(address.jid).arg(address.deviceId));
+            return error(u"OMEMO key exchange of %1 (device %2) uses another identity key than before"_s.arg(address.jid).arg(address.deviceId));
         }
 
         m_removedPreKeyId.reset();
@@ -636,7 +636,7 @@ std::variant<DecryptedKey, QXmppError> SessionLayer::decrypt(const Address &addr
             ? signal_message_deserialize_omemo(message.ptrRef(), bytes(data), size_t(data.size()), m_context.get())
             : signal_message_deserialize(message.ptrRef(), bytes(data), size_t(data.size()), m_context.get());
         if (deserialized < 0) {
-            return error(u"Message of %1/%2 could not be parsed"_s.arg(address.jid).arg(address.deviceId));
+            return error(u"OMEMO message of %1 (device %2) could not be parsed"_s.arg(address.jid).arg(address.deviceId));
         }
         status = session_cipher_decrypt_signal_message(cipher.get(), message.get(), nullptr, plaintext.ptrRef());
     }
@@ -646,15 +646,15 @@ std::variant<DecryptedKey, QXmppError> SessionLayer::decrypt(const Address &addr
         result.data = toSecureByteArray(signal_buffer_data(plaintext.get()), signal_buffer_len(plaintext.get()));
         return result;
     case SG_ERR_DUPLICATE_MESSAGE:
-        return error(u"Message of %1/%2 has already been decrypted"_s.arg(address.jid).arg(address.deviceId));
+        return error(u"OMEMO message of %1 (device %2) has already been decrypted"_s.arg(address.jid).arg(address.deviceId));
     case SG_ERR_NO_SESSION:
-        return error(u"No session with %1/%2"_s.arg(address.jid).arg(address.deviceId));
+        return error(u"No OMEMO session with %1 (device %2)"_s.arg(address.jid).arg(address.deviceId));
     case SG_ERR_INVALID_KEY_ID:
-        return error(u"Key exchange of %1/%2 uses an unknown pre key"_s.arg(address.jid).arg(address.deviceId));
+        return error(u"OMEMO key exchange of %1 (device %2) uses unknown pre key"_s.arg(address.jid).arg(address.deviceId));
     case SG_ERR_LEGACY_MESSAGE:
-        return error(u"Message of %1/%2 has an unsupported version"_s.arg(address.jid).arg(address.deviceId));
+        return error(u"OMEMO message of %1 (device %2) has unsupported version"_s.arg(address.jid).arg(address.deviceId));
     default:
-        return error(u"Message of %1/%2 could not be decrypted (%3)"_s.arg(address.jid).arg(address.deviceId).arg(status));
+        return error(u"OMEMO message of %1 (device %2) could not be decrypted: %3"_s.arg(address.jid).arg(address.deviceId).arg(status));
     }
 }
 

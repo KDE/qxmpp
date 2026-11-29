@@ -490,7 +490,7 @@ void OmemoManagerPrivate::storeDeviceListChanges(Version version, const QString 
     if (version == Version::Omemo2) {
         for (auto id : changes.removed) {
             if (isSticky(devices.value(id))) {
-                q->warning(u"%1/%2 has been removed from the OMEMO 2 device list, but not from the OMEMO 0 one, it is still encrypted for with OMEMO 2"_s.arg(jid, QString::number(id)));
+                q->warning(u"%1 (device %2) has been removed from OMEMO 2 device list but not from OMEMO 0 one, still encrypting for it with OMEMO 2"_s.arg(jid, QString::number(id)));
             }
         }
     }

@@ -251,13 +251,13 @@ QXmppTask<PreparedSession> OmemoManagerPrivate::prepareSession(Version version, 
 
     auto result = co_await requestBundle(version, jid, deviceId).withContext(q);
     if (auto *error = std::get_if<QXmppError>(&result)) {
-        q->warning(u"Could not fetch the bundle of %1/%2: %3"_s.arg(jid, QString::number(deviceId), error->description));
+        q->warning(u"Could not fetch OMEMO bundle of %1 (device %2): %3"_s.arg(jid, QString::number(deviceId), error->description));
         co_return PreparedSession { TrustLevel::Undecided, SkipReason::NoSession };
     }
     const auto &bundle = std::get<Pep::PublicBundle>(result);
     // Checked before the key is stored, so the device has no key without a usable bundle.
     if (!versions.at(version).sessions->isSignedPreKeyValid(bundle.identityKey, bundle.signedPreKey, bundle.signedPreKeySignature)) {
-        q->warning(u"The bundle of %1/%2 has an invalid signature"_s.arg(jid, QString::number(deviceId)));
+        q->warning(u"OMEMO bundle of %1 (device %2) has invalid signature"_s.arg(jid, QString::number(deviceId)));
         co_return PreparedSession { TrustLevel::Undecided, SkipReason::NoSession };
     }
 
@@ -267,7 +267,7 @@ QXmppTask<PreparedSession> OmemoManagerPrivate::prepareSession(Version version, 
         co_return PreparedSession { TrustLevel::Undecided, SkipReason::NoSession };
     }
     if (!device->keyId.isEmpty() && device->keyId != bundle.identityKey) {
-        q->warning(u"The bundle of %1/%2 has another identity key than before"_s.arg(jid, QString::number(deviceId)));
+        q->warning(u"OMEMO bundle of %1 (device %2) has another identity key than before"_s.arg(jid, QString::number(deviceId)));
         co_return PreparedSession { TrustLevel::Undecided, SkipReason::NoSession };
     }
     const auto trust = co_await trustLevel(version, jid, bundle.identityKey).withContext(q);
@@ -293,7 +293,7 @@ QXmppTask<PreparedSession> OmemoManagerPrivate::prepareSession(Version version, 
         co_return PreparedSession { trust };
     }
     if (bundle.preKeys.isEmpty()) {
-        q->warning(u"The bundle of %1/%2 contains no pre keys"_s.arg(jid, QString::number(deviceId)));
+        q->warning(u"OMEMO bundle of %1 (device %2) contains no pre keys"_s.arg(jid, QString::number(deviceId)));
         co_return PreparedSession { trust, SkipReason::NoSession };
     }
     const auto preKeyIds = bundle.preKeys.keys();
@@ -306,7 +306,7 @@ QXmppTask<PreparedSession> OmemoManagerPrivate::prepareSession(Version version, 
                                          preKeyId,
                                          bundle.preKeys.value(preKeyId) });
     if (auto *error = std::get_if<QXmppError>(&built)) {
-        q->warning(u"Could not build a session with %1/%2: %3"_s.arg(jid, QString::number(deviceId), error->description));
+        q->warning(u"Could not build OMEMO session with %1 (device %2): %3"_s.arg(jid, QString::number(deviceId), error->description));
         co_return PreparedSession { trust, SkipReason::NoSession };
     }
     co_return PreparedSession { trust };
@@ -476,7 +476,7 @@ QList<Envelope> OmemoManagerPrivate::encryptKey(Version version, const QList<Rec
         });
         if (auto *error = std::get_if<QXmppError>(&encrypted)) {
             storeDevices(version, changed);
-            q->warning(u"Could not encrypt for %1/%2: %3"_s.arg(jid, QString::number(deviceId), error->description));
+            q->warning(u"Could not encrypt with OMEMO for %1 (device %2): %3"_s.arg(jid, QString::number(deviceId), error->description));
             info.skippedDevices.append({ publicDevice(version, jid, deviceId, trustLevel), SkipReason::NoSession });
             continue;
         }
@@ -510,10 +510,10 @@ QXmppTask<Result<DecryptedEnvelope>> OmemoManagerPrivate::decryptKey(Version ver
     if (!isKeyExchange && !sessions.hasSession(address)) {
         // The other device sends key exchanges until it receives a message from this device.
         if (!isKnownJid(jid)) {
-            co_return QXmppError { u"There is no session with %1/%2"_s.arg(jid, QString::number(deviceId)), {} };
+            co_return QXmppError { u"No OMEMO session with %1 (device %2)"_s.arg(jid, QString::number(deviceId)), {} };
         }
         buildSessionAndSendEmptyMessage(version, jid, deviceId);
-        co_return QXmppError { u"There is no session with %1/%2, a new one is built"_s.arg(jid, QString::number(deviceId)), {} };
+        co_return QXmppError { u"No OMEMO session with %1 (device %2), building new one"_s.arg(jid, QString::number(deviceId)), {} };
     }
 
     // The key of a device does not change, like in prepareSession().
@@ -598,7 +598,7 @@ void OmemoManagerPrivate::sendEmptyMessage(Version version, const QString &jid, 
     } else {
         auto encrypted = PayloadCipher::encrypt(version, {});
         if (auto *error = std::get_if<QXmppError>(&encrypted)) {
-            q->warning(u"Could not create an empty message for %1/%2: %3"_s.arg(jid, QString::number(deviceId), error->description));
+            q->warning(u"Could not create empty OMEMO message for %1 (device %2): %3"_s.arg(jid, QString::number(deviceId), error->description));
             return;
         }
         keyMaterial = std::move(std::get<PayloadCipher::Encrypted>(encrypted).keyMaterial);
@@ -607,7 +607,7 @@ void OmemoManagerPrivate::sendEmptyMessage(Version version, const QString &jid, 
 
     auto key = versions.at(version).sessions->encrypt({ jid, deviceId }, keyMaterial);
     if (auto *error = std::get_if<QXmppError>(&key)) {
-        q->warning(u"Could not create an empty message for %1/%2: %3"_s.arg(jid, QString::number(deviceId), error->description));
+        q->warning(u"Could not create empty OMEMO message for %1 (device %2): %3"_s.arg(jid, QString::number(deviceId), error->description));
         return;
     }
     const auto &envelope = std::get<EncryptedKey>(key);
@@ -1003,7 +1003,7 @@ QXmppTask<E2ee::DecryptResult> OmemoManagerPrivate::decryptMessage0(E2ee::Decryp
     }
 
     if (isEnabled(Version::Omemo2) && !request.message().extensions().get<QXmppOmemoElement>() && usesOmemo2(request.senderJid(), element->senderDeviceId)) {
-        q->warning(u"Received a message encrypted only with OMEMO 0 from %1/%2, which uses OMEMO 2"_s.arg(request.senderJid(), QString::number(element->senderDeviceId)));
+        q->warning(u"Received message encrypted only with OMEMO 0 from %1 (device %2), which uses OMEMO 2"_s.arg(request.senderJid(), QString::number(element->senderDeviceId)));
     }
 
     // The envelopes are not grouped by JID, the device ID identifies the recipient.
