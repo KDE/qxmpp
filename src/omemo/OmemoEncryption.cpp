@@ -1002,14 +1002,16 @@ QXmppTask<E2ee::DecryptResult> OmemoManagerPrivate::decryptMessage0(E2ee::Decryp
         co_return QXmppError { u"The message contains no OMEMO element"_s, {} };
     }
 
-    if (isEnabled(Version::Omemo2) && !request.message().extensions().get<QXmppOmemoElement>() && usesOmemo2(request.senderJid(), element->senderDeviceId)) {
-        q->warning(u"Received message encrypted only with OMEMO 0 from %1 (device %2), which uses OMEMO 2"_s.arg(request.senderJid(), QString::number(element->senderDeviceId)));
-    }
-
     // The envelopes are not grouped by JID, the device ID identifies the recipient.
     const auto envelope = std::ranges::find(element->envelopes, device.deviceId, &Omemo0::Envelope::recipientDeviceId);
     if (envelope == element->envelopes.end()) {
         co_return E2ee::NoEnvelope { .sentByThisDevice = isSentByThisDevice(request.senderJid(), element->senderDeviceId) };
+    }
+
+    // Checked only for messages encrypted for this device, since a message for other devices (e.g.,
+    // sent before this device existed) is encrypted only with OMEMO 0 if all of them use OMEMO 0.
+    if (isEnabled(Version::Omemo2) && !request.message().extensions().get<QXmppOmemoElement>() && usesOmemo2(request.senderJid(), element->senderDeviceId)) {
+        q->warning(u"Received message encrypted only with OMEMO 0 from %1 (device %2), which uses OMEMO 2"_s.arg(request.senderJid(), QString::number(element->senderDeviceId)));
     }
 
     auto key = co_await decryptKey(Version::Omemo0, request.senderJid(), element->senderDeviceId, envelope->data, envelope->isUsedForKeyExchange, true).withContext(q);
