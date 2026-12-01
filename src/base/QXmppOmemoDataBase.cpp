@@ -90,7 +90,7 @@ void QXmppOmemoEnvelope::setData(const QByteArray &data)
 
 void QXmppOmemoEnvelope::parse(const QDomElement &element)
 {
-    m_recipientDeviceId = element.attribute(u"rid"_s).toUInt();
+    m_recipientDeviceId = parseOmemoDeviceId(element.attribute(u"rid"_s));
 
     const auto isUsedForKeyExchange = element.attribute(u"kex"_s);
     if (isUsedForKeyExchange == u"true" || isUsedForKeyExchange == u"1") {
@@ -201,7 +201,7 @@ void QXmppOmemoElement::parse(const QDomElement &element)
 {
     const auto header = element.firstChildElement(u"header"_s);
 
-    m_senderDeviceId = header.attribute(u"sid"_s).toUInt();
+    m_senderDeviceId = parseOmemoDeviceId(header.attribute(u"sid"_s));
 
     for (const auto &recipient : iterChildElements(header, u"keys")) {
         const auto recipientJid = recipient.attribute(u"jid"_s);

@@ -33,7 +33,7 @@ std::optional<Envelope> Envelope::fromDom(const QDomElement &el)
 
     const auto prekey = el.attribute(u"prekey"_s);
     return Envelope {
-        .recipientDeviceId = el.attribute(u"rid"_s).toUInt(),
+        .recipientDeviceId = parseOmemoDeviceId(el.attribute(u"rid"_s)),
         .isUsedForKeyExchange = prekey == u"true" || prekey == u"1",
         .data = std::move(*data),
     };
@@ -69,7 +69,7 @@ std::optional<Element> Element::fromDom(const QDomElement &el)
     }
 
     Element result {
-        .senderDeviceId = header.attribute(u"sid"_s).toUInt(),
+        .senderDeviceId = parseOmemoDeviceId(header.attribute(u"sid"_s)),
         .iv = std::move(*iv),
     };
 
@@ -118,7 +118,7 @@ std::optional<DeviceElement> DeviceElement::fromDom(const QDomElement &el)
     if (!isElement<DeviceElement>(el)) {
         return {};
     }
-    return DeviceElement { .id = el.attribute(u"id"_s).toUInt() };
+    return DeviceElement { .id = parseOmemoDeviceId(el.attribute(u"id"_s)) };
 }
 
 void DeviceElement::toXml(QXmlStreamWriter *writer) const

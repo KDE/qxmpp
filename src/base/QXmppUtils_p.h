@@ -106,6 +106,13 @@ inline std::optional<Int> parseInt(QStringView str)
 template<typename Int>
 inline QString serializeInt(Int value) { return QString::number(value); }
 
+// OMEMO device IDs are between 1 and 2^31 - 1 (XEP-0384), 0 if invalid
+inline uint32_t parseOmemoDeviceId(QStringView str)
+{
+    const auto id = parseInt<int32_t>(str).value_or(0);
+    return id > 0 ? uint32_t(id) : 0;
+}
+
 // Double parsing
 std::optional<double> parseDouble(QStringView str);
 std::optional<float> parseFloat(QStringView str);

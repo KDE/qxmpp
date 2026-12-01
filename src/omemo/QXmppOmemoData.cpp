@@ -100,7 +100,7 @@ void QXmppOmemoDeviceElement::setLabelSignature(const QByteArray &signature)
 
 void QXmppOmemoDeviceElement::parse(const QDomElement &element)
 {
-    m_id = element.attribute(u"id"_s).toInt();
+    m_id = parseOmemoDeviceId(element.attribute(u"id"_s));
     m_label = element.attribute(u"label"_s);
     m_labelSignature = parseBase64(element.attribute(u"labelsig"_s)).value_or(QByteArray());
 }

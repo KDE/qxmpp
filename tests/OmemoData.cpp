@@ -95,6 +95,8 @@ private:
     Q_SLOT void testIsOmemo0DeviceBundle_data();
     Q_SLOT void testIsOmemo0DeviceBundle();
     Q_SLOT void testOmemo0DeviceBundle();
+    Q_SLOT void testDeviceIds_data();
+    Q_SLOT void testDeviceIds();
 };
 
 void tst_QXmppOmemoData::testIsOmemoDeviceElement_data()
@@ -1076,6 +1078,42 @@ void tst_QXmppOmemoData::testOmemo0DeviceBundle()
         .publicPreKeys = expectedPreKeys,
     };
     serializePacket(bundle2, { xml1, xml2 });
+}
+
+void tst_QXmppOmemoData::testDeviceIds_data()
+{
+    QTest::addColumn<QString>("id");
+    QTest::addColumn<uint32_t>("parsed");
+
+    // between 1 and 2^31 - 1, 0 for invalid IDs
+    QTest::newRow("smallest") << u"1"_s << uint32_t(1);
+    QTest::newRow("largest") << u"2147483647"_s << uint32_t(2147483647);
+    QTest::newRow("zero") << u"0"_s << uint32_t(0);
+    QTest::newRow("negative") << u"-5"_s << uint32_t(0);
+    QTest::newRow("too large") << u"2147483648"_s << uint32_t(0);
+    QTest::newRow("not a number") << u"abc"_s << uint32_t(0);
+}
+
+void tst_QXmppOmemoData::testDeviceIds()
+{
+    QFETCH(QString, id);
+    QFETCH(uint32_t, parsed);
+
+    QXmppOmemoDeviceElement device;
+    device.parse(xmlToDom(u"<device id=\"%1\"/>"_s.arg(id).toUtf8()));
+    QCOMPARE(device.id(), parsed);
+
+    QXmppOmemoEnvelope envelope;
+    envelope.parse(xmlToDom(u"<key rid=\"%1\">AA==</key>"_s.arg(id).toUtf8()));
+    QCOMPARE(envelope.recipientDeviceId(), parsed);
+
+    auto omemo0Device = Omemo0::DeviceElement::fromDom(xmlToDom(u"<device xmlns=\"eu.siacs.conversations.axolotl\" id=\"%1\"/>"_s.arg(id).toUtf8()));
+    QVERIFY(omemo0Device);
+    QCOMPARE(omemo0Device->id, parsed);
+
+    auto omemo0Envelope = Omemo0::Envelope::fromDom(xmlToDom(u"<key xmlns=\"eu.siacs.conversations.axolotl\" rid=\"%1\">AA==</key>"_s.arg(id).toUtf8()));
+    QVERIFY(omemo0Envelope);
+    QCOMPARE(omemo0Envelope->recipientDeviceId, parsed);
 }
 
 QTEST_MAIN(tst_QXmppOmemoData)
