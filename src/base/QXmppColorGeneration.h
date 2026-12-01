@@ -26,11 +26,17 @@ public:
     };
 
     QXMPP_EXPORT static Rgb generateRgb(QStringView str);
+    QXMPP_EXPORT static Rgb generateRgb(QStringView str, double saturation, double lightness);
 
 #if defined(QT_GUI_LIB) || defined(QXMPP_DOC)
     static inline QColor generateColor(QStringView str)
     {
         auto rgb = generateRgb(str);
+        return QColor(rgb.red, rgb.green, rgb.blue);
+    }
+    static inline QColor generateColor(QStringView str, double saturation, double lightness)
+    {
+        auto rgb = generateRgb(str, saturation, lightness);
         return QColor(rgb.red, rgb.green, rgb.blue);
     }
 #endif

@@ -28,9 +28,21 @@ using namespace QXmpp::Private;
 */
 QXmppColorGeneration::Rgb QXmppColorGeneration::generateRgb(QStringView str)
 {
+    return generateRgb(str, 100.0, 50.0);
+}
+
+/*!
+    Generates an RGB color triple for the string \a str with the HSLuv \a saturation and
+    \a lightness (0 to 100).
+
+    \xep{0392} leaves them to the implementation. The lightness should be adapted to the
+    background, e.g. lower on light backgrounds and higher on dark ones.
+
+    \since QXmpp 1.18
+*/
+QXmppColorGeneration::Rgb QXmppColorGeneration::generateRgb(QStringView str, double saturation, double lightness)
+{
     double hue = generateColorAngle(str);
-    double saturation = 100.0;
-    double lightness = 50.0;
 
     // convert to rgb values (values are between 0.0 and 1.0)
     double red, green, blue = 0.0;
@@ -46,6 +58,18 @@ QXmppColorGeneration::Rgb QXmppColorGeneration::generateRgb(QStringView str)
 
     \note This is a header-only function and it is only available when building the application
     using QXmpp with the Qt GUI module.
+*/
+
+/*!
+    \fn QColor QXmppColorGeneration::generateColor(QStringView str, double saturation, double lightness)
+
+    Generates a QColor for the string \a str with the HSLuv \a saturation and \a lightness (0 to
+    100), see generateRgb().
+
+    \note This is a header-only function and it is only available when building the application
+    using QXmpp with the Qt GUI module.
+
+    \since QXmpp 1.18
 */
 
 double QXmpp::Private::generateColorAngle(QStringView str)

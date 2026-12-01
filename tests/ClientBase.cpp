@@ -501,6 +501,16 @@ void tst_QXmppClient::colorGeneration()
     QCOMPARE(rgb.red, quint8(0.865 * 255));
     QCOMPARE(rgb.green, 0);
     QCOMPARE(rgb.blue, quint8(0.686 * 255));
+
+    // the same hue with a custom saturation and lightness
+    QCOMPARE(QXmppColorGeneration::generateRgb(u"Romeo", 100.0, 50.0).red, rgb.red);
+    auto muted = QXmppColorGeneration::generateRgb(u"Romeo", 60.0, 40.0);
+    QVERIFY(muted.red > muted.blue);
+    QVERIFY(muted.blue > muted.green);
+    QVERIFY(muted.red < rgb.red);
+    auto grey = QXmppColorGeneration::generateRgb(u"Romeo", 0.0, 50.0);
+    QCOMPARE(grey.red, grey.green);
+    QCOMPARE(grey.green, grey.blue);
 }
 
 #if QT_GUI_LIB
