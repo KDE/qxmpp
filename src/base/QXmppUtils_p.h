@@ -9,7 +9,9 @@
 #include "QXmppGlobal.h"
 #include "QXmppXmlTags_p.h"
 
+#include <concepts>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <stdint.h>
 #include <type_traits>
@@ -45,8 +47,62 @@ QXMPP_EXPORT std::optional<QByteArray> parseBase64(const QString &);
 inline QString serializeBase64(const QByteArray &data) { return QString::fromUtf8(data.toBase64()); }
 
 // Integer parsing
+template<typename T>
+concept SupportedNumber =
+    std::same_as<T, int8_t> || std::same_as<T, uint8_t> ||
+    std::same_as<T, int16_t> || std::same_as<T, uint16_t> ||
+    std::same_as<T, int32_t> || std::same_as<T, uint32_t> ||
+    std::same_as<T, int64_t> || std::same_as<T, uint64_t> ||
+    std::same_as<T, float> || std::same_as<T, double>;
+
+template<typename Int>
+inline Int stringToInt(QStringView str, bool *ok)
+{
+    static_assert(SupportedNumber<Int>, "invalid integer type");
+
+    if constexpr (std::is_same_v<Int, int8_t>) {
+        auto result = str.toShort(ok);
+        if (*ok && result <= std::numeric_limits<int8_t>::max() && result >= std::numeric_limits<int8_t>::min()) {
+            return Int(result);
+        }
+        *ok = false;
+        return 0;
+    } else if constexpr (std::is_same_v<Int, uint8_t>) {
+        auto result = str.toUShort(ok);
+        if (*ok && result <= std::numeric_limits<int8_t>::max()) {
+            return Int(result);
+        }
+        *ok = false;
+        return 0;
+    } else if constexpr (std::is_same_v<Int, int16_t>) {
+        return str.toShort(ok);
+    } else if constexpr (std::is_same_v<Int, uint16_t>) {
+        return str.toUShort(ok);
+    } else if constexpr (std::is_same_v<Int, int32_t>) {
+        return str.toInt(ok);
+    } else if constexpr (std::is_same_v<Int, uint32_t>) {
+        return str.toUInt(ok);
+    } else if constexpr (std::is_same_v<Int, int64_t>) {
+        return str.toLongLong(ok);
+    } else if constexpr (std::is_same_v<Int, uint64_t>) {
+        return str.toULongLong(ok);
+    } else if constexpr (std::is_same_v<Int, double>) {
+        return str.toDouble(ok);
+    } else if constexpr (std::is_same_v<Int, float>) {
+        return str.toFloat(ok);
+    }
+}
+
 template<typename Int = int>
-std::optional<Int> parseInt(QStringView str);
+inline std::optional<Int> parseInt(QStringView str)
+{
+    bool ok = false;
+    if (auto result = stringToInt<Int>(str, &ok); ok) {
+        return result;
+    }
+    return {};
+}
+
 template<typename Int>
 inline QString serializeInt(Int value) { return QString::number(value); }
 
