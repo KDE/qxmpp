@@ -90,6 +90,7 @@ private:
     Q_SLOT void sendMessageEncrypted();
     Q_SLOT void sendMessageEncryptedMembersOnly();
     Q_SLOT void sendMessageEncryptedMembersError();
+    Q_SLOT void sendMessageEncryptedOpenRoomError();
     Q_SLOT void sendMessageEncryptedAnonymous();
     Q_SLOT void sendPrivateMessage();
     Q_SLOT void moderateMessage();
@@ -1577,6 +1578,37 @@ void tst_QXmppMuc::sendMessageArchiveId()
     QCOMPARE(sent.archiveId()->by, u"coven@chat.shakespeare.lit"_s);
 }
 
+// Answers the requests of the affiliation lists sent before an encrypted message.
+static void answerAffiliationLists(TestClient &test, const std::map<QString, QStringList> &lists, const QString &failing = {}, const QString &errorCondition = u"forbidden"_s)
+{
+    static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
+    static const QRegularExpression affiliationRegex(uR"(affiliation=["']([^"']+)["'])"_s);
+    QStringList requests;
+    for (int i = 0; i < 3; i++) {
+        requests << test.takePacket();
+    }
+    QStringList affiliations;
+    for (const auto &request : std::as_const(requests)) {
+        QVERIFY(request.contains(u"http://jabber.org/protocol/muc#admin"_s));
+        const auto id = idRegex.match(request).captured(1);
+        const auto affiliation = affiliationRegex.match(request).captured(1);
+        affiliations << affiliation;
+        if (affiliation == failing) {
+            test.inject(u"<iq id='"_s + id + u"' from='coven@chat.shakespeare.lit' type='error'><error type='auth'><"_s + errorCondition + u" xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
+            continue;
+        }
+        QString items;
+        if (auto itr = lists.find(affiliation); itr != lists.end()) {
+            for (const auto &jid : itr->second) {
+                items += u"<item affiliation='"_s + affiliation + u"' jid='"_s + jid + u"'/>"_s;
+            }
+        }
+        test.inject(u"<iq id='"_s + id + u"' from='coven@chat.shakespeare.lit' type='result'><query xmlns='http://jabber.org/protocol/muc#admin'>"_s + items + u"</query></iq>"_s);
+    }
+    std::ranges::sort(affiliations);
+    QCOMPARE(affiliations, (QStringList { u"admin"_s, u"member"_s, u"owner"_s }));
+}
+
 void tst_QXmppMuc::sendMessageEncrypted()
 {
     TestClient test(true);
@@ -1604,48 +1636,20 @@ void tst_QXmppMuc::sendMessageEncrypted()
     QXmppMessage message;
     message.setBody(u"Hi"_s);
     auto task = sendToRoom(test, room, std::move(message));
+    // Also in open rooms, the lists are retrieved for the members who are offline (XEP-0384). The
+    // lists that may not be retrieved are left out.
+    answerAffiliationLists(test, { { u"member"_s, { u"crone3@shakespeare.lit"_s } } }, u"admin"_s);
 
-    // encrypted for the occupants instead of the room
+    // encrypted for the occupants and members instead of the room
     auto recipients = e2ee->recipientJids;
     std::ranges::sort(recipients);
-    QCOMPARE(recipients, (QList<QXmpp::Jid> { u"crone1@shakespeare.lit"_jid, u"crone2@shakespeare.lit"_jid }));
+    QCOMPARE(recipients, (QList<QXmpp::Jid> { u"crone1@shakespeare.lit"_jid, u"crone2@shakespeare.lit"_jid, u"crone3@shakespeare.lit"_jid }));
 
     // the reflection is matched by the public origin ID
     const auto originId = sentOriginId(test);
     QVERIFY(!originId.isEmpty());
     test.injectMessage(reflection(u"thirdwitch"_s, originId));
     expectFutureVariant<QXmpp::Messages::Sent>(task);
-}
-
-// Answers the requests of the affiliation lists sent before an encrypted message.
-static void answerAffiliationLists(TestClient &test, const std::map<QString, QStringList> &lists, const QString &failing = {})
-{
-    static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
-    static const QRegularExpression affiliationRegex(uR"(affiliation=["']([^"']+)["'])"_s);
-    QStringList requests;
-    for (int i = 0; i < 3; i++) {
-        requests << test.takePacket();
-    }
-    QStringList affiliations;
-    for (const auto &request : std::as_const(requests)) {
-        QVERIFY(request.contains(u"http://jabber.org/protocol/muc#admin"_s));
-        const auto id = idRegex.match(request).captured(1);
-        const auto affiliation = affiliationRegex.match(request).captured(1);
-        affiliations << affiliation;
-        if (affiliation == failing) {
-            test.inject(u"<iq id='"_s + id + u"' from='coven@chat.shakespeare.lit' type='error'><error type='auth'><forbidden xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
-            continue;
-        }
-        QString items;
-        if (auto itr = lists.find(affiliation); itr != lists.end()) {
-            for (const auto &jid : itr->second) {
-                items += u"<item affiliation='"_s + affiliation + u"' jid='"_s + jid + u"'/>"_s;
-            }
-        }
-        test.inject(u"<iq id='"_s + id + u"' from='coven@chat.shakespeare.lit' type='result'><query xmlns='http://jabber.org/protocol/muc#admin'>"_s + items + u"</query></iq>"_s);
-    }
-    std::ranges::sort(affiliations);
-    QCOMPARE(affiliations, (QStringList { u"admin"_s, u"member"_s, u"owner"_s }));
 }
 
 static void injectOccupant(TestClient &test, const QString &nick, const QString &jid, const QString &affiliation = u"member"_s)
@@ -1736,6 +1740,38 @@ void tst_QXmppMuc::sendMessageEncryptedMembersError()
     QCOMPARE(e2ee->recipientJids, (QList<QXmpp::Jid> { u"crone1@shakespeare.lit"_jid }));
     test.injectMessage(reflection(u"thirdwitch"_s, sentOriginId(test)));
     expectFutureVariant<QXmpp::Messages::Sent>(second);
+}
+
+void tst_QXmppMuc::sendMessageEncryptedOpenRoomError()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto *e2ee = test.addNewExtension<MucTestE2eeManager>();
+    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"muc_nonanonymous"_s });
+    injectOccupant(test, u"firstwitch"_s, u"crone1@shakespeare.lit/desktop"_s);
+
+    QObject owner;
+    test.hooks(&owner).add<QXmpp::Messages::SelectEncryption>([](QXmpp::Messages::EncryptionSelection &selection) {
+        selection.setEncryption(MucTestE2eeManager::Encryption);
+    });
+
+    QXmppMessage message;
+    message.setBody(u"Hi"_s);
+    // sent to the occupants despite the error
+    auto task = sendToRoom(test, room, QXmppMessage(message));
+    answerAffiliationLists(test, { { u"member"_s, { u"crone3@shakespeare.lit"_s } } }, u"admin"_s, u"internal-server-error"_s);
+    QCOMPARE(e2ee->recipientJids, (QList<QXmpp::Jid> { u"crone1@shakespeare.lit"_jid }));
+    test.injectMessage(reflection(u"thirdwitch"_s, sentOriginId(test)));
+    expectFutureVariant<QXmpp::Messages::Sent>(task);
+
+    // retrieved again
+    task = sendToRoom(test, room, QXmppMessage(message));
+    answerAffiliationLists(test, { { u"member"_s, { u"crone3@shakespeare.lit"_s } } });
+    QCOMPARE(sorted(e2ee->recipientJids), (QList<QXmpp::Jid> { u"crone1@shakespeare.lit"_jid, u"crone3@shakespeare.lit"_jid }));
+    test.injectMessage(reflection(u"thirdwitch"_s, sentOriginId(test)));
+    expectFutureVariant<QXmpp::Messages::Sent>(task);
 }
 
 void tst_QXmppMuc::sendMessageEncryptedAnonymous()

@@ -193,9 +193,10 @@ struct MucRoomData {
     QProperty<QStringList> avatarHashes;
     QProperty<std::optional<QXmpp::Muc::Avatar>> avatar;
     bool supportsOccupantIds = false;
-    // Bare JIDs of the members, admins and owners of members-only rooms, the recipients of
-    // encrypted messages (XEP-0384). Retrieved before the first encrypted message of a session
-    // and kept up to date by the presences and the messages of the room.
+    // Bare JIDs of the members, admins and owners, the recipients of encrypted messages
+    // (XEP-0384). Retrieved before the first encrypted message of a session and kept up to date
+    // by the presences and the messages of the room. In open rooms, lists that may not be
+    // retrieved are left out.
     std::optional<std::unordered_map<QString, Muc::Affiliation>> affiliations;
     // changes received while the lists are retrieved, applied to the result
     std::unordered_map<QString, Muc::Affiliation> affiliationChanges;
@@ -2348,12 +2349,10 @@ QXmppTask<void> QXmppMucManagerV2Private::resolveRecipients(Messages::OutgoingMe
     }
 
     const auto roomJid = data->roomJid;
-    if (data->isMembersOnly.value()) {
-        // also the members who are offline (XEP-0384)
-        if (auto result = co_await requestAffiliations(*data).withContext(q); std::holds_alternative<QXmppError>(result)) {
-            outgoing.setError(QXmppError { u"Could not retrieve the members of the room: "_s + std::get<QXmppError>(result).description, SendError::EncryptionError });
-            co_return;
-        }
+    // also the members who are offline (XEP-0384)
+    if (auto result = co_await requestAffiliations(*data).withContext(q); std::holds_alternative<QXmppError>(result)) {
+        outgoing.setError(QXmppError { u"Could not retrieve the members of the room: "_s + std::get<QXmppError>(result).description, SendError::EncryptionError });
+        co_return;
     }
 
     // the room may have been left meanwhile
@@ -2419,6 +2418,7 @@ QXmppTask<void> QXmppMucManagerV2Private::fetchAffiliations(QString roomJid, uin
 
     std::unordered_map<QString, Affiliation> affiliations;
     std::optional<QXmppError> error;
+    auto onlyForbidden = true;
     for (auto &[affiliation, request] : requests) {
         auto result = co_await request.withContext(q);
         if (auto *adminQuery = std::get_if<MucAdminQuery>(&result)) {
@@ -2427,8 +2427,14 @@ QXmppTask<void> QXmppMucManagerV2Private::fetchAffiliations(QString roomJid, uin
                     affiliations.emplace(jid, affiliation);
                 }
             }
-        } else if (!error) {
-            error = std::get<QXmppError>(std::move(result));
+            continue;
+        }
+        auto requestError = std::get<QXmppError>(std::move(result));
+        const auto stanzaError = requestError.value<QXmppStanza::Error>();
+        onlyForbidden = onlyForbidden && stanzaError &&
+            (stanzaError->condition() == QXmppStanza::Error::Forbidden || stanzaError->condition() == QXmppStanza::Error::NotAllowed);
+        if (!error) {
+            error = std::move(requestError);
         }
     }
 
@@ -2440,7 +2446,10 @@ QXmppTask<void> QXmppMucManagerV2Private::fetchAffiliations(QString roomJid, uin
     auto &data = *itr->second;
     auto waiters = std::move(data.affiliationWaiters);
     data.affiliationWaiters.clear();
-    if (!error) {
+    // Occupants need no affiliation in open rooms, so they are encrypted for without the lists.
+    // Lists that may not be retrieved are left out, the others are retrieved again on errors.
+    const auto isOpen = !data.isMembersOnly.value();
+    if (!error || (isOpen && onlyForbidden)) {
         for (auto &[jid, affiliation] : data.affiliationChanges) {
             affiliations[jid] = affiliation;
         }
@@ -2449,7 +2458,7 @@ QXmppTask<void> QXmppMucManagerV2Private::fetchAffiliations(QString roomJid, uin
     data.affiliationChanges.clear();
 
     for (auto &waiter : waiters) {
-        waiter.finish(error ? Result<>(*error) : Result<>(Success()));
+        waiter.finish(error && !isOpen ? Result<>(*error) : Result<>(Success()));
     }
 }
 

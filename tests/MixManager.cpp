@@ -2008,6 +2008,14 @@ void tst_QXmppMixManager::testMucRoomWithChannelJid()
     // the room is handled by the MUC manager: the occupants are the sender and the recipients
     QCOMPARE(receivedSender(client, u"coven@mix.shakespeare.example/firstwitch"_s), u"crone1@shakespeare.example"_s);
     auto task = tester.send();
+    // The affiliation lists are requested for the encrypted message, in the open room they may not
+    // be retrieved.
+    static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
+    for (int i = 0; i < 3; i++) {
+        const auto request = client.takePacket();
+        QVERIFY(request.contains(u"http://jabber.org/protocol/muc#admin"_s));
+        client.inject(u"<iq id='"_s + idRegex.match(request).captured(1) + u"' from='coven@mix.shakespeare.example' type='error'><error type='auth'><forbidden xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
+    }
     QCOMPARE(tester.e2ee->recipientJids, (QList<QXmpp::Jid> { u"crone1@shakespeare.example"_jid }));
     tester.expectSent(task);
     client.expectNoPacket();
