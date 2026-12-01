@@ -111,13 +111,32 @@ OmemoStorage::OwnDevice OmemoManagerPrivate::storedOwnDevice() const
     return stored;
 }
 
+// XEP-0384 recommends labels below 53 Unicode code points.
+constexpr qsizetype MAX_LABEL_CODE_POINTS = 52;
+
+static QString shortenedLabel(QString label)
+{
+    qsizetype codePoints = 0;
+    for (qsizetype i = 0; i < label.size(); i++) {
+        if (codePoints == MAX_LABEL_CODE_POINTS) {
+            label.truncate(i);
+            break;
+        }
+        if (label.at(i).isHighSurrogate() && i + 1 < label.size() && label.at(i + 1).isLowSurrogate()) {
+            i++;
+        }
+        codePoints++;
+    }
+    return label;
+}
+
 QString OmemoManagerPrivate::label() const
 {
     if (std::holds_alternative<OmemoManager::DefaultDeviceLabel>(labelSetting)) {
-        return OmemoManager::defaultDeviceLabel();
+        return shortenedLabel(OmemoManager::defaultDeviceLabel());
     }
     if (const auto *custom = std::get_if<QString>(&labelSetting)) {
-        return *custom;
+        return shortenedLabel(*custom);
     }
     return {};
 }
@@ -1291,7 +1310,8 @@ OmemoManager::DeviceLabel OmemoManager::deviceLabel() const
 }
 
 /*!
-    Sets the \a label of this device that is published in the OMEMO 2 device list.
+    Sets the \a label of this device that is published in the OMEMO 2 device list. Labels longer
+    than 52 Unicode code points are shortened, as recommended by \xep{0384}.
 
     The label is not stored, so a custom label must be set again after each start. It is published
     with a signature created with the identity key of this device on the next login or immediately

@@ -4867,6 +4867,12 @@ void tst_OmemoManager2::deviceLabel()
         server.process();
         QVERIFY(published().contains(u"label=\"Laptop\""_s));
 
+        // shortened to 52 code points, without splitting surrogate pairs
+        account.manager->setDeviceLabel(QString(51, u'a') + u"\U0001F600\U0001F600"_s);
+        QCOMPARE(account.manager->effectiveDeviceLabel(), QString(51, u'a') + u"\U0001F600"_s);
+        account.manager->setDeviceLabel(QString(50, u'a') + u"\U0001F600"_s);
+        QCOMPARE(account.manager->effectiveDeviceLabel(), QString(50, u'a') + u"\U0001F600"_s);
+
         account.manager->setDeviceLabel(OmemoManager::NoDeviceLabel());
         server.process();
         QVERIFY(account.manager->effectiveDeviceLabel().isEmpty());
