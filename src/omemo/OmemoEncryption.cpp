@@ -128,7 +128,8 @@ static Version otherVersion(Version version)
 }
 
 // The trust level of a key. A new key gets the trust level of the same identity key in the other
-// version, otherwise the one of the security policy.
+// version, otherwise the one of the security policy. A new key of OMEMO 2 also gets the trust
+// level of its key of OMEMO 0 without a known device, e.g. authenticated by its fingerprint.
 QXmppTask<TrustLevel> OmemoManagerPrivate::trustLevel(Version version, QString jid, QByteArray key)
 {
     const auto encryption = trustNamespace(version);
@@ -138,7 +139,13 @@ QXmppTask<TrustLevel> OmemoManagerPrivate::trustLevel(Version version, QString j
     }
 
     const auto otherEncryption = trustNamespace(otherVersion(version));
-    for (const auto &sameKey : sameIdentityKeys(version, jid, key)) {
+    auto sameKeys = sameIdentityKeys(version, jid, key);
+    if (version == Version::Omemo2) {
+        if (const auto omemo0 = omemo0Key(key); !omemo0.isEmpty() && !sameKeys.contains(omemo0)) {
+            sameKeys.append(omemo0);
+        }
+    }
+    for (const auto &sameKey : std::as_const(sameKeys)) {
         level = co_await trustManager->trustLevel(otherEncryption, jid, sameKey).withContext(q);
         if (level != TrustLevel::Undecided) {
             co_await trustManager->addKeys(encryption, jid, { key }, level).withContext(q);
@@ -184,6 +191,16 @@ QByteArray OmemoManagerPrivate::omemo0Key(const QByteArray &omemo2Key) const
         it->second = omemo0IdentityKey(omemo2Key);
     }
     return it->second;
+}
+
+// The Curve25519 key without its type byte, the same for both versions as recommended by XEP-0384
+QByteArray OmemoManagerPrivate::fingerprint(Version version, const QByteArray &key) const
+{
+    if (key.isEmpty()) {
+        return {};
+    }
+    const auto curveKey = version == Version::Omemo2 ? omemo0Key(key) : key;
+    return curveKey.size() == 33 ? curveKey.mid(1) : QByteArray();
 }
 
 // Whether the device is the same as one using OMEMO 2: by the identity key if the one of the
@@ -457,6 +474,7 @@ Device OmemoManagerPrivate::publicDevice(Version version, const QString &jid, ui
     if (const auto *stored = storedDevice(version, jid, deviceId)) {
         device.label = verifiedLabel(version, *stored);
         device.keyId = stored->keyId;
+        device.fingerprint = fingerprint(version, stored->keyId);
     }
     return device;
 }

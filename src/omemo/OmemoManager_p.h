@@ -212,6 +212,7 @@ public:
     QXmppTask<TrustLevel> trustLevel(Version version, QString jid, QByteArray key);
     QList<QByteArray> sameIdentityKeys(Version version, const QString &jid, const QByteArray &key) const;
     QByteArray omemo0Key(const QByteArray &omemo2Key) const;
+    QByteArray fingerprint(Version version, const QByteArray &key) const;
     bool isSameDevice(const OmemoStorage::Device &omemo2Device, const OmemoStorage::Device &omemo0Device) const;
     QXmppTask<void> handleTrustLevelChanges(QHash<QString, QMultiHash<QString, QByteArray>> modifiedKeys);
     QXmppTask<void> distrustAutomaticallyTrustedKeys(QString jid, QList<QByteArray> authenticatedKeys);
@@ -304,6 +305,7 @@ public:
     QProperty<uint32_t> ownDeviceId { 0 };
     QProperty<QByteArray> ownKey;
     QProperty<QByteArray> ownKeyOmemo0 { [this] { return omemo0IdentityKey(ownKey.value()); } };
+    QProperty<QByteArray> ownFingerprint { [this] { return fingerprint(Version::Omemo0, ownKeyOmemo0.value()); } };
     VersionStates versions;
 };
 

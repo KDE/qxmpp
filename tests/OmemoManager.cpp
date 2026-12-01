@@ -3091,9 +3091,10 @@ void tst_OmemoManager2::authenticationDistrustsAutomaticallyTrustedKeys_data()
     QTest::newRow("OMEMO 0 fingerprint") << 0 << u"fingerprint"_s;
     QTest::newRow("OMEMO 0 URI of Conversations") << 0 << u"uri"_s;
     QTest::newRow("OMEMO 2 fingerprint") << 1 << u"fingerprint"_s;
+    QTest::newRow("OMEMO 2 key as fingerprint") << 1 << u"key"_s;
     QTest::newRow("OMEMO 2 URI") << 1 << u"uri"_s;
-    QTest::newRow("both versions, OMEMO 0 fingerprint") << 2 << u"omemo0 fingerprint"_s;
-    QTest::newRow("both versions, OMEMO 2 fingerprint") << 2 << u"fingerprint"_s;
+    QTest::newRow("both versions, fingerprint") << 2 << u"fingerprint"_s;
+    QTest::newRow("both versions, OMEMO 2 key as fingerprint") << 2 << u"key"_s;
     QTest::newRow("both versions, setTrustLevel()") << 2 << u"devices"_s;
     QTest::newRow("OMEMO 0, trust manager") << 0 << u"trust manager"_s;
     QTest::newRow("OMEMO 2, trust message") << 1 << u"trust message"_s;
@@ -3147,14 +3148,15 @@ void tst_OmemoManager2::authenticationDistrustsAutomaticallyTrustedKeys()
 
     const auto device = deviceOf(authenticated);
     if (method == u"fingerprint") {
-        alice.manager->authenticate(bob0.jid(), { device.fingerprint() });
-    } else if (method == u"omemo0 fingerprint") {
-        alice.manager->authenticate(bob0.jid(), { Device { .version = Version::Omemo0, .keyId = device.omemo0KeyId }.fingerprint() });
+        alice.manager->authenticate(bob0.jid(), { device.fingerprint });
+    } else if (method == u"key") {
+        // shown by clients not following the recommendation of XEP-0384
+        alice.manager->authenticate(bob0.jid(), { device.keyId });
     } else if (method == u"uri") {
         QXmppUri uri;
         uri.setJid(bob0.jid());
         if (device.version == Version::Omemo0) {
-            uri.setOmemoFingerprints({ { device.id, device.fingerprint() } });
+            uri.setOmemoFingerprints({ { device.id, device.fingerprint } });
         } else {
             uri.setQuery(Uri::TrustMessage { .encryption = ns_omemo_2.toString(), .trustKeyIds = { QString::fromLatin1(device.keyId.toHex()) } });
         }
@@ -4197,7 +4199,8 @@ void tst_OmemoManager2::authentication()
     Account carol(nullptr, &server, u"carol@wonderland.lit/home"_s);
     Account dave(nullptr, &server, u"dave@wonderland.lit/home"_s);
     Account erin(nullptr, &server, u"erin@wonderland.lit/home"_s);
-    for (auto *account : { &alice, &bob, &carol, &dave, &erin }) {
+    Account frank(nullptr, &server, u"frank@wonderland.lit/home"_s);
+    for (auto *account : { &alice, &bob, &carol, &dave, &erin, &frank }) {
         expectVariant<Success>(account->setUp());
     }
     auto parse = [](const QString &uri) {
@@ -4238,12 +4241,13 @@ void tst_OmemoManager2::authentication()
     QTRY_COMPARE(trustLevels(alice, watch), authenticated);
     const auto device = watch.devices().value().constFirst();
     QVERIFY(!device.isAuthenticatable());
-    const auto omemo0Fingerprint = Device { .version = Version::Omemo0, .keyId = device.omemo0KeyId }.fingerprint();
-    QCOMPARE(omemo0Fingerprint, device.omemo0KeyId.mid(1));
-    QCOMPARE(device.fingerprint(), device.keyId);
+    // the Curve25519 key without its type byte for both versions
+    const auto fingerprint = device.fingerprint;
+    QCOMPARE(fingerprint, device.omemo0KeyId.mid(1));
+    QCOMPARE(bob.manager->ownFingerprint().value(), fingerprint);
     auto uri = parse(watch.authenticationUri().value());
     QCOMPARE(std::any_cast<TrustMessage>(uri.query()).trustKeyIds, QList { QString::fromLatin1(device.keyId.toHex()) });
-    QCOMPARE(uri.omemoFingerprints(), (QList<OmemoFingerprint> { { bob.deviceId(), omemo0Fingerprint } }));
+    QCOMPARE(uri.omemoFingerprints(), (QList<OmemoFingerprint> { { bob.deviceId(), fingerprint } }));
 
     // The own URI contains this device.
     auto own = bob.manager->watchDevices(bob.jid());
@@ -4272,12 +4276,19 @@ void tst_OmemoManager2::authentication()
     server.process();
     QTRY_COMPARE(trustLevels(dave, daveWatch), authenticated);
 
-    // an entered fingerprint of OMEMO 0
+    // an entered fingerprint
     auto erinWatch = erin.manager->watchDevices(bob.jid());
     server.process();
-    erin.manager->authenticate(bob.jid(), { omemo0Fingerprint });
+    erin.manager->authenticate(bob.jid(), { fingerprint });
     server.process();
     QTRY_COMPARE(trustLevels(erin, erinWatch), authenticated);
+
+    // an entered fingerprint of a device that is not known yet
+    awaitTask(frank.manager->authenticate(bob.jid(), { fingerprint }));
+    auto frankWatch = frank.manager->watchDevices(bob.jid());
+    server.process();
+    QTRY_VERIFY(!frankWatch.devices().value().value(0).omemo0KeyId.isEmpty());
+    QTRY_COMPARE(trustLevels(frank, frankWatch), authenticated);
 }
 
 void tst_OmemoManager2::encryptionInfo()
@@ -4812,7 +4823,7 @@ void tst_OmemoManager2::watchDevices()
     const auto bobId = bob.deviceId();
     const auto bobKey = bob.manager->d->versions.at(Version::Omemo2).sessions->ownIdentityKey();
     const auto bobOmemo0Key = bob.manager->d->versions.at(Version::Omemo0).sessions->ownIdentityKey();
-    QCOMPARE(watch.devices().value(), (QList<Device> { { Version::Omemo2, bob.jid(), bobId, u"Workshop"_s, bobKey, TrustLevel::AutomaticallyTrusted, bobOmemo0Key } }));
+    QCOMPARE(watch.devices().value(), (QList<Device> { { Version::Omemo2, bob.jid(), bobId, u"Workshop"_s, bobKey, TrustLevel::AutomaticallyTrusted, bobOmemo0Key, bobOmemo0Key.mid(1) } }));
     QCOMPARE(alice.manager->d->versions.at(version).sessions->hasSession({ bob.jid(), bobId }), version == Version::Omemo2);
 
     // updated on trust changes

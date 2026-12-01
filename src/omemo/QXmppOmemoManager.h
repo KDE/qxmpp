@@ -192,13 +192,9 @@ struct Device {
     QByteArray keyId {};
     QXmpp::TrustLevel trustLevel = QXmpp::TrustLevel::Undecided;
     QByteArray omemo0KeyId {};
+    QByteArray fingerprint {};
 
     bool hasKey(const QByteArray &key) const { return !key.isEmpty() && (key == keyId || key == omemo0KeyId); }
-    QByteArray fingerprint() const
-    {
-        // the Curve25519 key without its type byte
-        return version == Version::Omemo0 && keyId.size() == 33 ? keyId.mid(1) : keyId;
-    }
     bool isDistrusted() const { return trustLevel == QXmpp::TrustLevel::AutomaticallyDistrusted || trustLevel == QXmpp::TrustLevel::ManuallyDistrusted; }
     bool isAuthenticatable() const { return !keyId.isEmpty() && trustLevel != QXmpp::TrustLevel::Authenticated && trustLevel != QXmpp::TrustLevel::Undecided; }
 
@@ -287,6 +283,7 @@ public:
     QBindable<State> state() const;
     QBindable<uint32_t> ownDeviceId() const;
     QBindable<QByteArray> ownKey(Omemo::Version version = Omemo::Version::Omemo2) const;
+    QBindable<QByteArray> ownFingerprint() const;
 
     QXmppTask<QXmpp::TrustSecurityPolicy> securityPolicy();
     QXmppTask<void> setSecurityPolicy(QXmpp::TrustSecurityPolicy securityPolicy);
