@@ -152,6 +152,10 @@ public:
     QByteArray signLabel(const QString &label) const;
     std::variant<QXmpp::Success, QXmppError> buildSession(const Address &address, const Bundle &bundle);
     bool hasSession(const Address &address) const;
+    // Whether the device has not answered the key exchange of the session yet, so the messages
+    // still contain it.
+    bool isKeyExchangeUnanswered(const Address &address) const;
+    void deleteSession(const Address &address);
 
     std::variant<EncryptedKey, QXmppError> encrypt(const Address &address, const SecureByteArray &key);
     // A key exchange with another identity key than expectedIdentityKey (in the format of the

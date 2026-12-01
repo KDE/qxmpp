@@ -294,6 +294,7 @@ public:
     QXmppTask<void> authenticate(const QXmppUri &uri);
     QXmppTask<void> authenticate(QXmpp::Jid jid, QList<QByteArray> fingerprints);
     QXmppTask<void> removeContactDevices(QXmpp::Jid jid);
+    QXmppTask<int> replaceSessions(QXmpp::Jid jid);
 
     QXmppTask<QXmpp::Result<>> resetOwnDevice();
     QXmppTask<void> resetOwnDeviceLocally();

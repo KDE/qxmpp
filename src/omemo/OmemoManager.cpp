@@ -1825,6 +1825,60 @@ QXmppTask<void> OmemoManager::authenticate(Jid jid, QList<QByteArray> fingerprin
 }
 
 /*!
+    Replaces the sessions with the devices of \a jid by new ones, e.g. if messages from them can not
+    be decrypted anymore after restoring a backup. \xep{0384} requires offering this to the user,
+    e.g. per chat.
+
+    For each device with a session, a new session is built and an empty message is sent, so the
+    device uses it too. Keys and trust levels are kept.
+
+    Devices that have not answered an earlier replacement yet are skipped, since another session
+    would not change anything. Returns the number of replaced sessions, 0 e.g. while waiting for
+    answers or while not logged in.
+*/
+QXmppTask<int> OmemoManager::replaceSessions(Jid jid)
+{
+    co_await d->loaded().withContext(this);
+    if (!d->isSetUp || !d->isLoggedIn) {
+        co_return 0;
+    }
+    const auto bareJid = jid.bare().toString();
+    QList<DeviceAddress> devices;
+    for (auto version : d->enabledVersions.value()) {
+        auto &state = d->versions.at(version);
+        const auto addresses = state.keys.sessions.keys();
+        for (const auto &address : addresses) {
+            if (address.jid != bareJid || (state.replacedSessions.contains(address) && state.sessions->isKeyExchangeUnanswered(address))) {
+                continue;
+            }
+            state.sessions->deleteSession(address);
+            state.replacedSessions.insert(address);
+            state.heartbeatRatchetKeys.remove(address);
+            // possibly unresponsive because of the broken session
+            if (auto *device = d->storedDevice(version, bareJid, address.deviceId)) {
+                device->unrespondedSentStanzasCount = 0;
+                device->unrespondedReceivedStanzasCount = 0;
+                d->storage->addDevice(*device);
+            }
+            devices.append({ version, bareJid, address.deviceId });
+        }
+    }
+
+    const auto prepared = co_await d->prepareSessions(devices, DEFAULT_ACCEPTED_TRUST_LEVELS | TrustLevel::AutomaticallyDistrusted | TrustLevel::ManuallyDistrusted).withContext(this);
+    int replaced = 0;
+    for (const auto &[address, session] : prepared) {
+        if (session.skipReason) {
+            warning(u"Could not replace the OMEMO session with %1 (device %2)"_s.arg(address.jid, QString::number(address.deviceId)));
+        } else {
+            d->sendEmptyMessage(address.version, address.jid, address.deviceId);
+            replaced++;
+        }
+    }
+    d->updateWatch(bareJid);
+    co_return replaced;
+}
+
+/*!
     Removes the devices of \a jid, their sessions and the trust levels of their keys. This should be
     called after removing a contact. The own JID must not be passed, see resetAll().
 
@@ -1845,6 +1899,7 @@ QXmppTask<void> OmemoManager::removeContactDevices(Jid contactJid)
         state.keys.sessions.removeIf([&](decltype(state.keys.sessions)::iterator it) { return it.key().jid == jid; });
         state.pendingSessionBuilds.removeIf([&](const Address &address) { return address.jid == jid; });
         state.heartbeatRatchetKeys.removeIf([&](decltype(state.heartbeatRatchetKeys)::iterator it) { return it.key().jid == jid; });
+        state.replacedSessions.removeIf([&](const Address &address) { return address.jid == jid; });
         state.refreshedDeviceLists.remove(jid);
         state.receivedDeviceLists.remove(jid);
     }
@@ -1907,6 +1962,7 @@ QXmppTask<void> OmemoManager::resetOwnDeviceLocally()
         state.receivedDeviceLists.clear();
         state.pendingSessionBuilds.clear();
         state.heartbeatRatchetKeys.clear();
+        state.replacedSessions.clear();
     }
     d->bundlePublications.clear();
     d->requestResults.clear();

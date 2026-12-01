@@ -119,6 +119,8 @@ struct VersionState {
     QSet<Address> pendingSessionBuilds;
     // the ratchet key of each device a heartbeat has been sent for
     QHash<Address, QByteArray> heartbeatRatchetKeys;
+    // devices whose sessions have been replaced via OmemoManager::replaceSessions()
+    QSet<Address> replacedSessions;
     // devices with sessions changed while storing them is deferred (see deferDeviceStores())
     std::optional<QSet<Address>> deferredDeviceStores;
     // devices to be stored in the next event loop iteration (see storeDevices())

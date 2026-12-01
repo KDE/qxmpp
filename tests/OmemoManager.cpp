@@ -2712,6 +2712,8 @@ private:
     Q_SLOT void invalidBundleSignature_data();
     Q_SLOT void invalidBundleSignature();
     Q_SLOT void keyExchangeWithAnotherKey_data();
+    Q_SLOT void replaceSessions_data();
+    Q_SLOT void replaceSessions();
     Q_SLOT void keyExchangeWithAnotherKey();
     Q_SLOT void strangers_data();
     Q_SLOT void strangers();
@@ -4776,6 +4778,65 @@ void tst_OmemoManager2::keyExchangeWithAnotherKey()
     const auto received = alice.receive(bob, message);
     QCOMPARE(received.size(), 1);
     QCOMPARE(received.constFirst().body(), u"Still here"_s);
+}
+
+void tst_OmemoManager2::replaceSessions_data()
+{
+    addVersions();
+}
+
+void tst_OmemoManager2::replaceSessions()
+{
+    QFETCH(Version, version);
+
+    FakePubSubService server;
+    Account alice(nullptr, &server, u"alice@wonderland.lit/rabbithole"_s);
+    Account bob(nullptr, &server, u"bob@builder.lit/site"_s);
+    expectVariant<Success>(alice.setUp());
+    expectVariant<Success>(bob.setUp());
+    alice.encryption = version;
+    bob.encryption = version;
+    bob.receive(alice, alice.sendMessage(bob.jid(), u"Hello"_s));
+    alice.receive(bob, bob.takeMessage());
+    const Address bobAddress { bob.jid(), bob.manager->ownDeviceId().value() };
+    const auto session = alice.manager->d->versions.at(version).keys.sessions.value(bobAddress);
+    QVERIFY(!session.isEmpty());
+
+    // A key exchange with a new session is sent.
+    auto replaced = alice.manager->replaceSessions(bob.jid());
+    server.process();
+    QCOMPARE(awaitTask(std::move(replaced)), 1);
+    QVERIFY(alice.manager->d->versions.at(version).keys.sessions.value(bobAddress) != session);
+    const auto keyExchange = alice.takeMessage();
+    QVERIFY(keyExchange.contains(version == Version::Omemo2 ? u"kex=\"true\""_s : u"prekey=\"true\""_s));
+    const auto replacedSession = alice.manager->d->versions.at(version).keys.sessions.value(bobAddress);
+
+    // not replaced again until Bob answers the key exchange
+    replaced = alice.manager->replaceSessions(bob.jid());
+    server.process();
+    QCOMPARE(awaitTask(std::move(replaced)), 0);
+    QCOMPARE(alice.manager->d->versions.at(version).keys.sessions.value(bobAddress), replacedSession);
+    QVERIFY(alice.takeMessage().isEmpty());
+
+    // An unanswered session that has not been replaced can be replaced, e.g. if the key exchange
+    // could not be decrypted.
+    alice.manager->d->versions.at(version).replacedSessions.clear();
+    replaced = alice.manager->replaceSessions(bob.jid());
+    server.process();
+    QCOMPARE(awaitTask(std::move(replaced)), 1);
+    QVERIFY(alice.manager->d->versions.at(version).keys.sessions.value(bobAddress) != replacedSession);
+    const auto secondKeyExchange = alice.takeMessage();
+    QVERIFY(!secondKeyExchange.isEmpty());
+
+    // Bob uses the new session too.
+    bob.receive(alice, secondKeyExchange);
+    alice.receive(bob, bob.takeMessage());
+    auto received = bob.receive(alice, alice.sendMessage(bob.jid(), u"New session"_s));
+    QCOMPARE(received.size(), 1);
+    QCOMPARE(received.constFirst().body(), u"New session"_s);
+    received = alice.receive(bob, bob.sendMessage(alice.jid(), u"Answer"_s));
+    QCOMPARE(received.size(), 1);
+    QCOMPARE(received.constFirst().body(), u"Answer"_s);
 }
 
 void tst_OmemoManager2::strangers_data()

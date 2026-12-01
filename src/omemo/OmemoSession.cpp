@@ -13,6 +13,8 @@
 #include <protocol.h>
 #include <ratchet.h>
 #include <session_pre_key.h>
+#include <session_record.h>
+#include <session_state.h>
 
 using namespace QXmpp;
 
@@ -579,6 +581,24 @@ std::variant<Success, QXmppError> SessionLayer::buildSession(const Address &addr
 bool SessionLayer::hasSession(const Address &address) const
 {
     return m_keys.sessions.contains(address);
+}
+
+bool SessionLayer::isKeyExchangeUnanswered(const Address &address) const
+{
+    const auto serialized = m_keys.sessions.value(address);
+    RefCountedPtr<session_record> record;
+    if (serialized.isEmpty() || session_record_deserialize(record.ptrRef(), bytes(serialized), size_t(serialized.size()), m_context.get()) < 0) {
+        return false;
+    }
+    const auto *state = session_record_get_state(record.get());
+    return state && session_state_has_unacknowledged_pre_key_message(state);
+}
+
+void SessionLayer::deleteSession(const Address &address)
+{
+    if (m_keys.sessions.remove(address) && m_callbacks.sessionDeleted) {
+        m_callbacks.sessionDeleted(address);
+    }
 }
 
 std::variant<EncryptedKey, QXmppError> SessionLayer::encrypt(const Address &address, const SecureByteArray &key)
