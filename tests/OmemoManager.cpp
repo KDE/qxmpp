@@ -2669,6 +2669,7 @@ private:
     Q_SLOT void watchRosterContact_data();
     Q_SLOT void watchRosterContact();
     Q_SLOT void republishOnLogin();
+    Q_SLOT void signedPreKeyRotationWhileLoggedIn();
     Q_SLOT void messages_data();
     Q_SLOT void messages();
     Q_SLOT void untrustedDevicesAreSkipped_data();
@@ -3510,6 +3511,44 @@ void tst_OmemoManager2::republishOnLogin()
     account.client.simulateConnected();
     account.service.process();
     QCOMPARE(account.service.requestCount(u"publish"_s), 0);
+}
+
+void tst_OmemoManager2::signedPreKeyRotationWhileLoggedIn()
+{
+    Account account;
+    auto *d = account.manager->d.get();
+    const auto start = QDateTime::currentDateTimeUtc();
+    d->fixedTime = start;
+    expectVariant<Success>(account.setUp());
+    const auto id = account.manager->ownDeviceId().value();
+    const auto signedPreKeyIds = [&] {
+        const auto v2 = xmlToDom(account.service.itemPayload(OWN_JID, V2_BUNDLES, QString::number(id)));
+        const auto v0 = xmlToDom(account.service.itemPayload(OWN_JID, v0Bundles(id), u"current"_s));
+        return QList { v2.firstChildElement(u"spk"_s).attribute(u"id"_s), v0.firstChildElement(u"signedPreKeyPublic"_s).attribute(u"signedPreKeyId"_s) };
+    };
+    QCOMPARE(signedPreKeyIds(), (QList { u"1"_s, u"1"_s }));
+    // checked at least daily
+    QVERIFY(d->signedPreKeyTimer.isActive());
+    QCOMPARE(d->signedPreKeyTimer.intervalAsDuration(), 24h);
+
+    // nothing to do before the renewal interval
+    d->fixedTime = start.addDays(7 * 4 - 1);
+    d->rotateSignedPreKeyAndPublish();
+    account.service.process();
+    QCOMPARE(signedPreKeyIds(), (QList { u"1"_s, u"1"_s }));
+    QCOMPARE(d->signedPreKeyTimer.intervalAsDuration(), 24h);
+
+    // renewed and published without a new login
+    d->fixedTime = start.addDays(7 * 4);
+    d->rotateSignedPreKeyAndPublish();
+    account.service.process();
+    QCOMPARE(signedPreKeyIds(), (QList { u"2"_s, u"2"_s }));
+    QVERIFY(d->device.signedPreKeys.contains(1));
+    QVERIFY(d->signedPreKeyTimer.isActive());
+
+    // not while being disconnected
+    account.client.simulateDisconnected();
+    QVERIFY(!d->signedPreKeyTimer.isActive());
 }
 
 void tst_OmemoManager2::messages_data()

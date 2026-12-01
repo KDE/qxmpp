@@ -24,6 +24,7 @@
 
 using namespace QXmpp::Private;
 using namespace QXmpp::Omemo::Private;
+using namespace std::chrono_literals;
 
 namespace QXmpp::Omemo::Private {
 
@@ -37,6 +38,8 @@ static QStringView deviceListNodeName(Version version)
 OmemoManagerPrivate::OmemoManagerPrivate(OmemoManager *q, std::shared_ptr<OmemoStorage> storage, QList<Version> enabledVersions)
     : q(q), storage(std::move(storage)), enabledVersions(std::move(enabledVersions))
 {
+    signedPreKeyTimer.setSingleShot(true);
+    QObject::connect(&signedPreKeyTimer, &QTimer::timeout, q, [this] { rotateSignedPreKeyAndPublish(); });
 }
 
 QString OmemoManagerPrivate::ownJid() const
@@ -280,18 +283,8 @@ QXmppTask<void> OmemoManagerPrivate::setUp()
         }
     }
 
-    auto signedPreKeys = KeyMaintenance::rotateSignedPreKey(context, device, now(), keyConfig);
-    if (auto *error = std::get_if<QXmppError>(&signedPreKeys)) {
-        reportError(u"Could not renew the signed pre key"_s, *error);
+    if (!rotateSignedPreKey()) {
         co_return;
-    }
-    const auto &changes = std::get<KeyMaintenance::SignedPreKeyChanges>(signedPreKeys);
-    if (changes.addedId) {
-        const auto &key = device.signedPreKeys.value(*changes.addedId);
-        storage->addSignedPreKey({ *changes.addedId, key.record.toByteArray(), key.creationDate });
-    }
-    for (auto id : changes.removedIds) {
-        storage->removeSignedPreKey(id);
     }
     storage->setOwnDevice(storedOwnDevice());
 
@@ -307,6 +300,57 @@ QXmppTask<void> OmemoManagerPrivate::setUp()
                                          : co_await unpublishOwnDevice(version).withContext(q);
         if (auto *error = std::get_if<QXmppError>(&result)) {
             reportError(u"Could not publish the OMEMO data"_s, *error);
+        }
+    }
+}
+
+// Creates a signed pre key and removes the previous ones if due, and schedules the next check.
+// Returns whether the keys changed, or nothing on errors.
+std::optional<bool> OmemoManagerPrivate::rotateSignedPreKey()
+{
+    auto result = KeyMaintenance::rotateSignedPreKey(context, device, now(), keyConfig);
+    if (auto *error = std::get_if<QXmppError>(&result)) {
+        reportError(u"Could not renew the signed pre key"_s, *error);
+        return {};
+    }
+    const auto &changes = std::get<KeyMaintenance::SignedPreKeyChanges>(result);
+    if (changes.addedId) {
+        const auto &key = device.signedPreKeys.value(*changes.addedId);
+        storage->addSignedPreKey({ *changes.addedId, key.record.toByteArray(), key.creationDate });
+    }
+    for (auto id : changes.removedIds) {
+        storage->removeSignedPreKey(id);
+    }
+    if (!changes.isEmpty()) {
+        storage->setOwnDevice(storedOwnDevice());
+    }
+    scheduleSignedPreKeyRotation();
+    return !changes.isEmpty();
+}
+
+// XEP-0384 recommends renewing the signed pre key every one to four weeks. Clients may stay
+// logged in for longer, so it is not only renewed on login.
+void OmemoManagerPrivate::scheduleSignedPreKeyRotation()
+{
+    const auto next = KeyMaintenance::nextSignedPreKeyCheck(device, keyConfig);
+    if (!isLoggedIn || !next.isValid()) {
+        signedPreKeyTimer.stop();
+        return;
+    }
+    // checked at least daily, QTimer does not support intervals of several weeks
+    constexpr qint64 maxDelay = std::chrono::milliseconds(24h).count();
+    signedPreKeyTimer.start(std::chrono::milliseconds(std::clamp(now().msecsTo(next), qint64(0), maxDelay)));
+}
+
+void OmemoManagerPrivate::rotateSignedPreKeyAndPublish()
+{
+    // setUp() renews it on login
+    if (!isSetUp || !isLoggedIn || isSettingUp) {
+        return;
+    }
+    if (rotateSignedPreKey().value_or(false)) {
+        for (auto version : enabledVersions.value()) {
+            refillPreKeysAndPublish(version);
         }
     }
 }
@@ -1954,10 +1998,12 @@ void OmemoManager::onRegistered(QXmppClient *client)
     connect(client, &QXmppClient::connected, this, [this] {
         if (!std::exchange(d->isLoggedIn, true)) {
             d->resume();
+            d->scheduleSignedPreKeyRotation();
         }
     });
     connect(client, &QXmppClient::disconnected, this, [this] {
         d->isLoggedIn = false;
+        d->signedPreKeyTimer.stop();
         d->disconnected();
     });
 

@@ -21,6 +21,7 @@
 #include <unordered_map>
 
 #include <QProperty>
+#include <QTimer>
 
 class QXmppPubSubManager;
 class QXmppRosterManager;
@@ -191,6 +192,9 @@ public:
     QXmppTask<void> setUp();
     QXmppTask<Result<>> createOwnDevice();
     QXmppTask<Result<>> setUpVersion(Version version);
+    std::optional<bool> rotateSignedPreKey();
+    void scheduleSignedPreKeyRotation();
+    void rotateSignedPreKeyAndPublish();
     QXmppTask<Result<>> unpublishOwnDevice(Version version);
     void setOwnDevice(DeviceKeys &&keys);
     void reportError(const QString &context, const QXmppError &error);
@@ -300,6 +304,8 @@ public:
     mutable std::map<std::tuple<QByteArray, QByteArray, QString>, bool> labelSignatureCache;
     // see storeDevices()
     QXmpp::Private::CoalescedLater deviceStore { q, [this] { storePendingDevices(); } };
+    // renews the signed pre key while being logged in, see scheduleSignedPreKeyRotation()
+    QTimer signedPreKeyTimer;
 
     QProperty<OmemoManager::State> state { OmemoManager::State::Loading };
     QProperty<uint32_t> ownDeviceId { 0 };
