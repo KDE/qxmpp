@@ -574,9 +574,14 @@ QXmppTask<Result<DecryptedEnvelope>> OmemoManagerPrivate::decryptKey(Version ver
         updateWatch(jid);
     }
     device->unrespondedSentStanzasCount = 0;
+    device->unrespondedReceivedStanzasCount++;
     auto sendEmpty = isKeyExchange && isMessage;
-    if (++device->unrespondedReceivedStanzasCount >= UNRESPONDED_STANZAS_UNTIL_HEARTBEAT) {
-        sendEmpty = true;
+    if (decrypted.counter >= HEARTBEAT_COUNTER) {
+        auto &heartbeatKey = state.heartbeatRatchetKeys[address];
+        if (heartbeatKey != decrypted.ratchetKey) {
+            heartbeatKey = decrypted.ratchetKey;
+            sendEmpty = true;
+        }
     }
     sendEmpty = sendEmpty && isKnown;
     if (sendEmpty) {

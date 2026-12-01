@@ -4674,11 +4674,27 @@ void tst_OmemoManager2::heartbeat()
     bob.receive(alice, alice.sendMessage(bob.jid(), u"0"_s));
     alice.receive(bob, bob.takeMessage());
 
-    for (int i = 1; i < Omemo::Private::UNRESPONDED_STANZAS_UNTIL_HEARTBEAT; ++i) {
-        bob.receive(alice, alice.sendMessage(bob.jid(), QString::number(i)));
+    // Alice's chain starts with counter 0 after receiving the answer.
+    for (uint32_t counter = 0; counter < Omemo::Private::HEARTBEAT_COUNTER; ++counter) {
+        bob.receive(alice, alice.sendMessage(bob.jid(), QString::number(counter)));
         QVERIFY(bob.takeMessage().isEmpty());
     }
-    bob.receive(alice, alice.sendMessage(bob.jid(), u"last"_s));
+    // the first message of the chain with the counter
+    bob.receive(alice, alice.sendMessage(bob.jid(), u"heartbeat"_s));
+    const auto heartbeat = bob.takeMessage();
+    QVERIFY(!heartbeat.isEmpty());
+
+    // once per chain
+    bob.receive(alice, alice.sendMessage(bob.jid(), u"same chain"_s));
+    QVERIFY(bob.takeMessage().isEmpty());
+
+    // The heartbeat makes Alice start a new chain.
+    alice.receive(bob, heartbeat);
+    for (uint32_t counter = 0; counter < Omemo::Private::HEARTBEAT_COUNTER; ++counter) {
+        bob.receive(alice, alice.sendMessage(bob.jid(), QString::number(counter)));
+        QVERIFY(bob.takeMessage().isEmpty());
+    }
+    bob.receive(alice, alice.sendMessage(bob.jid(), u"heartbeat"_s));
     QVERIFY(!bob.takeMessage().isEmpty());
 }
 

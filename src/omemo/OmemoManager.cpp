@@ -1844,6 +1844,7 @@ QXmppTask<void> OmemoManager::removeContactDevices(Jid contactJid)
         state.devices.remove(jid);
         state.keys.sessions.removeIf([&](decltype(state.keys.sessions)::iterator it) { return it.key().jid == jid; });
         state.pendingSessionBuilds.removeIf([&](const Address &address) { return address.jid == jid; });
+        state.heartbeatRatchetKeys.removeIf([&](decltype(state.heartbeatRatchetKeys)::iterator it) { return it.key().jid == jid; });
         state.refreshedDeviceLists.remove(jid);
         state.receivedDeviceLists.remove(jid);
     }
@@ -1905,6 +1906,7 @@ QXmppTask<void> OmemoManager::resetOwnDeviceLocally()
         state.refreshedDeviceLists.clear();
         state.receivedDeviceLists.clear();
         state.pendingSessionBuilds.clear();
+        state.heartbeatRatchetKeys.clear();
     }
     d->bundlePublications.clear();
     d->requestResults.clear();

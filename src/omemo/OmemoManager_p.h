@@ -61,8 +61,9 @@ constexpr int MAX_UNLISTED_DEVICES_PER_JID = 20;
 constexpr int MAX_DEVICES_PER_STANZA = 500;
 // Encryption for a device is stopped after this number of sent stanzas without an answer.
 constexpr int UNRESPONDED_STANZAS_UNTIL_ENCRYPTION_STOPS = 106;
-// An empty message is sent after this number of received stanzas without sending one.
-constexpr int UNRESPONDED_STANZAS_UNTIL_HEARTBEAT = 53;
+// An empty message is sent for the first received message of a ratchet key with at least this
+// counter (XEP-0384), so the sender's ratchet moves forward.
+constexpr uint32_t HEARTBEAT_COUNTER = 53;
 constexpr auto DEFAULT_ACCEPTED_TRUST_LEVELS = TrustLevel::AutomaticallyTrusted | TrustLevel::ManuallyTrusted | TrustLevel::Authenticated;
 
 struct Envelope {
@@ -116,6 +117,8 @@ struct VersionState {
     QSet<QString> receivedDeviceLists;
     // devices a session is being built with after receiving a message without session
     QSet<Address> pendingSessionBuilds;
+    // the ratchet key of each device a heartbeat has been sent for
+    QHash<Address, QByteArray> heartbeatRatchetKeys;
     // devices with sessions changed while storing them is deferred (see deferDeviceStores())
     std::optional<QSet<Address>> deferredDeviceStores;
     // devices to be stored in the next event loop iteration (see storeDevices())

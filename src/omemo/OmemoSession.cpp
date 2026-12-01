@@ -613,6 +613,10 @@ std::variant<DecryptedKey, QXmppError> SessionLayer::decrypt(const Address &addr
     BufferSecurePtr plaintext;
     DecryptedKey result;
     int status = 0;
+    const auto readChain = [&](const signal_message *message) {
+        result.ratchetKey = serializePreKey(signal_message_get_sender_ratchet_key(message), m_version);
+        result.counter = signal_message_get_counter(message);
+    };
 
     if (isKeyExchange) {
         RefCountedPtr<pre_key_signal_message> message;
@@ -627,6 +631,7 @@ std::variant<DecryptedKey, QXmppError> SessionLayer::decrypt(const Address &addr
             return error(u"OMEMO key exchange of %1 (device %2) uses another identity key than before"_s.arg(address.jid).arg(address.deviceId));
         }
 
+        readChain(pre_key_signal_message_get_signal_message(message.get()));
         m_removedPreKeyId.reset();
         status = session_cipher_decrypt_pre_key_signal_message(cipher.get(), message.get(), nullptr, plaintext.ptrRef());
         result.usedPreKeyId = std::exchange(m_removedPreKeyId, std::nullopt);
@@ -638,6 +643,7 @@ std::variant<DecryptedKey, QXmppError> SessionLayer::decrypt(const Address &addr
         if (deserialized < 0) {
             return error(u"OMEMO message of %1 (device %2) could not be parsed"_s.arg(address.jid).arg(address.deviceId));
         }
+        readChain(message.get());
         status = session_cipher_decrypt_signal_message(cipher.get(), message.get(), nullptr, plaintext.ptrRef());
     }
 

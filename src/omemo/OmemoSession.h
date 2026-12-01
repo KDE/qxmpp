@@ -115,6 +115,9 @@ struct DecryptedKey {
     QByteArray senderIdentityKey;
     // the pre key consumed by a key exchange, it has been removed from the key store
     std::optional<uint32_t> usedPreKeyId;
+    // the sender's ratchet key and the number of the message in its chain
+    QByteArray ratchetKey;
+    uint32_t counter = 0;
 };
 
 // Encrypts and decrypts the key material of messages with the double ratchet of libomemo-c for one
