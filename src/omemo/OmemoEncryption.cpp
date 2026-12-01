@@ -833,6 +833,9 @@ static QXmppTask<E2ee::DecryptResult> decryptSce(OmemoManagerPrivate *d, QXmppOm
 
     auto key = co_await d->decryptKey(Version::Omemo2, senderJid, element.senderDeviceId(), envelope->data(), envelope->isUsedForKeyExchange(), isMessage).withContext(d->q);
     if (auto *error = std::get_if<QXmppError>(&key)) {
+        if (error->holdsType<E2ee::AlreadyDecrypted>()) {
+            co_return E2ee::AlreadyDecrypted();
+        }
         co_return std::move(*error);
     }
     const auto &decryptedKey = std::get<DecryptedEnvelope>(key);
@@ -1039,6 +1042,9 @@ QXmppTask<E2ee::DecryptResult> OmemoManagerPrivate::decryptMessage0(E2ee::Decryp
 
     auto key = co_await decryptKey(Version::Omemo0, request.senderJid(), element->senderDeviceId, envelope->data, envelope->isUsedForKeyExchange, true).withContext(q);
     if (auto *error = std::get_if<QXmppError>(&key)) {
+        if (error->holdsType<E2ee::AlreadyDecrypted>()) {
+            co_return E2ee::AlreadyDecrypted();
+        }
         co_return std::move(*error);
     }
     const auto &decryptedKey = std::get<DecryptedEnvelope>(key);

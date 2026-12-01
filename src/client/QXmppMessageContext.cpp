@@ -340,6 +340,9 @@ void BodyOnlyMessage::allowLowRiskElements()
         origin ID.
     \value Failed The decryption failed, see Context::decryptionError().
     \value Unsupported There is no provider for the encryption method.
+    \value AlreadyDecrypted The message has already been decrypted before, e.g. it has been
+        received twice or retrieved again via MAM. The application should ignore it without
+        showing an error, as required by \xep{0384}{OMEMO Encryption}.
 */
 
 /*!

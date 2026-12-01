@@ -280,6 +280,8 @@ QXmppTask<Context> IncomingMessages::decrypt(Context context, QStringView encryp
         applyDecrypted(context, std::move(*decrypted), *provider);
     } else if (auto *noEnvelope = std::get_if<E2ee::NoEnvelope>(&result)) {
         fail(context, noEnvelope->sentByThisDevice ? DecryptionState::SentByThisDevice : DecryptionState::NoEnvelope, {}, encryption);
+    } else if (std::holds_alternative<E2ee::AlreadyDecrypted>(result)) {
+        fail(context, DecryptionState::AlreadyDecrypted, {}, encryption);
     } else {
         auto &d = MessageContextAccess::d(context);
         d.decryptionState = DecryptionState::Failed;

@@ -4,6 +4,8 @@
 
 #include "OmemoSession.h"
 
+#include "QXmppE2eeProvider.h"
+
 #include "OmemoCryptoProvider.h"
 #include "StringLiterals.h"
 
@@ -652,7 +654,7 @@ std::variant<DecryptedKey, QXmppError> SessionLayer::decrypt(const Address &addr
         result.data = toSecureByteArray(signal_buffer_data(plaintext.get()), signal_buffer_len(plaintext.get()));
         return result;
     case SG_ERR_DUPLICATE_MESSAGE:
-        return error(u"OMEMO message of %1 (device %2) has already been decrypted"_s.arg(address.jid).arg(address.deviceId));
+        return QXmppError { u"OMEMO message of %1 (device %2) has already been decrypted"_s.arg(address.jid).arg(address.deviceId), E2ee::AlreadyDecrypted() };
     case SG_ERR_NO_SESSION:
         return error(u"No OMEMO session with %1 (device %2)"_s.arg(address.jid).arg(address.deviceId));
     case SG_ERR_INVALID_KEY_ID:

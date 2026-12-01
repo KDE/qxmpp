@@ -3769,6 +3769,14 @@ void tst_OmemoManager2::sentByThisDevice()
     state.reset();
     alice.receive(bob, message);
     QCOMPARE(state, QXmpp::Messages::DecryptionState::NoEnvelope);
+
+    // received twice, e.g. live and via MAM
+    const auto twice = bob.sendMessage(alice.jid(), u"Twice"_s);
+    alice.receive(bob, twice);
+    QCOMPARE(state, QXmpp::Messages::DecryptionState::Decrypted);
+    alice.receive(bob, bob.sendMessage(alice.jid(), u"Next"_s));
+    alice.receive(bob, twice);
+    QCOMPARE(state, QXmpp::Messages::DecryptionState::AlreadyDecrypted);
 }
 
 void tst_OmemoManager2::maxDevicesPerStanza_data()

@@ -43,6 +43,7 @@ enum class DecryptionState {
     SentByThisDevice,
     Failed,
     Unsupported,
+    AlreadyDecrypted,
 };
 
 // Attached to the Context of messages with Origin::Mam.

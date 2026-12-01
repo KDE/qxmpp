@@ -73,7 +73,11 @@ struct NoEnvelope {
     bool sentByThisDevice = false;
 };
 
-using DecryptResult = std::variant<Decrypted, NoEnvelope, QXmppError>;
+// The message has already been decrypted before, e.g. received twice. Applications ignore it
+// without reporting an error.
+struct AlreadyDecrypted { };
+
+using DecryptResult = std::variant<Decrypted, NoEnvelope, AlreadyDecrypted, QXmppError>;
 
 class EncryptRequest
 {

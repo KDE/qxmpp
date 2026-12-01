@@ -192,6 +192,9 @@ static QXmppTask<std::variant<DecryptedIq, QXmppError>> decryptIq(QXmppClient *c
     if (std::holds_alternative<E2ee::NoEnvelope>(result)) {
         co_return QXmppError { u"The IQ is not encrypted for this device"_s, SendError::EncryptionError };
     }
+    if (std::holds_alternative<E2ee::AlreadyDecrypted>(result)) {
+        co_return QXmppError { u"The IQ has already been decrypted"_s, SendError::EncryptionError };
+    }
 
     auto &decrypted = std::get<E2ee::Decrypted>(result);
     // the affixes of XEP-0420 bind the content to the sender and the recipient
