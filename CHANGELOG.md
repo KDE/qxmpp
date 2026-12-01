@@ -86,6 +86,8 @@ QXmpp 1.18.0 (UNRELEASED)
  - OMEMO: Update to XEP-0384 version 0.9.1: `QXmpp::OmemoManager` signs the device label with the identity key and shows labels of other devices only with a valid signature (`OmemoStorage::Device::labelSignature`) (@lnj, !868)
  - OMEMO: Allow publishing no device label: `OmemoManager::setDeviceLabel()` takes `DefaultDeviceLabel`, `NoDeviceLabel` or a custom label, `effectiveDeviceLabel()` returns the published label (@lnj, !869)
  - Disable Nagle's algorithm on the XMPP socket, which delayed requests by up to the server's delayed ACK (e.g. 40 ms) (@lnj, !862)
+ - FileSharingManager: Add `sendFiles()` to upload files and send them in a message, with fallbacks for clients without stateless file sharing; `QXmpp::FileSharing::Sending` reports the progress and the result of each upload via `QBindable` (@lnj, !875)
+ - FileSharingManager: Received messages with Out of Band Data (XEP-0066) with HTTP URLs contain the files in `QXmppMessage::sharedFiles()` (@lnj, !875)
 
 Breaking changes:
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)
