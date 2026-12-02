@@ -163,8 +163,6 @@ public:
 
     QXmppTask<QXmpp::SendResult> declineInvitation(const QString &roomJid, QXmpp::Muc::Decline decline);
 
-    QXmppTask<QXmpp::SendResult> sendDirectInvitation(const QString &to, QXmpp::Muc::DirectInvitation invitation, QXmppMessage message = {});
-
 protected:
     void onRegistered(QXmppClient *client) override;
     void onUnregistered(QXmppClient *client) override;
@@ -253,6 +251,7 @@ public:
     QBindable<bool> canChangeSubject() const;
     QBindable<bool> canSetRoles() const;
     QBindable<bool> canSetAffiliations() const;
+    QBindable<bool> canInvite() const;
     QBindable<bool> canConfigureRoom() const;
     QBindable<bool> canModerateMessages() const;
     QBindable<bool> isNonAnonymous() const;
@@ -294,7 +293,8 @@ public:
 
     QXmppTask<QXmpp::SendResult> requestVoice();
     QXmppTask<QXmpp::SendResult> answerVoiceRequest(const QXmppMucVoiceRequest &request, bool allow);
-    QXmppTask<QXmpp::SendResult> inviteUser(QXmpp::Muc::Invite invite);
+    QXmppTask<QXmpp::SendResult> sendDirectInvitation(QString to, QXmpp::Muc::DirectInvitation invitation = {}, QXmppMessage message = {});
+    QXmppTask<QXmpp::SendResult> sendMediatedInvitation(QXmpp::Muc::Invite invite);
 
     QXmppTask<QXmpp::Result<QXmppMucRoomConfig>> requestRoomConfig(bool watch = false);
     QXmppTask<QXmpp::Result<>> setRoomConfig(const QXmppMucRoomConfig &config);
