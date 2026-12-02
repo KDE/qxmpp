@@ -590,6 +590,8 @@ QXmppTask<Result<DecryptedEnvelope>> OmemoManagerPrivate::decryptKey(Version ver
             device->keyId = decrypted.senderIdentityKey;
             updateWatch(jid);
         }
+        // TODO: XEP-0384 recommends keeping the pre key until a MAM catch-up is complete and then
+        // sending an empty message. It is deleted at once (allowed) until QXmpp runs the catch-up.
         if (decrypted.usedPreKeyId) {
             refillPreKeysAndPublish(version);
         }
