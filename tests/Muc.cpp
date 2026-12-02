@@ -883,10 +883,9 @@ void tst_QXmppMuc::joinRoomTimeout()
     test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     // Don't inject any response, let the timer expire
-    QTest::qWait(150);
+    QTRY_VERIFY_WITH_TIMEOUT(task.isFinished(), 5000);
 
     // Task should fail with timeout error
-    QVERIFY(task.isFinished());
     auto result = expectVariant<QXmppError>(task.result());
     QVERIFY(result.description.contains(u"timed out"_s));
 }
