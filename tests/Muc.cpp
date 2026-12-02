@@ -38,6 +38,10 @@ class tst_QXmppMuc : public QObject
 {
     Q_OBJECT
 
+public:
+    // for the helper functions, handleMessage() is private
+    static bool handleMessage(QXmppMucManagerV2 *muc, const QXmppMessage &message) { return muc->handleMessage(message); }
+
 private:
     // PEP bookmarks
     Q_SLOT void bookmarks2Updates();
@@ -544,7 +548,7 @@ void tst_QXmppMuc::avatarFetch()
     test.injectPresence(selfPresence);
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='garden@chat.shakespeare.example.org' type='groupchat'><subject>The Garden</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     auto room = *muc->findRoom(u"garden@chat.shakespeare.example.org"_s);
 
     // Inject disco#info result (qx1) with avatar hash + vcard-temp support.
@@ -799,7 +803,7 @@ void tst_QXmppMuc::joinRoom()
     // Inject subject message: transitions JoiningRoomHistory → Joined and resolves task
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Cauldron</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
 
     injectRoomInfo(test);
     auto room = expectFutureVariant<QXmppMucRoomV2>(task);
@@ -837,7 +841,7 @@ void tst_QXmppMuc::joinRoomWithHistory()
     // Inject subject message
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Cauldron</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
 
     injectRoomInfo(test);
     auto room = expectFutureVariant<QXmppMucRoomV2>(task);
@@ -866,7 +870,7 @@ void tst_QXmppMuc::joinRoomWithPassword()
 
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Cauldron</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
 
     injectRoomInfo(test);
     auto room = expectFutureVariant<QXmppMucRoomV2>(task);
@@ -922,7 +926,7 @@ void tst_QXmppMuc::joinRoomTimerStopped()
     // Inject subject message: this should complete the join and stop the timer
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Cauldron</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
 
     injectRoomInfo(test);
     auto room = expectFutureVariant<QXmppMucRoomV2>(task);
@@ -966,7 +970,7 @@ void tst_QXmppMuc::joinRoomAlreadyInProgress()
 
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Cauldron</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
 
     injectRoomInfo(test);
     auto room = expectFutureVariant<QXmppMucRoomV2>(task1);
@@ -1175,7 +1179,7 @@ void tst_QXmppMuc::joinRoomNicknameModifiedByService()
 
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Cauldron</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
 
     injectRoomInfo(test);
     auto room = expectFutureVariant<QXmppMucRoomV2>(task);
@@ -1254,7 +1258,7 @@ static QXmppMucRoomV2 joinedRoom(TestClient &test, QXmppMucManagerV2 *muc,
                 QStringLiteral("<message from='%1' type='groupchat'><subject>Test</subject></message>")
                     .arg(roomJid)
                     .toUtf8());
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     return expectFutureVariant<QXmppMucRoomV2>(joinTask);
 }
 
@@ -1906,7 +1910,7 @@ void tst_QXmppMuc::canModerateMessages()
     test.injectPresence(selfPresence);
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     auto room = *muc->findRoom(u"coven@chat.shakespeare.lit"_s);
 
     // Before disco#info advertises moderation support: false even though we are a moderator
@@ -2060,7 +2064,7 @@ void tst_QXmppMuc::sendPrivateMessage()
 
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Cauldron</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     injectRoomInfo(test);
     auto room = expectFutureVariant<QXmppMucRoomV2>(joinTask);
 
@@ -2256,7 +2260,7 @@ void tst_QXmppMuc::participantNicknameChange()
 
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Cauldron</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     injectRoomInfo(test);
     auto room = expectFutureVariant<QXmppMucRoomV2>(joinTask);
 
@@ -3509,7 +3513,7 @@ void tst_QXmppMuc::permissionsSubjectChangeable()
     test.injectPresence(selfPresence);
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     auto room = *muc->findRoom(u"coven@chat.shakespeare.lit"_s);
 
     // participant: canChangeSubject is false until disco#info arrives
@@ -3569,7 +3573,7 @@ void tst_QXmppMuc::roomInfoProperties()
     test.injectPresence(selfPresence);
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     auto room = *muc->findRoom(u"coven@chat.shakespeare.lit"_s);
 
     // Before disco#info arrives: empty
@@ -3607,7 +3611,7 @@ void tst_QXmppMuc::roomInfoStatus104()
     test.injectPresence(selfPresence);
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     auto room = *muc->findRoom(u"coven@chat.shakespeare.lit"_s);
 
     // Answer the initial disco#info with an empty result
@@ -3626,7 +3630,7 @@ void tst_QXmppMuc::roomInfoStatus104()
                 "<status code='104'/>"
                 "</x>"
                 "</message>");
-    muc->handleMessage(status104);
+    tst_QXmppMuc::handleMessage(muc, status104);
 
     // A new disco#info IQ should have been sent (also id qx1 since counter was reset)
 
@@ -3889,7 +3893,7 @@ void tst_QXmppMuc::roomInfoBindable()
     test.injectPresence(selfPresence);
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     auto room = *muc->findRoom(u"coven@chat.shakespeare.lit"_s);
 
     // Before disco#info: roomInfo is nullopt
@@ -3931,7 +3935,7 @@ static QXmppMucRoomV2 joinTestRoom(TestClient &test, QXmppMucManagerV2 *muc, con
     test.injectPresence(selfPresence);
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, QString("<message from='%1' type='groupchat'><subject>Test</subject></message>").arg(roomJid).toUtf8());
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     injectRoomInfo(test, roomJid);
     return expectFutureVariant<QXmppMucRoomV2>(joinTask);
 }
@@ -3992,7 +3996,7 @@ void tst_QXmppMuc::voiceRequestReceived()
                 "</field>"
                 "</x>"
                 "</message>");
-    muc->handleMessage(voiceReqMsg);
+    tst_QXmppMuc::handleMessage(muc, voiceReqMsg);
 
     QCOMPARE(spy.count(), 1);
     QCOMPARE(spy.at(0).at(0).toString(), u"coven@chat.shakespeare.lit");
@@ -4064,7 +4068,7 @@ void tst_QXmppMuc::roomFeatureProperties()
     test.injectPresence(selfPresence);
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     auto room = *muc->findRoom(u"coven@chat.shakespeare.lit"_s);
 
     // Before disco#info: defaults
@@ -4117,7 +4121,7 @@ void tst_QXmppMuc::roomFeatureStatus172_173()
     test.injectPresence(selfPresence);
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     injectRoomInfo(test);
     auto room = expectFutureVariant<QXmppMucRoomV2>(joinTask);
 
@@ -5097,7 +5101,7 @@ void tst_QXmppMuc::subscribeToRoomConfig()
                 "<status code='104'/>"
                 "</x>"
                 "</message>");
-    muc->handleMessage(status104);
+    tst_QXmppMuc::handleMessage(muc, status104);
     // Status 104 triggers disco#info re-fetch and config re-fetch
     auto discoId2 = test.expectPacketRandomOrder(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
     auto configId = test.expectPacketRandomOrder(roomConfigRequestXml());
@@ -5226,7 +5230,7 @@ void tst_QXmppMuc::requestRoomConfigJoinsInFlightFetch()
                 "<status code='104'/>"
                 "</x>"
                 "</message>");
-    muc->handleMessage(status104);
+    tst_QXmppMuc::handleMessage(muc, status104);
     // Status 104 triggers disco#info re-fetch + config re-fetch
     auto discoId2 = test.expectPacketRandomOrder(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
     auto configId = test.expectPacketRandomOrder(roomConfigRequestXml());
@@ -5302,7 +5306,7 @@ void tst_QXmppMuc::invitationReceived()
                 "<password>cauldronburn</password>"
                 "</x>"
                 "</message>");
-    muc->handleMessage(msg);
+    tst_QXmppMuc::handleMessage(muc, msg);
 
     QCOMPARE(spy.count(), 1);
     QCOMPARE(spy.at(0).at(0).toString(), u"coven@chat.shakespeare.lit");
@@ -5331,7 +5335,7 @@ void tst_QXmppMuc::invitationReceivedUnknownRoom()
                 "</invite>"
                 "</x>"
                 "</message>");
-    muc->handleMessage(msg);
+    tst_QXmppMuc::handleMessage(muc, msg);
 
     QCOMPARE(spy.count(), 1);
     QCOMPARE(spy.at(0).at(0).toString(), u"coven@chat.shakespeare.lit");
@@ -5383,7 +5387,7 @@ void tst_QXmppMuc::invitationDeclined()
                 "</decline>"
                 "</x>"
                 "</message>");
-    muc->handleMessage(msg);
+    tst_QXmppMuc::handleMessage(muc, msg);
 
     QCOMPARE(spy.count(), 1);
     QCOMPARE(spy.at(0).at(0).toString(), u"coven@chat.shakespeare.lit");
@@ -5411,7 +5415,7 @@ void tst_QXmppMuc::directInvitationReceived()
                 " reason='Hey Hecate, this is the place for all good witches!'"
                 " thread='e0ffe42b28561960c6b12b944a092794b9683a38'/>"
                 "</message>");
-    muc->handleMessage(msg);
+    tst_QXmppMuc::handleMessage(muc, msg);
 
     QCOMPARE(spy.count(), 1);
     auto invitation = spy.at(0).at(0).value<Muc::DirectInvitation>();
@@ -5443,7 +5447,7 @@ static QXmppMucRoomV2 joinRoomAs(TestClient &test, QXmppMucManagerV2 *muc, const
     test.injectPresence(selfPresence);
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     test.inject(u"<iq id='qx1' type='result' from='coven@chat.shakespeare.lit'>"
                 u"<query xmlns='http://jabber.org/protocol/disco#info'>"
                 u"<identity category='conference' type='text'/>"
@@ -5539,7 +5543,7 @@ void tst_QXmppMuc::sendDirectInvitationMembersOnly()
                 "<message from='coven@chat.shakespeare.lit'>"
                 "<x xmlns='http://jabber.org/protocol/muc#user'><item affiliation='outcast' jid='crone1@shakespeare.lit'/></x>"
                 "</message>");
-    QVERIFY(muc->handleMessage(banMessage));
+    QVERIFY(handleMessage(muc, banMessage));
     task = room.sendDirectInvitation(u"crone1@shakespeare.lit"_s);
     answerIq(test, u"<item affiliation=\"member\" jid=\"crone1@shakespeare.lit\"/>"_s);
     QVERIFY(test.takePacket().contains(u"jabber:x:conference"_s));
@@ -5765,7 +5769,7 @@ void tst_QXmppMuc::occupantIdSupported()
 
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
     // The join completes only after disco#info tells whether occupant IDs are supported
     QVERIFY(!joinTask.isFinished());
 
@@ -5827,7 +5831,7 @@ void tst_QXmppMuc::occupantIdStrippedPresence()
 
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
 
     // Inject disco#info WITHOUT occupant-id feature
     test.inject(u"<iq id='qx1' type='result' from='coven@chat.shakespeare.lit'>"
@@ -5954,7 +5958,7 @@ void tst_QXmppMuc::occupantIdAccessor()
 
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
-    muc->handleMessage(subjectMsg);
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
 
     // Inject disco#info WITH occupant-id feature so IDs are not stripped
     test.inject(u"<iq id='qx1' type='result' from='coven@chat.shakespeare.lit'>"

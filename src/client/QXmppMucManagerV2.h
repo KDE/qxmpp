@@ -159,8 +159,6 @@ public:
     */
     Q_SIGNAL void directInvitationReceived(const QXmpp::Muc::DirectInvitation &invitation, const QString &from, const QXmppMessage &message);
 
-    bool handleMessage(const QXmppMessage &);
-
     QXmppTask<QXmpp::SendResult> declineInvitation(const QString &roomJid, QXmpp::Muc::Decline decline);
 
 protected:
@@ -168,6 +166,7 @@ protected:
     void onUnregistered(QXmppClient *client) override;
 
 private:
+    bool handleMessage(const QXmppMessage &);
     QXmppTask<QXmpp::Result<QXmppMucRoomV2>> createRoomAtJid(const QString &roomJid, const QString &nickname);
 
     friend class QXmppMucManagerV2Private;
