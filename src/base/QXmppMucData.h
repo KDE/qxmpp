@@ -72,6 +72,23 @@ private:
     std::optional<QDateTime> m_since;
 };
 
+/*!
+    \enum QXmpp::Muc::Affiliation
+    \inmodule QXmpp
+
+    \brief Long-lived affiliation of a user with a \xep{0045}{Multi-User Chat} room (§5.2).
+
+    The affiliation is bound to the user's bare JID and persists across visits to the room.
+
+    \since QXmpp 1.16
+
+    \value Outcast The user is banned from the room.
+    \value None The user has no affiliation with the room.
+    \value Member The user is a member of the room and can enter members-only rooms.
+    \value Admin The user is an administrator and can manage members and outcasts.
+    \value Owner The user is an owner and can additionally configure or destroy the room and
+    manage admins and owners.
+*/
 enum class Affiliation {
     Outcast,
     None,
@@ -80,6 +97,21 @@ enum class Affiliation {
     Owner,
 };
 
+/*!
+    \enum QXmpp::Muc::Role
+    \inmodule QXmpp
+
+    \brief Role of an occupant in a \xep{0045}{Multi-User Chat} room (§5.1).
+
+    In contrast to the affiliation, the role only lasts for the duration of a visit to the room.
+
+    \since QXmpp 1.16
+
+    \value None The user is not present in the room.
+    \value Visitor The occupant can be present, but cannot send messages in moderated rooms.
+    \value Participant The occupant can send messages to all occupants.
+    \value Moderator The occupant can additionally kick participants and grant or revoke voice.
+*/
 enum class Role {
     None,
     Visitor,
