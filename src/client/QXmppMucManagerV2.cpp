@@ -369,6 +369,16 @@ struct MucRoomData {
         affiliationsGeneration++;
     }
 
+    // The password for rejoining and direct invitations, also after changes of the configuration
+    void updatePassword(const QXmppMucRoomConfig &config)
+    {
+        if (config.isPasswordProtected() == false) {
+            joinOptions.password.clear();
+        } else if (!config.password().isEmpty()) {
+            joinOptions.password = config.password();
+        }
+    }
+
     void updateAffiliation(const QString &jid, Muc::Affiliation affiliation)
     {
         const auto bareJid = jidBare(jid);
@@ -631,6 +641,9 @@ static QDateTime sentTime(const QXmppMessage &message)
         membership to the invitee. This way, also members can invite others to members-only
         rooms if the room allows it. Some clients ignore mediated invitations.
     \endlist
+
+    The password of the room is the one used for joining, or set via
+    QXmppMucRoomV2::setRoomConfig() or received while watching the room configuration.
 
     Received direct invitations are reported via directInvitationReceived() and mediated ones via
     invitationReceived(). Clients may send both for the same room, only one of them should be
@@ -2196,6 +2209,7 @@ void QXmppMucManagerV2Private::fetchRoomConfigSubscribed(const QString &roomJid)
             return;
         }
         data.roomConfig = *config;
+        data.updatePassword(*config);
         for (auto &p : waiters) {
             p.finish(*config);
         }
@@ -3735,6 +3749,7 @@ QXmppTask<Result<QXmppMucRoomConfig>> QXmppMucRoomV2::requestRoomConfig(bool wat
         co_return QXmppError { u"Server returned an invalid or missing muc#roomconfig form."_s };
     }
     data->roomConfig = config;
+    data->updatePassword(*config);
     co_return std::move(*config);
 }
 
@@ -3760,9 +3775,14 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &conf
 
     auto form = config.toDataForm();
     form.setType(QXmppDataForm::Submit);
+    // config may be gone when the coroutine resumes
+    const auto submittedConfig = config;
 
     const bool wasCreating = (data->state == Creating);
     auto result = co_await data->manager->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = jidOrNull(data->roomJid), .payload = MucOwnerQuery { .form = std::move(form) } }).withContext(data->manager);
+    if (std::holds_alternative<Success>(result)) {
+        data->updatePassword(submittedConfig);
+    }
     // Re-check the state: a disconnect during the await may have deactivated the room
     // (state reset to NotJoined), in which case we must not stomp it back to Joined.
     if (std::holds_alternative<Success>(result) && wasCreating && data->state == Creating) {

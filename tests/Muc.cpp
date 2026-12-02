@@ -172,6 +172,7 @@ private:
     Q_SLOT void inviteMembersOnly();
     Q_SLOT void inviteAsMember();
     Q_SLOT void invitePasswordUnknown();
+    Q_SLOT void invitePasswordFromRoomConfig();
     Q_SLOT void requestReservedNickname();
     Q_SLOT void requestReservedNicknameNone();
     Q_SLOT void requestRegistrationForm();
@@ -5692,6 +5693,50 @@ void tst_QXmppMuc::invitePasswordUnknown()
     // only the room knows the password
     auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
     test.expect(QString(mediatedInvitation));
+    test.expectNoPacket();
+}
+
+void tst_QXmppMuc::invitePasswordFromRoomConfig()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinRoomAs(test, muc, u"owner"_s, {}, u"old"_s);
+
+    // the password set via the room configuration is used
+    QXmppMucRoomConfig config;
+    config.setPasswordProtected(true);
+    config.setPassword(u"cauldronburn"_s);
+    auto configTask = room.setRoomConfig(config);
+    answerIq(test, u"muc#roomconfig_roomsecret"_s);
+    expectFutureVariant<QXmpp::Success>(configTask);
+
+    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    QVERIFY(test.takePacket().contains(u"password=\"cauldronburn\""_s));
+
+    // also a configuration received while watching it
+    auto requestTask = room.requestRoomConfig();
+    static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
+    const auto request = test.takePacket();
+    test.inject(u"<iq id='"_s + idRegex.match(request).captured(1) + u"' from='coven@chat.shakespeare.lit' type='result'>"
+                                                                     u"<query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='form'>"
+                                                                     u"<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/muc#roomconfig</value></field>"
+                                                                     u"<field var='muc#roomconfig_passwordprotectedroom' type='boolean'><value>1</value></field>"
+                                                                     u"<field var='muc#roomconfig_roomsecret' type='text-private'><value>newsecret</value></field>"
+                                                                     u"</x></query></iq>"_s);
+    expectFutureVariant<QXmppMucRoomConfig>(requestTask);
+    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    QVERIFY(test.takePacket().contains(u"password=\"newsecret\""_s));
+
+    // no password anymore
+    config = {};
+    config.setPasswordProtected(false);
+    configTask = room.setRoomConfig(config);
+    answerIq(test, u"muc#roomconfig_passwordprotectedroom"_s);
+    expectFutureVariant<QXmpp::Success>(configTask);
+    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    QVERIFY(!test.takePacket().contains(u"password"_s));
     test.expectNoPacket();
 }
 
