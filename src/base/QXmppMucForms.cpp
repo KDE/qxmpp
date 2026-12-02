@@ -33,6 +33,7 @@ struct QXmppMucRoomInfoPrivate : QSharedData {
     std::optional<bool> subjectChangeable;
     QStringList avatarHashes;
     std::optional<double> messageActivity;
+    std::optional<bool> canMembersInvite;
 };
 
 /*! Tries to parse \a form into QXmppMucRoomInfo. */
@@ -86,6 +87,8 @@ bool QXmppMucRoomInfo::parseField(const QXmppDataForm::Field &field)
         d->avatarHashes = value.toStringList();
     } else if (key == u"{urn:xmpp:muc-activity}message-activity") {
         d->messageActivity = parseDouble(value.toString());
+    } else if (key == u"muc#roomconfig_allowinvites") {
+        d->canMembersInvite = parseBool(value);
     } else {
         return false;
     }
@@ -104,6 +107,7 @@ void QXmppMucRoomInfo::serializeForm(QXmppDataForm &f) const
     serializeOptional(f, Type::BooleanField, u"muc#roominfo_subjectmod", d->subjectChangeable);
     serializeEmptyable(f, Type::TextMultiField, u"muc#roominfo_avatarhash", d->avatarHashes);
     serializeOptionalNumber(f, Type::TextSingleField, u"{urn:xmpp:muc-activity}message-activity", d->messageActivity);
+    serializeOptional(f, Type::BooleanField, u"muc#roomconfig_allowinvites", d->canMembersInvite);
 }
 
 /*! Returns Maximum Number of History Messages Returned by Room */
@@ -257,6 +261,30 @@ void QXmppMucRoomInfo::setMessageActivity(std::optional<double> messagesPerHour)
 }
 
 /*!
+    Returns whether members are allowed to invite others to the room, or \c std::nullopt if the
+    room does not provide this information.
+
+    Corresponds to \c muc#roomconfig_allowinvites, which some services include in the room
+    information. Admins and owners are always allowed to invite others.
+
+    \since QXmpp 1.18
+*/
+std::optional<bool> QXmppMucRoomInfo::canMembersInvite() const
+{
+    return d->canMembersInvite;
+}
+
+/*!
+    Sets whether members are allowed to invite others to the room to \a value.
+
+    \since QXmpp 1.18
+*/
+void QXmppMucRoomInfo::setCanMembersInvite(std::optional<bool> value)
+{
+    d->canMembersInvite = value;
+}
+
+/*!
     Returns whether this is equal to \a other.
 */
 bool QXmppMucRoomInfo::operator==(const QXmppMucRoomInfo &other) const
@@ -269,7 +297,8 @@ bool QXmppMucRoomInfo::operator==(const QXmppMucRoomInfo &other) const
         d->subject == other.d->subject &&
         d->subjectChangeable == other.d->subjectChangeable &&
         d->avatarHashes == other.d->avatarHashes &&
-        d->messageActivity == other.d->messageActivity;
+        d->messageActivity == other.d->messageActivity &&
+        d->canMembersInvite == other.d->canMembersInvite;
 }
 
 /*!

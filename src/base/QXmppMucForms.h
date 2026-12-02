@@ -46,6 +46,9 @@ public:
     std::optional<double> messageActivity() const;
     void setMessageActivity(std::optional<double> messagesPerHour);
 
+    std::optional<bool> canMembersInvite() const;
+    void setCanMembersInvite(std::optional<bool> value);
+
     bool operator==(const QXmppMucRoomInfo &other) const;
 
 protected:

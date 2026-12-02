@@ -105,6 +105,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - MixManager: Fix crash on configuration and information events without items (@lnj, !878)
  - HttpUpload: Strip newlines from the header values of upload slots (@lnj, !878)
  - Deprecate `QXmppUploadRequestManager` and `QXmppUploadService`, use `QXmppHttpUploadManager` (@lnj, !878)
+ - Add `QXmppMucRoomInfo::canMembersInvite()` (@lnj)
 
 Breaking changes:
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)

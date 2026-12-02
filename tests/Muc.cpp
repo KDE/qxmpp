@@ -2898,6 +2898,7 @@ void tst_QXmppMuc::roomInfoForm()
 <field var='muc#roominfo_pubsub' label='Associated pubsub node'><value>xmpp:pubsub.shakespeare.lit?;node=the-coven-node</value></field>
 <field var='muc#roominfo_avatarhash' type='text-multi' label='Avatar hash'><value>a31c4bd04de69663cfd7f424a8453f4674da37ff</value><value>b9b256f999ded52c2fa14fb007c2e5b979450cbb</value></field>
 <field var='{urn:xmpp:muc-activity}message-activity' label='Messages per hour'><value>23.42</value></field>
+<field var='muc#roomconfig_allowinvites' type='boolean' label='Allow users to invite other users'><value>1</value></field>
 </x>)");
 
     QXmppDataForm form;
@@ -2915,6 +2916,7 @@ void tst_QXmppMuc::roomInfoForm()
     auto hashes = QStringList { u"a31c4bd04de69663cfd7f424a8453f4674da37ff"_s, u"b9b256f999ded52c2fa14fb007c2e5b979450cbb"_s };
     QCOMPARE(roomInfo->avatarHashes(), hashes);
     QCOMPARE(roomInfo->messageActivity(), std::optional { 23.42 });
+    QCOMPARE(roomInfo->canMembersInvite(), std::optional { true });
 
     form = roomInfo->toDataForm();
     QVERIFY(!form.isNull());
@@ -2930,6 +2932,7 @@ void tst_QXmppMuc::roomInfoForm()
         "<field type=\"boolean\" var=\"muc#roominfo_subjectmod\"><value>true</value></field>"
         "<field type='text-multi' var='muc#roominfo_avatarhash'><value>a31c4bd04de69663cfd7f424a8453f4674da37ff</value><value>b9b256f999ded52c2fa14fb007c2e5b979450cbb</value></field>"
         "<field type=\"text-single\" var=\"{urn:xmpp:muc-activity}message-activity\"><value>23.42</value></field>"
+        "<field type=\"boolean\" var=\"muc#roomconfig_allowinvites\"><value>true</value></field>"
         "</x>");
     serializePacket(form, xml2);
 }
