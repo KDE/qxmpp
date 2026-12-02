@@ -108,6 +108,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - MucManagerV2: Add `QXmppMucRoomV2::sendDirectInvitation()`, which grants membership of members-only rooms to the invitee first, `sendMediatedInvitation()` and `canInvite()` (@lnj)
  - Add `QXmppMucRoomInfo::canMembersInvite()` (@lnj)
  - Add `QXmppMucRoomConfig::enableArchiving()` for `muc#roomconfig_enablearchiving` (@lnj)
+ - MucManagerV2: Add `QXmppMucRoomV2::hasArchive()` telling whether the room provides a MAM archive (@lnj)
 
 Breaking changes:
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)

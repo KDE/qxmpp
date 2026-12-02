@@ -4078,6 +4078,7 @@ void tst_QXmppMuc::roomFeatureProperties()
     QVERIFY(!room.isModerated().value());
     QVERIFY(!room.isPersistent().value());
     QVERIFY(!room.isPasswordProtected().value());
+    QVERIFY(!room.hasArchive().value());
 
     // Inject disco#info with all room feature flags set
     test.inject(u"<iq id='qx1' type='result' from='coven@chat.shakespeare.lit'>"
@@ -4088,6 +4089,7 @@ void tst_QXmppMuc::roomFeatureProperties()
                 "<feature var='muc_moderated'/>"
                 "<feature var='muc_persistent'/>"
                 "<feature var='muc_passwordprotected'/>"
+                u"<feature var='urn:xmpp:mam:2'/>"
                 "</query></iq>"_s);
     expectFutureVariant<QXmppMucRoomV2>(joinTask);
 
@@ -4097,6 +4099,7 @@ void tst_QXmppMuc::roomFeatureProperties()
     QVERIFY(room.isModerated().value());
     QVERIFY(room.isPersistent().value());
     QVERIFY(room.isPasswordProtected().value());
+    QVERIFY(room.hasArchive().value());
 }
 
 void tst_QXmppMuc::roomFeatureStatus172_173()

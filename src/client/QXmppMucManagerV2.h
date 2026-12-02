@@ -259,6 +259,7 @@ public:
     QBindable<bool> isModerated() const;
     QBindable<bool> isPersistent() const;
     QBindable<bool> isPasswordProtected() const;
+    QBindable<bool> hasArchive() const;
     QBindable<QString> description() const;
     QBindable<QString> language() const;
     QBindable<QStringList> contactJids() const;

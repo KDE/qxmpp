@@ -180,6 +180,8 @@ struct MucRoomData {
     QProperty<bool> isModerated;
     QProperty<bool> isPersistent;
     QProperty<bool> isPasswordProtected;
+    // XEP-0313
+    QProperty<bool> hasArchive;
     // XEP-0425: whether the room supports moderated message retraction (disco feature).
     QProperty<bool> supportsModeration;
     // Room info fields populated from muc#roominfo (re-fetched on status code 104)
@@ -2009,6 +2011,7 @@ void QXmppMucManagerV2Private::fetchRoomInfo(const QString &roomJid)
             data.isModerated = features.contains(muc_feat_moderated);
             data.isPersistent = features.contains(muc_feat_persistent);
             data.isPasswordProtected = features.contains(muc_feat_passwordprotected);
+            data.hasArchive = features.contains(ns_mam);
             if (data.avatarHashes.value() != oldHashes) {
                 data.avatarOutdated = true;
             }
@@ -2836,6 +2839,25 @@ QBindable<bool> QXmppMucRoomV2::isModerated() const
 QBindable<bool> QXmppMucRoomV2::isPersistent() const
 {
     return &m_data->isPersistent;
+}
+
+/*!
+    Returns whether the room provides an archive of its messages, which can be retrieved via
+    \xep{0313}{Message Archive Management}, e.g. with QXmppMamManager::retrieve() and the room
+    JID as archive.
+
+    Populated from the \c urn:xmpp:mam:2 disco feature of the room on join and re-fetched on
+    status code 104. Prosody and ejabberd only announce it if archiving is enabled for the room
+    (QXmppMucRoomConfig::enableArchiving()). Other services announce it for all rooms if they
+    support archives, so the archive of a room may also be empty.
+
+    Defaults to \c false until disco\#info arrives.
+
+    \since QXmpp 1.18
+*/
+QBindable<bool> QXmppMucRoomV2::hasArchive() const
+{
+    return &m_data->hasArchive;
 }
 
 /*!
