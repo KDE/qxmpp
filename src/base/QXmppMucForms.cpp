@@ -490,6 +490,7 @@ struct QXmppMucRoomConfigPrivate : QSharedData {
     std::optional<bool> canMembersInvite;
     std::optional<QXmppMucRoomConfig::AllowPrivateMessages> allowPrivateMessages;
     std::optional<bool> enableLogging;
+    std::optional<bool> enableArchiving;
     std::optional<int> maxUsers;
     QStringList owners;
     QStringList admins;
@@ -558,6 +559,8 @@ bool QXmppMucRoomConfig::parseField(const QXmppDataForm::Field &field)
         d->allowPrivateMessages = Enums::fromString<AllowPrivateMessages>(value.toString());
     } else if (key == u"muc#roomconfig_enablelogging") {
         d->enableLogging = parseBool(value);
+    } else if (key == u"muc#roomconfig_enablearchiving") {
+        d->enableArchiving = parseBool(value);
     } else if (key == u"muc#roomconfig_maxusers") {
         const auto str = value.toString();
         if (str == u"none" || str.isEmpty()) {
@@ -616,6 +619,7 @@ void QXmppMucRoomConfig::serializeForm(QXmppDataForm &f) const
         serializeValue(f, Type::ListSingleField, u"muc#roomconfig_allowpm"_s, val);
     }
     serializeOptional(f, Type::BooleanField, u"muc#roomconfig_enablelogging", d->enableLogging);
+    serializeOptional(f, Type::BooleanField, u"muc#roomconfig_enablearchiving", d->enableArchiving);
     if (d->maxUsers.has_value()) {
         const QString val = (*d->maxUsers == 0) ? u"none"_s : QString::number(*d->maxUsers);
         serializeValue(f, Type::ListSingleField, u"muc#roomconfig_maxusers"_s, val);
@@ -965,6 +969,31 @@ std::optional<bool> QXmppMucRoomConfig::enableLogging() const
 void QXmppMucRoomConfig::setEnableLogging(std::optional<bool> value)
 {
     d->enableLogging = value;
+}
+
+/*!
+    Returns whether the service archives the messages of the room, so that they can be retrieved
+    via \xep{0313}{Message Archive Management}.
+
+    In contrast to enableLogging(), this is not about public logs of the room.
+
+    Corresponds to \c muc#roomconfig_enablearchiving.
+
+    \since QXmpp 1.18
+*/
+std::optional<bool> QXmppMucRoomConfig::enableArchiving() const
+{
+    return d->enableArchiving;
+}
+
+/*!
+    Sets whether the service archives the messages of the room to \a value.
+
+    \since QXmpp 1.18
+*/
+void QXmppMucRoomConfig::setEnableArchiving(std::optional<bool> value)
+{
+    d->enableArchiving = value;
 }
 
 /*!

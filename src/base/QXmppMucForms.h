@@ -177,6 +177,9 @@ public:
     std::optional<bool> enableLogging() const;
     void setEnableLogging(std::optional<bool> value);
 
+    std::optional<bool> enableArchiving() const;
+    void setEnableArchiving(std::optional<bool> value);
+
     std::optional<int> maxUsers() const;
     void setMaxUsers(std::optional<int> value);
 

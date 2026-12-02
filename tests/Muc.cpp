@@ -5004,6 +5004,7 @@ void tst_QXmppMuc::roomConfigForm()
 <field type='boolean' var='muc#roomconfig_allowinvites'><value>1</value></field>
 <field type='list-single' var='muc#roomconfig_allowpm'><value>participants</value></field>
 <field type='boolean' var='muc#roomconfig_enablelogging'><value>0</value></field>
+<field type='boolean' var='muc#roomconfig_enablearchiving'><value>1</value></field>
 <field type='list-single' var='muc#roomconfig_maxusers'><value>50</value></field>
 <field type='jid-multi' var='muc#roomconfig_roomowners'><value>crone1@shakespeare.lit</value></field>
 <field type='jid-multi' var='muc#roomconfig_roomadmins'><value>wiccarocks@shakespeare.lit</value></field>
@@ -5027,6 +5028,7 @@ void tst_QXmppMuc::roomConfigForm()
     QCOMPARE(config->canMembersInvite(), std::optional<bool>(true));
     QCOMPARE(config->allowPrivateMessages(), std::optional(QXmppMucRoomConfig::AllowPrivateMessages::Participants));
     QCOMPARE(config->enableLogging(), std::optional<bool>(false));
+    QCOMPARE(config->enableArchiving(), std::optional<bool>(true));
     QCOMPARE(config->maxUsers(), std::optional<int>(50));
     QCOMPARE(config->owners(), QStringList { u"crone1@shakespeare.lit"_s });
     QCOMPARE(config->admins(), QStringList { u"wiccarocks@shakespeare.lit"_s });
@@ -5049,6 +5051,7 @@ void tst_QXmppMuc::roomConfigForm()
                                              "<field type=\"boolean\" var=\"muc#roomconfig_allowinvites\"><value>true</value></field>"
                                              "<field type=\"list-single\" var=\"muc#roomconfig_allowpm\"><value>participants</value></field>"
                                              "<field type=\"boolean\" var=\"muc#roomconfig_enablelogging\"><value>false</value></field>"
+                                             "<field type=\"boolean\" var=\"muc#roomconfig_enablearchiving\"><value>true</value></field>"
                                              "<field type=\"list-single\" var=\"muc#roomconfig_maxusers\"><value>50</value></field>"
                                              "<field type=\"jid-multi\" var=\"muc#roomconfig_roomowners\"><value>crone1@shakespeare.lit</value></field>"
                                              "<field type=\"jid-multi\" var=\"muc#roomconfig_roomadmins\"><value>wiccarocks@shakespeare.lit</value></field>"
