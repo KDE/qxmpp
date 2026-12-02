@@ -88,6 +88,10 @@ struct QXmppMucManagerV2Private {
     QXmppTask<void> resolveRecipients(QXmpp::Messages::OutgoingMessage &message);
     QXmppTask<QXmpp::Result<>> requestAffiliations(QXmpp::Private::MucRoomData &data);
     QXmppTask<void> fetchAffiliations(QString roomJid, uint64_t generation);
+    bool isJoined(const QXmpp::Private::MucRoomData &data) const;
+    QXmppTask<QXmpp::Result<>> grantMembership(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString inviteeJid);
+    QXmppTask<QXmpp::SendResult> sendDirectInvitation(const QXmpp::Private::MucRoomData &data, const QString &to, QXmpp::Muc::DirectInvitation invitation, QXmppMessage message);
+    QXmppTask<QXmpp::SendResult> sendMediatedInvitation(const QXmpp::Private::MucRoomData &data, QXmpp::Muc::Invite invite);
     QXmppTask<void> confirmDelivery(const QXmpp::Messages::OutgoingMessage &message, std::optional<QXmpp::Result<QXmpp::Messages::Confirmation>> &confirmation);
 
     // XEP-0410: MUC Self-Ping

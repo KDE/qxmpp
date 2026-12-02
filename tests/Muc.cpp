@@ -168,6 +168,10 @@ private:
     Q_SLOT void sendDirectInvitationListsForbidden();
     Q_SLOT void sendDirectInvitationNotAllowed();
     Q_SLOT void canInvite();
+    Q_SLOT void invite();
+    Q_SLOT void inviteMembersOnly();
+    Q_SLOT void inviteAsMember();
+    Q_SLOT void invitePasswordUnknown();
     Q_SLOT void requestReservedNickname();
     Q_SLOT void requestReservedNicknameNone();
     Q_SLOT void requestRegistrationForm();
@@ -5603,6 +5607,91 @@ void tst_QXmppMuc::sendDirectInvitationNotAllowed()
     // but invite members
     task = room.sendDirectInvitation(u"crone1@shakespeare.lit"_s);
     QVERIFY(test.takePacket().contains(u"jabber:x:conference"_s));
+    test.expectNoPacket();
+}
+
+static const auto mediatedInvitation = u"<message to='coven@chat.shakespeare.lit' type='normal'>"
+                                       u"<x xmlns='http://jabber.org/protocol/muc#user'>"
+                                       u"<invite to='hecate@shakespeare.lit'><reason>Hi</reason></invite>"
+                                       u"</x></message>"_s;
+static const auto directInvitation = u"<message to='hecate@shakespeare.lit' type='normal'>"
+                                     u"<x xmlns='jabber:x:conference' jid='coven@chat.shakespeare.lit' reason='Hi'/>"
+                                     u"</message>"_s;
+
+void tst_QXmppMuc::invite()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinRoomAs(test, muc, u"none"_s);
+
+    // open rooms: direct invitation only
+    auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
+    test.expect(QString(directInvitation));
+    test.expectNoPacket();
+
+    task = room.invite(u"invalid@"_s);
+    expectFutureVariant<QXmppError>(task);
+    test.expectNoPacket();
+}
+
+void tst_QXmppMuc::inviteMembersOnly()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinRoomAs(test, muc, u"admin"_s, membersOnlyInfo);
+
+    // admins grant membership and send a direct invitation, the arguments are gone meanwhile
+    auto task = room.invite(QString::fromUtf8("hecate@shakespeare.lit"), QString::fromUtf8("Hi"));
+    answerAffiliationLists(test, {});
+    answerIq(test, grantHecateMembership);
+    test.expect(QString(directInvitation));
+    test.expectNoPacket();
+}
+
+void tst_QXmppMuc::inviteAsMember()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    const auto allowInvites = u"<x xmlns='jabber:x:data' type='result'>"
+                              u"<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/muc#roominfo</value></field>"
+                              u"<field var='muc#roomconfig_allowinvites' type='boolean'><value>1</value></field>"
+                              u"</x>"_s;
+    auto room = joinRoomAs(test, muc, u"member"_s, membersOnlyInfo + allowInvites);
+
+    // the room grants membership for the mediated invitation, the direct one reaches all clients
+    auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
+    test.expect(QString(mediatedInvitation));
+    test.expect(QString(directInvitation));
+    test.expectNoPacket();
+
+    // not allowed without allowinvites
+    TestClient test2(true);
+    test2.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test2.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc2 = test2.addNewExtension<QXmppMucManagerV2>();
+    auto room2 = joinRoomAs(test2, muc2, u"member"_s, membersOnlyInfo);
+    task = room2.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
+    expectFutureVariant<QXmppError>(task);
+    test2.expectNoPacket();
+}
+
+void tst_QXmppMuc::invitePasswordUnknown()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinRoomAs(test, muc, u"owner"_s, u"<feature var='muc_passwordprotected'/>"_s);
+
+    // only the room knows the password
+    auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
+    test.expect(QString(mediatedInvitation));
     test.expectNoPacket();
 }
 

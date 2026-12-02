@@ -135,6 +135,9 @@ public:
         Emitted when a mediated \a invite is received from the room at \a roomJid, protected by
         the given \a password (if any).
 
+        The inviting user (Muc::Invite::from()) is only claimed by the room, which could fake it.
+        It should not be used to decide whether the invitation is trusted, e.g. via the roster.
+
         The user is not yet in the room at this point. Call joinRoom() to accept
         or declineInvitation() to decline.
 
@@ -293,6 +296,7 @@ public:
 
     QXmppTask<QXmpp::SendResult> requestVoice();
     QXmppTask<QXmpp::SendResult> answerVoiceRequest(const QXmppMucVoiceRequest &request, bool allow);
+    QXmppTask<QXmpp::SendResult> invite(QString jid, QString reason = {});
     QXmppTask<QXmpp::SendResult> sendDirectInvitation(QString to, QXmpp::Muc::DirectInvitation invitation = {}, QXmppMessage message = {});
     QXmppTask<QXmpp::SendResult> sendMediatedInvitation(QXmpp::Muc::Invite invite);
 
