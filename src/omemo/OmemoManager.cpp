@@ -292,6 +292,7 @@ QXmppTask<void> OmemoManagerPrivate::setUp()
         auto &state = versions.at(version);
         state.refreshedDeviceLists.clear();
         state.receivedDeviceLists.clear();
+        state.bundles.clear();
     }
 
     for (auto version : ALL_VERSIONS) {
@@ -559,7 +560,7 @@ void OmemoManagerPrivate::storeDeviceListChanges(Version version, const QString 
     }
     updateWatch(jid);
     if (!changes.added.isEmpty()) {
-        buildSessions(jid);
+        fetchBundles(jid);
     }
 }
 
@@ -574,6 +575,7 @@ void OmemoManagerPrivate::removeExpiredDevices()
             for (auto id : expired) {
                 jidIt->remove(id);
                 state.keys.sessions.remove({ jidIt.key(), id });
+                state.bundles.remove({ jidIt.key(), id });
                 storage->removeDevice(version, jidIt.key(), id);
             }
             if (!expired.isEmpty()) {
@@ -773,7 +775,7 @@ QXmppTask<void> OmemoManagerPrivate::startWatch(QString jid)
     } else if (requestResults.value(jid, DeviceWatch::State::Error) == DeviceWatch::State::Loaded) {
         // The device lists have been notified about since they were requested by an earlier watch.
         watches.value(jid).lock()->state = DeviceWatch::State::Loaded;
-        co_await buildSessions(jid).withContext(q);
+        co_await fetchBundles(jid).withContext(q);
     } else {
         co_await refreshWatch(jid).withContext(q);
     }
@@ -818,7 +820,7 @@ QXmppTask<void> OmemoManagerPrivate::refreshWatch(QString jid)
         }
     }
     co_await updateWatch(jid).withContext(q);
-    co_await buildSessions(jid).withContext(q);
+    co_await fetchBundles(jid).withContext(q);
 }
 
 // Subscribes to the device list of a watched JID if needed and requests it. Returns whether it has
@@ -1087,16 +1089,17 @@ bool OmemoManagerPrivate::isUsable(const Device &device)
         stored->unrespondedSentStanzasCount < UNRESPONDED_STANZAS_UNTIL_ENCRYPTION_STOPS;
 }
 
-// Builds the missing sessions with the devices of a watched JID. Devices using OMEMO 2 are only
-// encrypted for with OMEMO 2 if both versions are enabled (see selectDevices()), so only the keys of
-// their OMEMO 0 devices are fetched, e.g. for Device::omemo0KeyId.
-QXmppTask<void> OmemoManagerPrivate::buildSessions(QString jid)
+// Fetches the bundles of the devices of a watched JID without session, so their keys are known and
+// the sessions can be built right before sending without network access. Devices using OMEMO 2 are
+// only encrypted for with OMEMO 2 if both versions are enabled (see selectDevices()), so only the
+// keys of their OMEMO 0 devices are fetched, e.g. for Device::omemo0KeyId.
+QXmppTask<void> OmemoManagerPrivate::fetchBundles(QString jid)
 {
     if (!isSetUp || !isLoggedIn || watches.value(jid).expired()) {
         co_return;
     }
     // Devices added meanwhile are handled by another run.
-    if (!sessionBuilds.tryStart(jid)) {
+    if (!bundleFetches.tryStart(jid)) {
         co_return;
     }
     // all devices of a version at once, OMEMO 2 first, so the devices using it are known
@@ -1110,10 +1113,10 @@ QXmppTask<void> OmemoManagerPrivate::buildSessions(QString jid)
         for (auto id : deviceIds(version, jid)) {
             devices.append({ version, jid, id });
         }
-        co_await prepareSessions(devices, DEFAULT_ACCEPTED_TRUST_LEVELS, perDevice && version == Version::Omemo0).withContext(q);
+        co_await prepareSessions(devices, DEFAULT_ACCEPTED_TRUST_LEVELS, Preparation::Bundle, perDevice && version == Version::Omemo0).withContext(q);
     }
-    if (sessionBuilds.finish(jid)) {
-        co_await buildSessions(jid).withContext(q);
+    if (bundleFetches.finish(jid)) {
+        co_await fetchBundles(jid).withContext(q);
     }
 }
 
@@ -1679,10 +1682,11 @@ QBindable<QString> DeviceWatch::authenticationUri() const
     Without presence subscription, i.e. without notifications about changed device lists, the
     device lists of the enabled versions are subscribed to explicitly. The subscriptions are kept
     until the next login, so the device lists are not requested again if \a jid is watched again
-    in the same session. Sessions with the devices with accepted trust levels are built in advance,
-    so the first message can be encrypted faster and the keys of the devices become known. With
-    both versions enabled, only the key of OMEMO 0 is fetched for a device using OMEMO 2, since it
-    gets messages only with OMEMO 2.
+    in the same session. The bundles of the devices are fetched in advance, so the keys of the
+    devices become known and the first message is encrypted without waiting for them. As
+    recommended by \xep{0384}, the sessions are only built right before sending, so the contact
+    learns soon which of its pre keys has been used. With both versions enabled, only the key of
+    OMEMO 0 is fetched for a device using OMEMO 2, since it gets messages only with OMEMO 2.
 
     The explicit subscriptions use the full JID of this client. The service of \a jid, and
     possibly \a jid itself, can therefore see the resource and that its devices have been watched,
@@ -1899,6 +1903,7 @@ QXmppTask<void> OmemoManager::removeContactDevices(Jid contactJid)
         state.keys.sessions.removeIf([&](decltype(state.keys.sessions)::iterator it) { return it.key().jid == jid; });
         state.pendingSessionBuilds.removeIf([&](const Address &address) { return address.jid == jid; });
         state.heartbeatRatchetKeys.removeIf([&](decltype(state.heartbeatRatchetKeys)::iterator it) { return it.key().jid == jid; });
+        state.bundles.removeIf([&](decltype(state.bundles)::iterator it) { return it.key().jid == jid; });
         state.replacedSessions.removeIf([&](const Address &address) { return address.jid == jid; });
         state.refreshedDeviceLists.remove(jid);
         state.receivedDeviceLists.remove(jid);
@@ -1962,6 +1967,7 @@ QXmppTask<void> OmemoManager::resetOwnDeviceLocally()
         state.receivedDeviceLists.clear();
         state.pendingSessionBuilds.clear();
         state.heartbeatRatchetKeys.clear();
+        state.bundles.clear();
         state.replacedSessions.clear();
     }
     d->bundlePublications.clear();

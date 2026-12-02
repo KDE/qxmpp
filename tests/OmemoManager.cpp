@@ -2692,8 +2692,8 @@ private:
     Q_SLOT void requestsAreShared();
     Q_SLOT void sessionsArePreparedAtOnce_data();
     Q_SLOT void sessionsArePreparedAtOnce();
-    Q_SLOT void watchBuildsSessionsAtOnce();
-    Q_SLOT void watchBuildsSessionsWithOtherOmemo0Devices();
+    Q_SLOT void watchFetchesBundlesAtOnce();
+    Q_SLOT void watchFetchesBundlesOfOtherOmemo0Devices();
     Q_SLOT void devicesAreStoredOncePerIteration_data();
     Q_SLOT void devicesAreStoredOncePerIteration();
     Q_SLOT void automaticMaxDevicesPerStanza();
@@ -3990,7 +3990,7 @@ void tst_OmemoManager2::sessionsArePreparedAtOnce()
 
 // A device watch requests the device lists of both versions and then the bundles of each version at
 // once. Of the devices using OMEMO 2, only the keys of OMEMO 0 are fetched.
-void tst_OmemoManager2::watchBuildsSessionsAtOnce()
+void tst_OmemoManager2::watchFetchesBundlesAtOnce()
 {
     FakePubSubService server;
     Account alice(nullptr, &server, u"alice@wonderland.lit/rabbithole"_s);
@@ -4021,17 +4021,31 @@ void tst_OmemoManager2::watchBuildsSessionsAtOnce()
     const auto devices = watch.devices().value();
     QCOMPARE(devices.size(), 2);
     const auto &state = alice.manager->d->versions;
+    // The sessions are built right before sending (XEP-0384).
     for (const auto &device : devices) {
+        const Address address { bob.jid().toString(), device.id };
         QVERIFY(!device.keyId.isEmpty());
         QCOMPARE(device.omemo0KeyId, QXmpp::Omemo::Private::omemo0IdentityKey(device.keyId));
-        QVERIFY(state.at(Version::Omemo2).sessions->hasSession({ bob.jid().toString(), device.id }));
-        QVERIFY(!state.at(Version::Omemo0).sessions->hasSession({ bob.jid().toString(), device.id }));
+        QVERIFY(!state.at(Version::Omemo2).sessions->hasSession(address));
+        QVERIFY(state.at(Version::Omemo2).bundles.contains(address));
+        QVERIFY(!state.at(Version::Omemo0).bundles.contains(address));
+    }
+
+    // without requesting the bundles again
+    server.resetRequestCounts();
+    alice.encryption = Version::Omemo2;
+    QVERIFY(!alice.sendMessage(bob.jid(), u"Hello"_s).isEmpty());
+    QCOMPARE(server.requestCount(u"items"_s), 0);
+    for (const auto &device : devices) {
+        const Address address { bob.jid().toString(), device.id };
+        QVERIFY(state.at(Version::Omemo2).sessions->hasSession(address));
+        QVERIFY(!state.at(Version::Omemo2).bundles.contains(address));
     }
 }
 
-// An OMEMO 0 device with the ID of an OMEMO 2 device but another key is another device, a session is
-// built with it.
-void tst_OmemoManager2::watchBuildsSessionsWithOtherOmemo0Devices()
+// An OMEMO 0 device with the ID of an OMEMO 2 device but another key is another device, its bundle is
+// fetched.
+void tst_OmemoManager2::watchFetchesBundlesOfOtherOmemo0Devices()
 {
     FakePubSubService server;
     Account alice(nullptr, &server, u"alice@wonderland.lit/rabbithole"_s);
@@ -4051,8 +4065,8 @@ void tst_OmemoManager2::watchBuildsSessionsWithOtherOmemo0Devices()
     auto watch = alice.manager->watchDevices(bob.jid());
     server.process();
     const auto &state = alice.manager->d->versions;
-    QVERIFY(state.at(Version::Omemo2).sessions->hasSession({ bob.jid().toString(), bob.deviceId() }));
-    QVERIFY(state.at(Version::Omemo0).sessions->hasSession({ bob.jid().toString(), bob.deviceId() }));
+    QVERIFY(state.at(Version::Omemo2).bundles.contains({ bob.jid().toString(), bob.deviceId() }));
+    QVERIFY(state.at(Version::Omemo0).bundles.contains({ bob.jid().toString(), bob.deviceId() }));
     QCOMPARE(watch.devices().value().size(), 2);
 }
 
@@ -4942,13 +4956,14 @@ void tst_OmemoManager2::watchDevices()
     auto watch = alice.manager->watchDevices(bob.jid());
     server.process();
 
-    // The sessions are built in advance, so the keys are known. Of the device using OMEMO 2, only
+    // The bundles are fetched in advance, so the keys are known. Of the device using OMEMO 2, only
     // the key of OMEMO 0 is fetched. The device is listed once with the keys of both versions.
     const auto bobId = bob.deviceId();
     const auto bobKey = bob.manager->d->versions.at(Version::Omemo2).sessions->ownIdentityKey();
     const auto bobOmemo0Key = bob.manager->d->versions.at(Version::Omemo0).sessions->ownIdentityKey();
     QCOMPARE(watch.devices().value(), (QList<Device> { { Version::Omemo2, bob.jid(), bobId, u"Workshop"_s, bobKey, TrustLevel::AutomaticallyTrusted, bobOmemo0Key, bobOmemo0Key.mid(1) } }));
-    QCOMPARE(alice.manager->d->versions.at(version).sessions->hasSession({ bob.jid(), bobId }), version == Version::Omemo2);
+    QVERIFY(!alice.manager->d->versions.at(version).sessions->hasSession({ bob.jid(), bobId }));
+    QCOMPARE(alice.manager->d->versions.at(version).bundles.contains({ bob.jid(), bobId }), version == Version::Omemo2);
 
     // updated on trust changes
     alice.manager->setTrustLevel(watch.devices().value(), TrustLevel::Authenticated);

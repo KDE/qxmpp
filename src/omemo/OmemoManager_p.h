@@ -88,6 +88,14 @@ struct DeviceAddress {
     uint32_t deviceId = 0;
 };
 
+// How far prepareSession() goes for a device without session
+enum class Preparation {
+    // fetches the bundle without building a session, e.g. in advance for watched JIDs
+    Bundle,
+    // builds the session, right before sending
+    Session,
+};
+
 struct PreparedSession {
     TrustLevel trustLevel = TrustLevel::Undecided;
     // set if the device can not be encrypted for
@@ -119,6 +127,9 @@ struct VersionState {
     QSet<Address> pendingSessionBuilds;
     // the ratchet key of each device a heartbeat has been sent for
     QHash<Address, QByteArray> heartbeatRatchetKeys;
+    // Verified bundles fetched in advance, used for building a session right before sending, so
+    // the chosen pre key is used soon (XEP-0384). Fetched again after each login.
+    QHash<Address, Pep::PublicBundle> bundles;
     // devices whose sessions have been replaced via OmemoManager::replaceSessions()
     QSet<Address> replacedSessions;
     // devices with sessions changed while storing them is deferred (see deferDeviceStores())
@@ -176,7 +187,7 @@ public:
     bool isUsable(const Device &device);
     QString authenticationUri(const QString &jid, const QList<Device> &devices) const;
     QXmppTask<void> authenticate(QString jid, QList<QByteArray> omemo2Keys, QList<QByteArray> omemo2DistrustedKeys, QList<QByteArray> omemo0Keys);
-    QXmppTask<void> buildSessions(QString jid);
+    QXmppTask<void> fetchBundles(QString jid);
     void releaseWatch(const QString &jid);
     void unsubscribe(const OmemoStorage::Subscription &subscription);
     bool isEnabled(Version version) const { return enabledVersions.value().contains(version); }
@@ -227,8 +238,9 @@ public:
     QXmppTask<void> distrustAutomaticallyTrustedKeys(QString jid, QList<QByteArray> authenticatedKeys);
     bool usesOmemo2(const QString &jid, uint32_t omemo0DeviceId) const;
     bool isSticky(const OmemoStorage::Device &omemo2Device) const;
-    QXmppTask<PreparedSession> prepareSession(Version version, QString jid, uint32_t deviceId, TrustLevels acceptedTrustLevels, bool onlyKeyIfUsingOmemo2 = false);
-    QXmppTask<QList<std::pair<DeviceAddress, PreparedSession>>> prepareSessions(QList<DeviceAddress> devices, TrustLevels acceptedTrustLevels, bool onlyKeyIfUsingOmemo2 = false);
+    QXmppTask<PreparedSession> prepareSession(Version version, QString jid, uint32_t deviceId, TrustLevels acceptedTrustLevels, Preparation preparation = Preparation::Session, bool onlyKeyIfUsingOmemo2 = false);
+    PreparedSession buildSession(Version version, const Address &address, const Pep::PublicBundle &bundle, TrustLevel trust);
+    QXmppTask<QList<std::pair<DeviceAddress, PreparedSession>>> prepareSessions(QList<DeviceAddress> devices, TrustLevels acceptedTrustLevels, Preparation preparation = Preparation::Session, bool onlyKeyIfUsingOmemo2 = false);
     QXmppTask<void> requestMissingDeviceLists(QList<Version> usedVersions, QList<QString> jids);
     QXmppTask<Result<DeviceSelection>> selectDevices(QList<Version> versions, QList<Jid> recipientJids, TrustLevels acceptedTrustLevels);
     Device publicDevice(Version version, const QString &jid, uint32_t deviceId, TrustLevel trustLevel);
@@ -296,8 +308,8 @@ public:
     // their device lists are still notified about until the next login.
     QHash<QString, DeviceWatch::State> requestResults;
     QList<OmemoStorage::Subscription> subscriptions;
-    // JIDs whose sessions are being built
-    QXmpp::Private::CoalescedRuns<QString> sessionBuilds;
+    // JIDs whose bundles are being fetched
+    QXmpp::Private::CoalescedRuns<QString> bundleFetches;
     // versions whose bundle is being published
     QXmpp::Private::CoalescedRuns<Version> bundlePublications;
     // JIDs whose watches are being updated and the callers waiting for the next update

@@ -238,10 +238,11 @@ bool OmemoManagerPrivate::isSticky(const OmemoStorage::Device &omemo2Device) con
 
 using SkipReason = EncryptionInfo::SkipReason;
 
-// Builds a session with the device if there is none. Returns its trust level and why it can not be
-// encrypted for, if so. With onlyKeyIfUsingOmemo2, only the key of an OMEMO 0 device is fetched if
-// the device uses OMEMO 2 by that key.
-QXmppTask<PreparedSession> OmemoManagerPrivate::prepareSession(Version version, QString jid, uint32_t deviceId, TrustLevels acceptedTrustLevels, bool onlyKeyIfUsingOmemo2)
+// Builds a session with the device if there is none, or only fetches its bundle with
+// Preparation::Bundle. Returns its trust level and why it can not be encrypted for, if so. With
+// onlyKeyIfUsingOmemo2, only the key of an OMEMO 0 device is fetched if the device uses OMEMO 2 by
+// that key.
+QXmppTask<PreparedSession> OmemoManagerPrivate::prepareSession(Version version, QString jid, uint32_t deviceId, TrustLevels acceptedTrustLevels, Preparation preparation, bool onlyKeyIfUsingOmemo2)
 {
     const Address address { jid, deviceId };
     auto *device = storedDevice(version, jid, deviceId);
@@ -264,6 +265,21 @@ QXmppTask<PreparedSession> OmemoManagerPrivate::prepareSession(Version version, 
     if (!device->keyId.isEmpty() && onlyKey()) {
         const auto trust = co_await trustLevel(version, jid, device->keyId).withContext(q);
         co_return PreparedSession { trust, SkipReason::NoSession };
+    }
+
+    // fetched in advance
+    if (auto cached = versions.at(version).bundles.constFind(address); cached != versions.at(version).bundles.cend() && !device->keyId.isEmpty()) {
+        const auto trust = co_await trustLevel(version, jid, device->keyId).withContext(q);
+        if (preparation == Preparation::Bundle || !acceptedTrustLevels.testFlag(trust)) {
+            co_return PreparedSession { trust, acceptedTrustLevels.testFlag(trust) ? SkipReason::NoSession : SkipReason::Untrusted };
+        }
+        // the session may have been built or the bundle removed meanwhile
+        if (versions.at(version).sessions->hasSession(address)) {
+            co_return checkTrust(trust);
+        }
+        if (auto bundle = versions.at(version).bundles.take(address); !bundle.identityKey.isEmpty()) {
+            co_return buildSession(version, address, bundle, trust);
+        }
     }
 
     auto result = co_await requestBundle(version, jid, deviceId).withContext(q);
@@ -301,40 +317,51 @@ QXmppTask<PreparedSession> OmemoManagerPrivate::prepareSession(Version version, 
     if (onlyKey()) {
         co_return PreparedSession { trust, SkipReason::NoSession };
     }
+    if (versions.at(version).sessions->hasSession(address)) {
+        co_return checkTrust(trust);
+    }
+    // XEP-0384 recommends building sessions only right before sending. Otherwise, the contact
+    // does not know for a long time that the chosen pre key is used and another device may choose
+    // it too.
+    if (preparation == Preparation::Bundle) {
+        versions.at(version).bundles.insert(address, bundle);
+        co_return PreparedSession { trust, acceptedTrustLevels.testFlag(trust) ? SkipReason::NoSession : SkipReason::Untrusted };
+    }
     if (!acceptedTrustLevels.testFlag(trust)) {
         co_return PreparedSession { trust, SkipReason::Untrusted };
     }
+    co_return buildSession(version, address, bundle, trust);
+}
 
-    auto &sessions = *versions.at(version).sessions;
-    if (sessions.hasSession(address)) {
-        co_return PreparedSession { trust };
-    }
+// Builds a session with a random pre key of the bundle.
+PreparedSession OmemoManagerPrivate::buildSession(Version version, const Address &address, const Pep::PublicBundle &bundle, TrustLevel trust)
+{
     if (bundle.preKeys.isEmpty()) {
-        q->warning(u"OMEMO bundle of %1 (device %2) contains no pre keys"_s.arg(jid, QString::number(deviceId)));
-        co_return PreparedSession { trust, SkipReason::NoSession };
+        q->warning(u"OMEMO bundle of %1 (device %2) contains no pre keys"_s.arg(address.jid, QString::number(address.deviceId)));
+        return PreparedSession { trust, SkipReason::NoSession };
     }
     const auto preKeyIds = bundle.preKeys.keys();
     const auto preKeyId = preKeyIds.at(QRandomGenerator::system()->bounded(preKeyIds.size()));
-    auto built = sessions.buildSession(address,
-                                       { bundle.identityKey,
-                                         bundle.signedPreKeyId,
-                                         bundle.signedPreKey,
-                                         bundle.signedPreKeySignature,
-                                         preKeyId,
-                                         bundle.preKeys.value(preKeyId) });
+    auto built = versions.at(version).sessions->buildSession(address,
+                                                             { bundle.identityKey,
+                                                               bundle.signedPreKeyId,
+                                                               bundle.signedPreKey,
+                                                               bundle.signedPreKeySignature,
+                                                               preKeyId,
+                                                               bundle.preKeys.value(preKeyId) });
     if (auto *error = std::get_if<QXmppError>(&built)) {
-        q->warning(u"Could not build OMEMO session with %1 (device %2): %3"_s.arg(jid, QString::number(deviceId), error->description));
-        co_return PreparedSession { trust, SkipReason::NoSession };
+        q->warning(u"Could not build OMEMO session with %1 (device %2): %3"_s.arg(address.jid, QString::number(address.deviceId), error->description));
+        return PreparedSession { trust, SkipReason::NoSession };
     }
-    co_return PreparedSession { trust };
+    return PreparedSession { trust };
 }
 
 // Prepares the sessions with the devices at once, see prepareSession().
-QXmppTask<QList<std::pair<DeviceAddress, PreparedSession>>> OmemoManagerPrivate::prepareSessions(QList<DeviceAddress> devices, TrustLevels acceptedTrustLevels, bool onlyKeyIfUsingOmemo2)
+QXmppTask<QList<std::pair<DeviceAddress, PreparedSession>>> OmemoManagerPrivate::prepareSessions(QList<DeviceAddress> devices, TrustLevels acceptedTrustLevels, Preparation preparation, bool onlyKeyIfUsingOmemo2)
 {
     std::vector<QXmppTask<PreparedSession>> tasks;
     for (const auto &device : std::as_const(devices)) {
-        tasks.push_back(prepareSession(device.version, device.jid, device.deviceId, acceptedTrustLevels, onlyKeyIfUsingOmemo2));
+        tasks.push_back(prepareSession(device.version, device.jid, device.deviceId, acceptedTrustLevels, preparation, onlyKeyIfUsingOmemo2));
     }
     auto results = co_await joinTasks(q, std::move(tasks));
 
