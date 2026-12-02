@@ -109,6 +109,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - Add `QXmppMucRoomInfo::canMembersInvite()` (@lnj)
  - Add `QXmppMucRoomConfig::enableArchiving()` for `muc#roomconfig_enablearchiving` (@lnj)
  - MucManagerV2: Add `QXmppMucRoomV2::hasArchive()` telling whether the room provides a MAM archive (@lnj)
+ - DOAP: Bump XEP-0045 (Multi-User Chat) to 1.35.6 (@lnj)
 
 Breaking changes:
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)

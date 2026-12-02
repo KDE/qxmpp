@@ -81,7 +81,7 @@ SPDX-License-Identifier: CC0-1.0
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource='https://xmpp.org/extensions/xep-0045.html'/>
         <xmpp:status>complete</xmpp:status>
-        <xmpp:version>1.35.3</xmpp:version>
+        <xmpp:version>1.35.6</xmpp:version>
         <xmpp:since>0.2</xmpp:since>
       </xmpp:SupportedXep>
     </implements>
