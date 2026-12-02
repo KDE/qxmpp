@@ -53,6 +53,7 @@ void OmemoManagerPrivate::registerProviders()
     [[maybe_unused]]
     static const bool registered = [] {
         Xml::Registry::registerEncryptedContainer<Omemo0::Element>(Xml::Scope::Message);
+        Xml::Registry::registerElement<OptOut>(Xml::Scope::Message);
         return true;
     }();
 

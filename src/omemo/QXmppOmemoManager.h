@@ -6,6 +6,7 @@
 #define QXMPPOMEMOMANAGER_H
 
 #include "QXmppClientExtension.h"
+#include "QXmppConstants_p.h"
 #include "QXmppE2eeExtension.h"
 #include "QXmppError.h"
 #include "QXmppJid.h"
@@ -199,6 +200,17 @@ struct Device {
     bool isAuthenticatable() const { return !keyId.isEmpty() && trustLevel != QXmpp::TrustLevel::Authenticated && trustLevel != QXmpp::TrustLevel::Undecided; }
 
     bool operator==(const Device &) const = default;
+};
+
+struct QXMPPOMEMO_EXPORT OptOut {
+    static constexpr std::tuple XmlTag = { u"opt-out", QXmpp::Private::ns_omemo_2 };
+
+    QString reason;
+
+    static std::optional<OptOut> fromDom(const QDomElement &element);
+    void toXml(QXmlStreamWriter *writer) const;
+
+    bool operator==(const OptOut &) const = default;
 };
 
 struct EncryptionInfo {

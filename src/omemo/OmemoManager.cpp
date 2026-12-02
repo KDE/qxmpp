@@ -12,10 +12,13 @@
 #include "QXmppRosterManager.h"
 #include "QXmppTrustManager.h"
 #include "QXmppUri.h"
+#include "QXmppUtils.h"
+#include "QXmppUtils_p.h"
 
 #include "Async.h"
 #include "OmemoManager_p.h"
 #include "StringLiterals.h"
+#include "XmlWriter.h"
 
 #include <QCoreApplication>
 #include <QDomElement>
@@ -1512,6 +1515,47 @@ QBindable<QByteArray> OmemoManager::ownFingerprint() const
 
     \sa OmemoManager::authenticate()
 */
+
+/*!
+    \struct QXmpp::Omemo::OptOut
+    \inmodule QXmpp
+
+    \brief Signals that the sender wants to stop using OMEMO and continue in plain text (\xep{0384}).
+
+    It is a message extension, available via QXmppMessage::extensions() and sent in the encrypted
+    content of OMEMO 2 messages:
+
+    \code
+    QXmppMessage message;
+    message.extensions().add(QXmpp::Omemo::OptOut { .reason = u"Archived in plain text"_s });
+
+    if (auto optOut = received.extensions().get<QXmpp::Omemo::OptOut>()) {
+        // ask the user before sending unencrypted messages
+    }
+    \endcode
+
+    The application handles it: it should show that the contact wants to receive plain text
+    messages and must not send any message until the user has confirmed the switch to plain text.
+    The sessions stay intact, so encryption can be used again at any time.
+
+    \since QXmpp 1.18
+
+    \var QXmpp::Omemo::OptOut::reason
+    optional reason given by the sender
+*/
+
+std::optional<OptOut> OptOut::fromDom(const QDomElement &element)
+{
+    if (!QXmpp::isElement<OptOut>(element)) {
+        return {};
+    }
+    return OptOut { .reason = firstChildElement(element, u"reason").text() };
+}
+
+void OptOut::toXml(QXmlStreamWriter *writer) const
+{
+    XmlWriter(writer).write(Element { XmlTag, OptionalTextElement { u"reason", reason } });
+}
 
 /*!
     \struct QXmpp::Omemo::EncryptionInfo

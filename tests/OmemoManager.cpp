@@ -2712,6 +2712,7 @@ private:
     Q_SLOT void invalidBundleSignature_data();
     Q_SLOT void invalidBundleSignature();
     Q_SLOT void keyExchangeWithAnotherKey_data();
+    Q_SLOT void optOut();
     Q_SLOT void replaceSessions_data();
     Q_SLOT void replaceSessions();
     Q_SLOT void keyExchangeWithAnotherKey();
@@ -4792,6 +4793,36 @@ void tst_OmemoManager2::keyExchangeWithAnotherKey()
     const auto received = alice.receive(bob, message);
     QCOMPARE(received.size(), 1);
     QCOMPARE(received.constFirst().body(), u"Still here"_s);
+}
+
+void tst_OmemoManager2::optOut()
+{
+    FakePubSubService server;
+    Account alice(nullptr, &server, u"alice@wonderland.lit/rabbithole"_s);
+    Account bob(nullptr, &server, u"bob@builder.lit/site"_s);
+    expectVariant<Success>(alice.setUp());
+    expectVariant<Success>(bob.setUp());
+    alice.encryption = Version::Omemo2;
+
+    QXmppMessage message;
+    message.setTo(bob.jid().toString());
+    message.extensions().add(OptOut { .reason = u"Archived in plain text"_s });
+    const auto sent = alice.sendMessage(std::move(message));
+    QVERIFY2(!sent.isEmpty(), qPrintable(alice.sendError));
+    // encrypted
+    QVERIFY(!sent.contains(u"opt-out"_s));
+
+    const auto received = bob.receive(alice, sent);
+    QCOMPARE(received.size(), 1);
+    QCOMPARE(received.constFirst().extensions().get<OptOut>(), OptOut { .reason = u"Archived in plain text"_s });
+
+    // without reason
+    QXmppMessage withoutReason;
+    withoutReason.setTo(bob.jid().toString());
+    withoutReason.extensions().add(OptOut {});
+    const auto receivedWithoutReason = bob.receive(alice, alice.sendMessage(std::move(withoutReason)));
+    QCOMPARE(receivedWithoutReason.size(), 1);
+    QCOMPARE(receivedWithoutReason.constFirst().extensions().get<OptOut>(), OptOut {});
 }
 
 void tst_OmemoManager2::replaceSessions_data()
