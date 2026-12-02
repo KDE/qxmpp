@@ -508,12 +508,11 @@ static QDateTime sentTime(const QXmppMessage &message)
     });
     \endcode
 
-    After joining, retrieve the room handle at any time via room():
+    After joining, retrieve the room handle at any time via findRoom():
 
     \code
-    auto r = muc->room(u"room@conference.example.org"_s);
-    if (r.isValid()) {
-        // use r
+    if (auto r = muc->findRoom(u"room@conference.example.org"_s)) {
+        // use *r
     }
     \endcode
 

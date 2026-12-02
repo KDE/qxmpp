@@ -65,7 +65,7 @@ struct QXmppMucVoiceRequestPrivate;
 class QXMPP_EXPORT QXmppMucVoiceRequest : public QXmppExtensibleDataFormBase
 {
 public:
-    /// FORM_TYPE of this data form
+    /*! FORM_TYPE of this data form */
     static constexpr QStringView DataFormType = QXmpp::Private::ns_muc_request;
     static std::optional<QXmppMucVoiceRequest> fromDataForm(const QXmppDataForm &);
 
@@ -94,32 +94,41 @@ private:
 
 struct QXmppMucRoomConfigPrivate;
 
-///
-/// \brief The QXmppMucRoomConfig class represents the \c muc#roomconfig data form.
-///
-/// Returned by QXmppMucRoomV2::requestRoomConfig() and submitted via
-/// QXmppMucRoomV2::submitRoomConfig().
-///
-/// \since QXmpp 1.16
-///
 class QXMPP_EXPORT QXmppMucRoomConfig : public QXmppExtensibleDataFormBase
 {
 public:
-    /// Controls who may send private messages inside the room.
+    /*!
+        \enum QXmppMucRoomConfig::AllowPrivateMessages
+
+        Controls who may send private messages inside the room (\c muc#roomconfig_allowpm).
+
+        \value Anyone Anyone in the room may send private messages.
+        \value Participants Only participants (with voice) may send private messages.
+        \value Moderators Only moderators may send private messages.
+        \value Nobody Private messages are disabled.
+    */
     enum class AllowPrivateMessages {
-        Anyone,        ///< Anyone in the room may send private messages.
-        Participants,  ///< Only participants (with voice) may send private messages.
-        Moderators,    ///< Only moderators may send private messages.
-        Nobody,        ///< Private messages are disabled.
+        Anyone,
+        Participants,
+        Moderators,
+        Nobody,
     };
 
-    /// Controls which occupants can discover the real JIDs of other occupants.
+    /*!
+        \enum QXmppMucRoomConfig::WhoCanDiscoverJids
+
+        Controls which occupants can discover the real JIDs of other occupants
+        (\c muc#roomconfig_whois).
+
+        \value Moderators Only moderators can discover real JIDs (semi-anonymous room).
+        \value Anyone All occupants can see real JIDs (non-anonymous room).
+    */
     enum class WhoCanDiscoverJids {
-        Moderators,  ///< Only moderators can discover real JIDs (semi-anonymous room).
-        Anyone,      ///< All occupants can see real JIDs (non-anonymous room).
+        Moderators,
+        Anyone,
     };
 
-    /// FORM_TYPE of this data form.
+    /*! FORM_TYPE of this data form */
     static constexpr QStringView DataFormType = QXmpp::Private::ns_muc_roomconfig;
     static std::optional<QXmppMucRoomConfig> fromDataForm(const QXmppDataForm &);
 

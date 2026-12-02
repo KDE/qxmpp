@@ -183,9 +183,16 @@ void UserQuery::toXml(QXmlStreamWriter *writer) const
     });
 }
 
-///
-/// Constructs a direct invitation for the room at \a jid.
-///
+/*!
+    \fn QXmpp::Muc::DirectInvitation::DirectInvitation()
+
+    Constructs an empty direct invitation.
+*/
+
+/*!
+    Constructs a direct invitation for the room at \a jid with the \a password, \a reason,
+    \a isContinue flag and \a thread.
+*/
 DirectInvitation::DirectInvitation(QString jid, QString password, QString reason, bool isContinue, QString thread)
     : m_jid(std::move(jid)),
       m_password(std::move(password)),

@@ -252,7 +252,9 @@ private:
     \since QXmpp 1.16
 */
 struct QXMPP_EXPORT Avatar {
+    /*! MIME type of the image, e.g. \c image/png. */
     QString contentType;
+    /*! Raw image data. */
     QByteArray data;
 };
 

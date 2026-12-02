@@ -46,6 +46,7 @@ std::optional<QXmppMucRoomInfo> QXmppMucRoomInfo::fromDataForm(const QXmppDataFo
     return std::nullopt;
 }
 
+/*! Constructs an empty room info form. */
 QXmppMucRoomInfo::QXmppMucRoomInfo()
     : d(new QXmppMucRoomInfoPrivate {})
 {
@@ -333,6 +334,7 @@ std::optional<QXmppMucVoiceRequest> QXmppMucVoiceRequest::fromDataForm(const QXm
     return std::nullopt;
 }
 
+/*! Constructs an empty voice request. */
 QXmppMucVoiceRequest::QXmppMucVoiceRequest()
     : d(new QXmppMucVoiceRequestPrivate {})
 {
@@ -377,6 +379,9 @@ void QXmppMucVoiceRequest::serializeForm(QXmppDataForm &f) const
     serializeOptional(f, Type::BooleanField, u"muc#request_allow", d->requestAllow);
 }
 
+/*!
+    Serializes the voice request into a data form of type \c submit.
+*/
 QXmppDataForm QXmppMucVoiceRequest::toDataForm() const
 {
     auto form = QXmppDataFormBase::toDataForm();
@@ -464,7 +469,7 @@ void QXmppMucVoiceRequest::setRequestAllow(std::optional<bool> allow)
 
     Used by room owners to set room properties during creation (reserved-room flow,
     see QXmppMucManagerV2::createRoom()) and during subsequent reconfiguration
-    (see QXmppMucRoomV2::requestRoomConfig() / QXmppMucRoomV2::submitRoomConfig()).
+    (see QXmppMucRoomV2::requestRoomConfig() / QXmppMucRoomV2::setRoomConfig()).
 
     \since QXmpp 1.16
 
@@ -502,6 +507,7 @@ std::optional<QXmppMucRoomConfig> QXmppMucRoomConfig::fromDataForm(const QXmppDa
     return std::nullopt;
 }
 
+/*! Constructs an empty room configuration. */
 QXmppMucRoomConfig::QXmppMucRoomConfig()
     : d(new QXmppMucRoomConfigPrivate {})
 {
