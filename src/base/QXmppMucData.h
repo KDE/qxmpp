@@ -205,10 +205,16 @@ public:
     /*! Sets the (bare) \a jid of the user. */
     void setJid(const QString &jid) { m_jid = jid; }
 
-    /*! Returns the nickname of the occupant, or an empty string if not set. */
-    QString nick() const { return m_nick; }
-    /*! Sets the \a nick of the occupant. */
-    void setNick(const QString &nick) { m_nick = nick; }
+    /*!
+        Returns the nickname of the occupant or the reserved nickname of a member, or
+        \c std::nullopt if not set.
+
+        An empty nickname unsets the reserved nickname when changing the member list
+        (\xep{0045}{Multi-User Chat} §9.5).
+    */
+    std::optional<QString> nick() const { return m_nick; }
+    /*! Sets the \a nick. */
+    void setNick(std::optional<QString> nick) { m_nick = std::move(nick); }
 
     /*! Returns the affiliation, or \c std::nullopt if unspecified. */
     std::optional<Affiliation> affiliation() const { return m_affiliation; }
@@ -236,7 +242,7 @@ public:
 
 private:
     QString m_jid;
-    QString m_nick;
+    std::optional<QString> m_nick;
     std::optional<Affiliation> m_affiliation;
     std::optional<Role> m_role;
     QString m_reason;

@@ -93,7 +93,9 @@ std::optional<Item> Item::fromDom(const QDomElement &el)
 {
     Item item;
     item.m_jid = el.attribute(u"jid"_s);
-    item.m_nick = el.attribute(u"nick"_s);
+    if (el.hasAttribute(u"nick"_s)) {
+        item.m_nick = el.attribute(u"nick"_s);
+    }
     item.m_affiliation = Enums::fromString<Affiliation>(el.attribute(u"affiliation"_s));
     item.m_role = Enums::fromString<Role>(el.attribute(u"role"_s));
     item.m_reason = el.firstChildElement(u"reason"_s).text();

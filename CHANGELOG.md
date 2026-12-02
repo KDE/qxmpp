@@ -131,6 +131,7 @@ Breaking changes:
  - MucManagerV2: `removedFromRoom()` is no longer emitted with `ConnectionLost` when the connection is lost or a room is ghosted, but only when rejoining fails or after `QXmppClient::disconnectFromServer()` (@lnj)
  - MucManagerV2: `QXmppMucManagerV2::sendDirectInvitation()` and `QXmppMucRoomV2::inviteUser()` have been removed, use `QXmppMucRoomV2::sendDirectInvitation()` and `sendMediatedInvitation()` (@lnj)
  - MucManagerV2: `handleMessage()` is private now, messages are handled via the `QXmpp::Messages::Received` hook (@lnj)
+ - MUC: `QXmpp::Muc::Item::nick()` is a `std::optional<QString>` now, an empty nickname unsets the reserved nickname of a member (@lnj)
  - Update XEP-0424 (Message Retraction) to 0.6.0: add `QXmppMessageRetraction::reason()` and `QXmppMessageRetracted::reason()`, add the id of the retraction message to tombstones (`QXmppMessageRetracted::retractionId()`) and make the id of `<retract/>` optional (@lnj, !866)
  - Deprecate `QXmppMessageModeration::reason()`/`setReason()`, use `QXmppMessageRetraction::reason()` or `QXmppMessageRetracted::reason()` (@lnj, !866)
  - DOAP: Bump XEP-0425 (Moderated Message Retraction) to 0.3.2 (@lnj, !866)

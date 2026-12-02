@@ -656,7 +656,7 @@ void QXmppMucRoom::_q_presenceReceived(const QXmppPresence &presence)
 
             // check whether this was our own presence
             if (jid == d->ownJid()) {
-                const QString newNick = presence.mucParticipantItem().nick();
+                const QString newNick = presence.mucParticipantItem().nick().value_or(QString());
                 if (!newNick.isEmpty() && newNick != d->nickName) {
                     d->nickName = newNick;
                     Q_EMIT nickNameChanged(newNick);

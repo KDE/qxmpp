@@ -1398,7 +1398,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
     case Joined:
         if (presence.type() == QXmppPresence::Unavailable && presence.mucStatusCodes().contains(303)) {
             // Nickname change (XEP-0045 §7.6): unavailable with 303 + new nick in item
-            auto newNick = presence.mucParticipantItem().nick();
+            auto newNick = presence.mucParticipantItem().nick().value_or(QString());
             auto isSelf = presence.mucStatusCodes().contains(110);
 
             if (isSelf && !newNick.isEmpty()) {

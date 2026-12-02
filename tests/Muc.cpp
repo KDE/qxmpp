@@ -3394,13 +3394,19 @@ void tst_QXmppMuc::setAffiliations()
     Muc::Item item2;
     item2.setJid(u"lady_macbeth@shakespeare.lit"_s);
     item2.setAffiliation(Muc::Affiliation::Member);
+    // an empty nickname unsets the reserved nickname
+    Muc::Item item3;
+    item3.setJid(u"hecate@shakespeare.lit"_s);
+    item3.setAffiliation(Muc::Affiliation::Member);
+    item3.setNick(QString());
 
-    auto task = room.setAffiliations({ item1, item2 });
+    auto task = room.setAffiliations({ item1, item2, item3 });
     QVERIFY(!task.isFinished());
     test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='set'>"
                 "<query xmlns='http://jabber.org/protocol/muc#admin'>"
                 "<item affiliation='outcast' jid='macbeth@shakespeare.lit'/>"
                 "<item affiliation='member' jid='lady_macbeth@shakespeare.lit'/>"
+                u"<item affiliation='member' jid='hecate@shakespeare.lit' nick=''/>"
                 "</query></iq>"_s);
 
     test.inject(u"<iq id='qx1' type='result'/>"_s);
@@ -3426,7 +3432,7 @@ void tst_QXmppMuc::requestAffiliationList()
     test.inject(u"<iq id='qx1' type='result'>"
                 "<query xmlns='http://jabber.org/protocol/muc#admin'>"
                 "<item affiliation='outcast' jid='macbeth@shakespeare.lit'><reason>Treason</reason></item>"
-                "<item affiliation='outcast' jid='iago@shakespeare.lit'/>"
+                u"<item affiliation='outcast' jid='iago@shakespeare.lit' nick='Iago'/>"
                 "</query></iq>"_s);
 
     QVERIFY(task.isFinished());
@@ -3435,7 +3441,9 @@ void tst_QXmppMuc::requestAffiliationList()
     QCOMPARE(items[0].jid(), u"macbeth@shakespeare.lit"_s);
     QCOMPARE(items[0].affiliation(), QXmpp::Muc::Affiliation::Outcast);
     QCOMPARE(items[0].reason(), u"Treason"_s);
+    QCOMPARE(items[0].nick(), std::nullopt);
     QCOMPARE(items[1].jid(), u"iago@shakespeare.lit"_s);
+    QCOMPARE(items[1].nick(), u"Iago"_s);
 }
 
 void tst_QXmppMuc::selfParticipant()

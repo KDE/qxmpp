@@ -350,7 +350,9 @@ QXmpp::Muc::Item QXmppPresence::mucParticipantItem() const
 {
     Muc::Item item;
     item.setJid(d->mucItem.jid());
-    item.setNick(d->mucItem.nick());
+    if (const auto nick = d->mucItem.nick(); !nick.isEmpty()) {
+        item.setNick(nick);
+    }
     item.setReason(d->mucItem.reason());
     item.setActor(d->mucItem.actor());
     using A = QXmppMucItem::Affiliation;
@@ -402,7 +404,7 @@ void QXmppPresence::setMucParticipantItem(const QXmpp::Muc::Item &newItem)
 {
     QXmppMucItem legacy;
     legacy.setJid(newItem.jid());
-    legacy.setNick(newItem.nick());
+    legacy.setNick(newItem.nick().value_or(QString()));
     legacy.setReason(newItem.reason());
     legacy.setActor(newItem.actor());
     if (auto a = newItem.affiliation()) {
