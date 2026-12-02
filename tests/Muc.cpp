@@ -4018,6 +4018,11 @@ void tst_QXmppMuc::voiceRequestReceived()
     QCOMPARE(req.nick(), u"thirdwitch");
     QVERIFY(req.requestAllow().has_value());
     QCOMPARE(*req.requestAllow(), false);
+
+    // occupants can not fake voice requests
+    voiceReqMsg.setFrom(u"coven@chat.shakespeare.lit/thirdwitch"_s);
+    tst_QXmppMuc::handleMessage(muc, voiceReqMsg);
+    QCOMPARE(spy.count(), 1);
 }
 
 void tst_QXmppMuc::answerVoiceRequest()
@@ -5330,6 +5335,16 @@ void tst_QXmppMuc::invitationReceived()
     QCOMPARE(invite.from(), u"crone1@shakespeare.lit/desktop");
     QCOMPARE(invite.reason(), u"Hey Hecate!");
     QCOMPARE(spy.at(0).at(2).toString(), u"cauldronburn");
+
+    // occupants can not fake invitations of the room
+    parsePacket(msg,
+                "<message from='coven@chat.shakespeare.lit/firstwitch' to='hecate@shakespeare.lit' type='normal'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<invite from='crone1@shakespeare.lit/desktop'/>"
+                "</x>"
+                "</message>");
+    tst_QXmppMuc::handleMessage(muc, msg);
+    QCOMPARE(spy.count(), 1);
 }
 
 void tst_QXmppMuc::invitationReceivedUnknownRoom()
@@ -5410,6 +5425,16 @@ void tst_QXmppMuc::invitationDeclined()
     auto decline = spy.at(0).at(1).value<QXmpp::Muc::Decline>();
     QCOMPARE(decline.from(), u"hecate@shakespeare.lit");
     QCOMPARE(decline.reason(), u"Too busy.");
+
+    // occupants can not fake declines
+    parsePacket(msg,
+                "<message from='coven@chat.shakespeare.lit/secondwitch' to='crone1@shakespeare.lit/desktop' type='normal'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<decline from='hecate@shakespeare.lit'/>"
+                "</x>"
+                "</message>");
+    tst_QXmppMuc::handleMessage(muc, msg);
+    QCOMPARE(spy.count(), 1);
 }
 
 void tst_QXmppMuc::directInvitationReceived()

@@ -1066,8 +1066,9 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
             Q_EMIT directInvitationReceived(*inv, uncheckedMessage.from(), uncheckedMessage);
             return true;
         }
-        // XEP-0045 §7.8.2: Mediated invitations
-        if (const auto &ue = uncheckedMessage.mucUserQuery(); ue && ue->invite() && !ue->invite()->from().isEmpty()) {
+        // XEP-0045 §7.8.2: Mediated invitations, only from the room itself, not from occupants
+        if (const auto &ue = uncheckedMessage.mucUserQuery(); ue && ue->invite() && !ue->invite()->from().isEmpty() &&
+            jidResource(uncheckedMessage.from()).isEmpty()) {
             Q_EMIT invitationReceived(bareFrom, *ue->invite(), ue->password());
             return true;
         }
@@ -1095,9 +1096,10 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
         return false;
     }
 
-    // Handle Normal-type messages from the room (e.g., voice request approval forms, declines)
+    // Handle Normal-type messages from the room (e.g., voice request approval forms, declines),
+    // not from occupants
     if (message.type() == QXmppMessage::Normal) {
-        if (data.state == MucRoomState::Joined) {
+        if (data.state == MucRoomState::Joined && jidResource(message.from()).isEmpty()) {
             if (auto voiceRequest = message.mucVoiceRequest()) {
                 Q_EMIT voiceRequestReceived(bareFrom, *voiceRequest);
                 return true;
@@ -1106,9 +1108,8 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
                 Q_EMIT invitationDeclined(bareFrom, *ue->decline());
                 return true;
             }
-            // Affiliation changes of users not in the room (XEP-0045 §9.3 ff.), only from the
-            // room itself.
-            if (const auto &ue = message.mucUserQuery(); ue && !ue->items().isEmpty() && jidResource(message.from()).isEmpty()) {
+            // Affiliation changes of users not in the room (XEP-0045 §9.3 ff.)
+            if (const auto &ue = message.mucUserQuery(); ue && !ue->items().isEmpty()) {
                 for (const auto &item : ue->items()) {
                     if (const auto affiliation = item.affiliation()) {
                         data.updateAffiliation(item.jid(), *affiliation);
