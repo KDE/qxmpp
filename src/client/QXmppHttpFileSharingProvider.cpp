@@ -69,7 +69,9 @@ auto QXmppHttpFileSharingProvider::downloadFile(const std::any &source,
         {
             if (!cancelled && !finished) {
                 cancelled = true;
-                reply->abort();
+                if (reply) {
+                    reply->abort();
+                }
             }
         }
         void finish(DownloadResult &&result)
@@ -79,7 +81,9 @@ auto QXmppHttpFileSharingProvider::downloadFile(const std::any &source,
             }
             reportFinished(std::move(result));
             finished = true;
-            reply->deleteLater();
+            if (reply) {
+                reply->deleteLater();
+            }
         }
     };
 
@@ -93,7 +97,27 @@ auto QXmppHttpFileSharingProvider::downloadFile(const std::any &source,
     auto state = std::make_shared<State>();
     state->output = std::move(target);
     state->reportFinished = std::move(reportFinished);
-    state->reply = d->netManager->get(QNetworkRequest(httpSource.url()));
+
+    // The URL comes from the sender, other schemes (e.g. file:, qrc:, data:) must not be
+    // accessed.
+    const auto url = httpSource.url();
+    if (url.scheme() != u"https" && url.scheme() != u"http") {
+        later(d->netManager, [state, scheme = url.scheme()]() mutable {
+            if (!state->finished) {
+                if (state->cancelled) {
+                    state->finish(Cancelled());
+                } else {
+                    state->finish(QXmppError {
+                        u"Unsupported URL scheme for HTTP file download: '%1'"_s.arg(scheme),
+                        QNetworkReply::ProtocolUnknownError,
+                    });
+                }
+            }
+        });
+        return state;
+    }
+
+    state->reply = d->netManager->get(QNetworkRequest(url));
 
     QObject::connect(state->reply, &QNetworkReply::finished, [state]() mutable {
         if (!state->finished) {

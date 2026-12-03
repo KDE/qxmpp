@@ -14,6 +14,8 @@
 
 #include "QXmppClient.h"
 #include "QXmppDiscoveryManager.h"
+#include "QXmppHttpFileSharingProvider.h"
+#include "QXmppHttpFileSource.h"
 #include "QXmppHttpUploadIq.h"
 #include "QXmppHttpUploadManager.h"
 #include "QXmppServer.h"
@@ -37,7 +39,9 @@
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QMimeDatabase>
+#include <QNetworkAccessManager>
 #include <QObject>
+#include <QTemporaryFile>
 #include <QTimer>
 
 namespace HttpUpload {
@@ -1141,10 +1145,73 @@ void tst_QXmppStreamInitiationIq::streamInitiationResult()
 
 }  // namespace StreamInitiationIq
 
+// ============================================================
+
+namespace HttpFileSharingProvider {
+
+using namespace QXmpp;
+
+class tst_QXmppHttpFileSharingProvider : public QObject
+{
+    Q_OBJECT
+private:
+    Q_SLOT void downloadUnsupportedScheme_data();
+    Q_SLOT void downloadUnsupportedScheme();
+};
+
+void tst_QXmppHttpFileSharingProvider::downloadUnsupportedScheme_data()
+{
+    QTest::addColumn<QString>("url");
+
+    QTest::newRow("file") << u"file"_s;
+    QTest::newRow("qrc") << u"qrc:/qt-project.org/qmime/freedesktop.org.xml"_s;
+    QTest::newRow("data") << u"data:text/plain,secret"_s;
+    QTest::newRow("ftp") << u"ftp://example.org/file.txt"_s;
+    QTest::newRow("no scheme") << u"/etc/hostname"_s;
+}
+
+void tst_QXmppHttpFileSharingProvider::downloadUnsupportedScheme()
+{
+    QFETCH(QString, url);
+
+    QTemporaryFile localFile;
+    QVERIFY(localFile.open());
+    localFile.write("secret");
+    localFile.flush();
+    if (url == u"file") {
+        url = QUrl::fromLocalFile(localFile.fileName()).toString();
+    }
+
+    QNetworkAccessManager netManager;
+    QXmppHttpFileSharingProvider provider(nullptr, &netManager);
+
+    QXmppHttpFileSource source;
+    source.setUrl(QUrl(url));
+
+    auto *output = new QBuffer();
+    output->open(QIODevice::WriteOnly);
+
+    std::optional<QXmppFileSharingProvider::DownloadResult> result;
+    auto download = provider.downloadFile(
+        source,
+        std::unique_ptr<QIODevice>(output),
+        [](quint64, quint64) { QFAIL("Unexpected progress"); },
+        [&](QXmppFileSharingProvider::DownloadResult r) { result = std::move(r); });
+    QVERIFY(download);
+
+    // reported asynchronously
+    QVERIFY(!result);
+    QTRY_VERIFY(result.has_value());
+    QVERIFY(std::holds_alternative<QXmppError>(*result));
+    QVERIFY(std::get<QXmppError>(*result).description.contains(u"Unsupported URL scheme"));
+}
+
+}  // namespace HttpFileSharingProvider
+
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
-    int status = runTests<HttpUpload::tst_QXmppHttpUploadManager, Transfer::tst_QXmppTransferManager, HttpUploadIq::tst_QXmppHttpUploadIq, StreamInitiationIq::tst_QXmppStreamInitiationIq>(argc, argv);
+    int status = runTests<HttpUpload::tst_QXmppHttpUploadManager, Transfer::tst_QXmppTransferManager, HttpUploadIq::tst_QXmppHttpUploadIq, StreamInitiationIq::tst_QXmppStreamInitiationIq, HttpFileSharingProvider::tst_QXmppHttpFileSharingProvider>(argc, argv);
 #ifdef WITH_ENCRYPTION
     status |= runTests<FileEncryption::tst_QXmppFileEncryption>(argc, argv);
 #endif
