@@ -18,6 +18,7 @@
 #include "QXmppIqHandling.h"
 #include "QXmppMessage.h"
 #include "QXmppMessageContext.h"
+#include "QXmppMessageContext_p.h"
 #include "QXmppMessageReaction.h"
 #include "QXmppMessages.h"
 #include "QXmppMucForms.h"
@@ -3184,9 +3185,13 @@ void tst_OmemoManager2::authenticationDistrustsAutomaticallyTrustedKeys()
         trustMessage.setEncryption(ns_omemo_2.toString());
         trustMessage.setKeyOwners({ keyOwner });
         QXmppMessage message(u"alice@wonderland.lit/phone"_s, u"alice@wonderland.lit/rabbithole"_s);
-        message.setE2eeMetadata(metadata);
         message.setTrustMessageElement(trustMessage);
-        Q_EMIT alice.client.messageReceived(message);
+        QXmpp::Messages::Context context(std::move(message), QXmpp::Messages::Origin::Stream);
+        auto &contextData = MessageContextAccess::d(context);
+        contextData.decryptionState = QXmpp::Messages::DecryptionState::Decrypted;
+        contextData.encryptionNamespace = ns_omemo_2.toString();
+        contextData.e2eeMetadata = metadata;
+        alice.client.hooks(&alice.owner).run<QXmpp::Messages::Received>(context);
     } else {
         alice.manager->setTrustLevel({ device }, TrustLevel::Authenticated);
     }

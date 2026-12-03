@@ -1798,6 +1798,7 @@ void tst_QXmppTrustManager::testMakeTrustDecisions()
 void tst_QXmppTrustManager::testHandleMessage_data()
 {
     QTest::addColumn<QXmppMessage>("message");
+    QTest::addColumn<QXmppE2eeMetadata>("e2eeMetadata");
     QTest::addColumn<bool>("areTrustDecisionsValid");
     QTest::addColumn<bool>("isSenderKeyAuthenticated");
 
@@ -1830,11 +1831,11 @@ void tst_QXmppTrustManager::testHandleMessage_data()
 
     QXmppMessage message;
     message.setFrom(m_client.configuration().jid());
-    message.setE2eeMetadata(e2eeMetadata);
     message.setTrustMessageElement(trustMessageElement);
 
     QTest::newRow("carbonForOwnMessage")
         << message
+        << e2eeMetadata
         << false
         << true;
 
@@ -1843,6 +1844,7 @@ void tst_QXmppTrustManager::testHandleMessage_data()
 
     QTest::newRow("noTrustMessageElement")
         << message
+        << e2eeMetadata
         << false
         << true;
 
@@ -1851,6 +1853,7 @@ void tst_QXmppTrustManager::testHandleMessage_data()
 
     QTest::newRow("trustMessageElementNotForAtm")
         << message
+        << e2eeMetadata
         << false
         << true;
 
@@ -1860,6 +1863,7 @@ void tst_QXmppTrustManager::testHandleMessage_data()
 
     QTest::newRow("trustMessageElementWithoutKeyOwners")
         << message
+        << e2eeMetadata
         << false
         << true;
 
@@ -1869,6 +1873,7 @@ void tst_QXmppTrustManager::testHandleMessage_data()
 
     QTest::newRow("wrongEncryption")
         << message
+        << e2eeMetadata
         << false
         << true;
 
@@ -1878,6 +1883,7 @@ void tst_QXmppTrustManager::testHandleMessage_data()
 
     QTest::newRow("senderNotQualifiedForTrustDecisions")
         << message
+        << e2eeMetadata
         << false
         << true;
 
@@ -1885,25 +1891,28 @@ void tst_QXmppTrustManager::testHandleMessage_data()
 
     QTest::newRow("senderKeyFromOwnEndpointNotAuthenticated")
         << message
+        << e2eeMetadata
         << true
         << false;
 
     QTest::newRow("trustMessageFromOwnEndpoint")
         << message
+        << e2eeMetadata
         << true
         << true;
 
     e2eeMetadata.setSenderKey(QByteArray::fromBase64(QByteArrayLiteral("qfNJsEMZ8jru0dS76DtYaTxZjiVQ5lpJWBiyaUj9UGU=")));
     message.setFrom(u"bob@example.com/notebook"_s);
-    message.setE2eeMetadata(e2eeMetadata);
 
     QTest::newRow("senderKeyFromContactNotAuthenticated")
         << message
+        << e2eeMetadata
         << true
         << false;
 
     QTest::newRow("trustMessageFromContactEndpoint")
         << message
+        << e2eeMetadata
         << true
         << true;
 }
@@ -1913,11 +1922,12 @@ void tst_QXmppTrustManager::testHandleMessage()
     clearTrustStorage();
 
     QFETCH(QXmppMessage, message);
+    QFETCH(QXmppE2eeMetadata, e2eeMetadata);
     QFETCH(bool, areTrustDecisionsValid);
     QFETCH(bool, isSenderKeyAuthenticated);
 
     const auto senderJid = QXmpp::Private::jidBare(message.from());
-    const auto senderKey = message.e2eeMetadata()->senderKey();
+    const auto senderKey = e2eeMetadata.senderKey();
 
     // Add the sender key in preparation for the test.
     if (areTrustDecisionsValid) {
@@ -1933,7 +1943,7 @@ void tst_QXmppTrustManager::testHandleMessage()
         }
     }
 
-    auto future = m_manager.handleMessage(message);
+    auto future = m_manager.handleMessage(message, e2eeMetadata);
     while (!future.isFinished()) {
         QCoreApplication::processEvents();
     }
@@ -2127,9 +2137,8 @@ void tst_QXmppTrustManager::testHandleMessageNotDecrypted()
     QXmppMessage message;
     message.setFrom(u"bob@example.com/notebook"_s);
     message.setTrustMessageElement(trustMessageElement);
-    message.setE2eeMetadata(e2eeMetadata);
 
-    auto future = m_manager.handleMessage(message);
+    auto future = m_manager.handleMessage(message, e2eeMetadata);
     while (!future.isFinished()) {
         QCoreApplication::processEvents();
     }

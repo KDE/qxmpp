@@ -11,6 +11,7 @@
 #include "QXmppE2eeMetadata.h"
 #include "QXmppJid_p.h"
 #include "QXmppMessage.h"
+#include "QXmppMessageContext.h"
 #include "QXmppTrustMessageElement.h"
 #include "QXmppTrustMessageKeyOwner.h"
 #include "QXmppUtils.h"
@@ -73,6 +74,12 @@ using namespace QXmpp::Private;
 QXmppAtmManager::QXmppAtmManager(QXmppAtmTrustStorage *trustStorage)
     : QXmppTrustManager(trustStorage)
 {
+    // after the handlers of applications, as before via QXmppClient::messageReceived()
+    hooks().add<Messages::Received>([this](Messages::Context &context) {
+        handleMessage(context.message(), context.e2eeMetadata());
+        return HookResult::Continue;
+    },
+                                    HookSequence::Late);
 }
 
 /*!
@@ -242,16 +249,6 @@ QXmppTask<void> QXmppAtmManager::makeTrustDecisions(QString encryption, QString 
     }
 }
 
-void QXmppAtmManager::onRegistered(QXmppClient *client)
-{
-    connect(client, &QXmppClient::messageReceived, this, &QXmppAtmManager::handleMessage);
-}
-
-void QXmppAtmManager::onUnregistered(QXmppClient *client)
-{
-    disconnect(client, &QXmppClient::messageReceived, this, &QXmppAtmManager::handleMessage);
-}
-
 /*!
     Authenticates or distrusts keys.
 
@@ -279,16 +276,15 @@ QXmppTask<void> QXmppAtmManager::makeTrustDecisions(QString encryption, QMultiHa
 /*!
     Handles incoming messages and uses included trust message elements for
     making automatic trust decisions. \a message is a message that can contain a trust message
-    element.
+    element, \a e2eeMetadata is the metadata of its decryption.
 
     Only trust messages that have been encrypted completely
     (QXmpp::E2ee::ContentEncryption::Sce, see QXmppE2eeMetadata::contentEncryption()) with the
     encryption of their keys are used, since the trust decisions depend on the key of the sender.
 */
-QXmppTask<void> QXmppAtmManager::handleMessage(const QXmppMessage &message)
+QXmppTask<void> QXmppAtmManager::handleMessage(QXmppMessage message, std::optional<QXmppE2eeMetadata> e2eeMetadata)
 {
     const auto trustMessageElement = message.trustMessageElement();
-    const auto e2eeMetadata = message.e2eeMetadata();
 
     // Skip further processing in the following cases:
     // 1. The message does not contain an ATM trust message element.

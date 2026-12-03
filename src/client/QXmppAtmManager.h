@@ -9,6 +9,9 @@
 #include "QXmppSendResult.h"
 #include "QXmppTrustManager.h"
 
+#include <optional>
+
+class QXmppE2eeMetadata;
 class QXmppMessage;
 class QXmppTrustMessageKeyOwner;
 template<typename T>
@@ -22,13 +25,9 @@ public:
     QXmppAtmManager(QXmppAtmTrustStorage *trustStorage);
     QXmppTask<void> makeTrustDecisions(QString encryption, QString keyOwnerJid, QList<QByteArray> keyIdsForAuthentication, QList<QByteArray> keyIdsForDistrusting = {});
 
-protected:
-    void onRegistered(QXmppClient *client) override;
-    void onUnregistered(QXmppClient *client) override;
-
 private:
     QXmppTask<void> makeTrustDecisions(QString encryption, QMultiHash<QString, QByteArray> keyIdsForAuthentication, QMultiHash<QString, QByteArray> keyIdsForDistrusting);
-    QXmppTask<void> handleMessage(const QXmppMessage &message);
+    QXmppTask<void> handleMessage(QXmppMessage message, std::optional<QXmppE2eeMetadata> e2eeMetadata);
 
     QXmppTask<void> distrustAutomaticallyTrustedKeys(const QString &encryption, const QList<QString> &keyOwnerJids);
     QXmppTask<void> makePostponedTrustDecisions(QString encryption, const QList<QByteArray> &senderKeyIds);
