@@ -28,6 +28,7 @@ struct Enums::Data<QXmppSpamReport::Reason> {
 /*!
     \class QXmppSpamReport
     \inmodule QXmpp
+    \inheaderfile QXmppSpamReport.h
 
     \brief Describes a spam/abuse report attached to a block request, as defined in
     \xep{0377}{Blocking Command Reports}.

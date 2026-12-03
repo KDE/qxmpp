@@ -14,6 +14,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppOmemoMemoryStorage
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoMemoryStorage.h
 
     \brief The QXmppOmemoMemoryStorage class stores data used by
     \xep{0384}{OMEMO Encryption} in the memory.
@@ -151,6 +152,7 @@ namespace QXmpp {
 /*!
     \class QXmpp::OmemoMemoryStorage
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoMemoryStorage.h
 
     \brief The OmemoMemoryStorage class stores the data of the \xep{0384}{OMEMO Encryption} manager in
     the memory.

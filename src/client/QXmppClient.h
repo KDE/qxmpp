@@ -43,6 +43,7 @@ namespace QXmpp::Iq {
 /*!
     \struct QXmpp::Iq::SendOptions
     \inmodule QXmpp
+    \inheaderfile QXmppClient.h
 
     \brief Options for sending an IQ request via QXmppClient::sendIq().
 
@@ -105,6 +106,7 @@ IqResponseResult<Payload> parseIqResult(std::variant<QDomElement, QXmppError> &&
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppClient.h
 
     \brief The QXmppClient class is the main class for connecting to an XMPP server.
 

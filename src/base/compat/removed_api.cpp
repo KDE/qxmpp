@@ -181,6 +181,7 @@ public:
 /*!
     \class QXmppDiscoveryIq
     \inmodule QXmpp
+    \inheaderfile QXmppDiscoveryIq.h
 
     QXmppDiscoveryIq represents a discovery IQ request or result containing a
     list of features and other information about an entity as defined by

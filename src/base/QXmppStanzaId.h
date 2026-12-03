@@ -18,6 +18,7 @@ class QXmlStreamWriter;
 /*!
     \struct QXmppStanzaId
     \inmodule QXmpp
+    \inheaderfile QXmppStanzaId.h
 
     \brief Stanza ID element as defined in \xep{0359}{Unique and Stable Stanza IDs}.
 

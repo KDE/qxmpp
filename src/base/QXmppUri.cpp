@@ -52,6 +52,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::Command
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     A "command" query from \xep{0050}{Ad-Hoc Commands}.
 
@@ -61,6 +62,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::Invite
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     An "invite" query from \xep{0045}{Multi-User Chat}.
 
@@ -70,6 +72,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::Join
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     A "join" query from \xep{0045}{Multi-User Chat}.
 
@@ -79,6 +82,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::Login
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     A "login" query, not formally specified.
 
@@ -90,6 +94,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::Message
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     A "message" query defined in \xep{0147}{XMPP URI Scheme Query Components}.
 
@@ -99,6 +104,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::Unregister
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     An "unregister" query defined in \xep{0077}{In-Band Registration}.
 
@@ -108,6 +114,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::Unsubscribe
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     An "unsubscribe" query defined in \xep{0147}{XMPP URI Scheme Query Components}.
 
@@ -117,6 +124,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::Register
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     A "register" query defined in \xep{0077}{In-Band Registration}.
 
@@ -126,6 +134,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::Remove
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     A "remove" query defined in \xep{0147}{XMPP URI Scheme Query Components}.
 
@@ -135,6 +144,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::Roster
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     A "roster" query defined in \xep{0147}{XMPP URI Scheme Query Components}.
 
@@ -144,6 +154,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::Subscribe
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     A "subscribe" query defined in \xep{0147}{XMPP URI Scheme Query Components}.
 
@@ -153,6 +164,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::TrustMessage
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     A "trust-message" query defined in \xep{0434}{Trust Messages (TM)}.
 
@@ -162,6 +174,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::OmemoFingerprint
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     The fingerprint of an OMEMO device in the URI format of Conversations, not formally specified.
 
@@ -196,6 +209,7 @@ namespace QXmpp::Uri {
 /*!
     \struct QXmpp::Uri::CustomQuery
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
 
     A query with a custom name and custom key-value pairs.
 

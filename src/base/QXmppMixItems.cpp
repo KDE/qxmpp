@@ -251,6 +251,7 @@ public:
 /*!
     \class QXmppMixConfigItem
     \inmodule QXmpp
+    \inheaderfile QXmppMixConfigItem.h
 
     \brief The QXmppMixConfigItem class represents a PubSub item of a MIX channel containing its
     configuration as defined by \xep{0369}{Mediated Information eXchange (MIX)}.
@@ -871,6 +872,7 @@ public:
 /*!
     \class QXmppMixInfoItem
     \inmodule QXmpp
+    \inheaderfile QXmppMixInfoItem.h
 
     \brief The QXmppMixInfoItem class represents a PubSub item of a MIX
     channel containing channel information as defined by \xep{0369}{Mediated
@@ -997,6 +999,7 @@ public:
 /*!
     \class QXmppMixParticipantItem
     \inmodule QXmpp
+    \inheaderfile QXmppMixParticipantItem.h
 
     The QXmppMixParticipantItem class represents a PubSub item of a MIX channel
     participant as defined by \xep{0369}{Mediated Information eXchange (MIX)}.

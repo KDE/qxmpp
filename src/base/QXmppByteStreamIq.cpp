@@ -37,6 +37,7 @@ struct Enums::Data<QXmppByteStreamIq::Mode> {
 /*!
     \class QXmppByteStreamIq::StreamHost
     \inmodule QXmpp
+    \inheaderfile QXmppByteStreamIq.h
 
     StreamHost represents information about a specific SOCKS5 bytestreams host.
 */
@@ -121,6 +122,7 @@ void QXmppByteStreamIq::StreamHost::toXml(QXmlStreamWriter *writer) const
 /*!
     \class QXmppByteStreamIq
     \inmodule QXmpp
+    \inheaderfile QXmppByteStreamIq.h
 
     QXmppByteStreamIq represents a SOCKS5 bytestreams negoatiation IQ as defined
     by \xep{0065}{SOCKS5 Bytestreams}.

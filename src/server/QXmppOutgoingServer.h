@@ -23,6 +23,7 @@ struct StreamOpen;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppOutgoingServer.h
 
     \brief The QXmppOutgoingServer class represents an outgoing XMPP stream
     to another XMPP server.

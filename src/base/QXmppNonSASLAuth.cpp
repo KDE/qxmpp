@@ -20,6 +20,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppNonSASLAuthIq
     \inmodule QXmpp
+    \inheaderfile QXmppNonSASLAuth.h
 
     QXmppNonSASLAuthIq represents a Non-SASL authentication IQ as defined by
     \xep{0078}{Non-SASL Authentication}.

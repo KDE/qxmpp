@@ -23,6 +23,7 @@ public:
     /*!
         \struct QXmppOmemoStorage::OwnDevice
         \inmodule QXmpp
+        \inheaderfile QXmppOmemoStorage.h
         \brief Contains the data of this client instance's OMEMO device.
     */
     struct OwnDevice {
@@ -67,6 +68,7 @@ public:
     /*!
         \struct QXmppOmemoStorage::Device
         \inmodule QXmpp
+        \inheaderfile QXmppOmemoStorage.h
         \brief Contains the data of another OMEMO device.
 
         That includes another own device (i.e., not this client instance's one)
@@ -110,6 +112,7 @@ public:
     /*!
         \struct QXmppOmemoStorage::SignedPreKeyPair
         \inmodule QXmpp
+        \inheaderfile QXmppOmemoStorage.h
         \brief Contains the data needed to manage an OMEMO signed pre key pair.
     */
     struct SignedPreKeyPair {
@@ -123,6 +126,7 @@ public:
     /*!
         \struct QXmppOmemoStorage::OmemoData
         \inmodule QXmpp
+        \inheaderfile QXmppOmemoStorage.h
         \brief Contains all OMEMO data.
     */
     struct OmemoData {

@@ -14,6 +14,7 @@ class QXmppRegistrationManagerPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppRegistrationManager.h
 
     \brief The QXmppRegistrationManager class manages in-band registration and
     account management tasks like changing the password as defined in

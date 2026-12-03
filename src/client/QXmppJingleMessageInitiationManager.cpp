@@ -51,6 +51,7 @@ QXmppTask<SendResult> QXmppJingleMessageInitiationPrivate::request(JmiElement &&
 /*!
     \class QXmppJingleMessageInitiation
     \inmodule QXmpp
+    \inheaderfile QXmppJingleMessageInitiationManager.h
 
     \brief The QXmppJingleMessageInitiation class holds information about the JMI element in the
     current context.
@@ -299,6 +300,7 @@ public:
 /*!
     \class QXmppJingleMessageInitiationManager
     \inmodule QXmpp
+    \inheaderfile QXmppJingleMessageInitiationManager.h
     \ingroup qxmpp-managers
 
     \brief The QXmppJingleMessageInitiationManager class makes it possible to retrieve

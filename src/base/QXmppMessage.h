@@ -41,6 +41,7 @@ namespace QXmpp {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppMessage.h
 
     \brief Message reply as defined in \xep{0461}{Message Replies}.
 
@@ -60,6 +61,7 @@ struct Reply {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppMessage.h
 
     \brief The QXmppMessage class represents an XMPP message.
 

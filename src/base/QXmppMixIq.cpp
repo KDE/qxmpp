@@ -235,6 +235,7 @@ public:
 /*!
     \class QXmppMixIq
     \inmodule QXmpp
+    \inheaderfile QXmppMixIq.h
 
     This class represents an IQ used to do actions on a MIX channel as defined by
     \xep{0369}{Mediated Information eXchange (MIX)},

@@ -40,6 +40,7 @@ struct SessionEnded {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppClientExtension.h
 
     \brief The QXmppClientExtension class is the base class for QXmppClient
     extensions.

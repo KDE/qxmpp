@@ -64,6 +64,7 @@ public:
 /*!
     \class QXmppDataForm::MediaSource
     \inmodule QXmpp
+    \inheaderfile QXmppDataForm.h
 
     The QXmppDataForm::MediaSource class represents a link to one of possibly
     multiple sources for a media element from \xep{0221}{Data Forms Media
@@ -149,6 +150,7 @@ public:
 /*!
     \class QXmppDataForm::Media
     \inmodule QXmpp
+    \inheaderfile QXmppDataForm.h
 
     The QXmppDataForm::Media class represents a media field as defined by
     \xep{0221}{Data Forms Media Element}.
@@ -295,6 +297,7 @@ public:
 /*!
     \class QXmppDataForm::Field
     \inmodule QXmpp
+    \inheaderfile QXmppDataForm.h
 
     The QXmppDataForm::Field class represents a data form field as defined by
     \xep{0004}{Data Forms}.
@@ -680,6 +683,7 @@ public:
 /*!
     \class QXmppDataForm
     \inmodule QXmpp
+    \inheaderfile QXmppDataForm.h
 
     The QXmppDataForm class represents a data form as defined by \xep{0004}{Data Forms}.
 */

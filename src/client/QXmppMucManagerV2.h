@@ -184,6 +184,7 @@ private:
 /*!
     \class QXmppMucRoomV2
     \inmodule QXmpp
+    \inheaderfile QXmppMucManagerV2.h
 
     \brief Handle to a \xep{0045}{Multi-User Chat} room. Copyable value type backed by a \c shared_ptr.
 
@@ -355,6 +356,7 @@ private:
 /*!
     \class QXmppMucParticipant
     \inmodule QXmpp
+    \inheaderfile QXmppMucManagerV2.h
 
     \brief Lightweight handle to a participant in a \xep{0045}{Multi-User Chat} room.
 

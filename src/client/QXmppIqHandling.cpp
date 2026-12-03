@@ -18,6 +18,7 @@ namespace QXmpp::Iq {
 /*!
     \class QXmpp::Iq::EncryptionSelection
     \inmodule QXmpp
+    \inheaderfile QXmppIqHandling.h
 
     Input and result of the QXmpp::Iq::SelectEncryption hook.
 
@@ -29,6 +30,7 @@ namespace QXmpp::Iq {
 /*!
     \struct QXmpp::Iq::SelectEncryption
     \inmodule QXmpp
+    \inheaderfile QXmppIqHandling.h
 
     Asynchronous hook selecting the end-to-end encryption of an outgoing IQ.
 

@@ -24,6 +24,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppAtmManager
     \inmodule QXmpp
+    \inheaderfile QXmppAtmManager.h
 
     \brief The QXmppAtmManager class represents a manager for
     \xep{0450}{Automatic Trust Management (ATM)}.

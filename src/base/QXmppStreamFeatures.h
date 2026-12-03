@@ -17,6 +17,7 @@ struct StreamFeature;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppStreamFeatures.h
 
     \brief The QXmppStreamFeatures class represents the features returned by an
     XMPP server or client.

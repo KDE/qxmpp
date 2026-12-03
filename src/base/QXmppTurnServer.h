@@ -13,6 +13,7 @@ namespace QXmpp {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppTurnServer.h
 
     \brief TURN server address.
 

@@ -97,6 +97,7 @@ QXmppTask<bool> runHandlers(std::shared_ptr<const HookRegistry::EntryList> entri
 /*!
     \class QXmpp::Hooks
     \inmodule QXmpp
+    \inheaderfile QXmppHooks.h
 
     \brief Registers handlers on hooks and runs hooks.
 

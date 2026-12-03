@@ -358,6 +358,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppDiscoveryIq.h
 
     \brief A discovered service with its JID and disco info.
 

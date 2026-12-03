@@ -271,6 +271,7 @@ void QXmppExternalService::toXml(QXmlStreamWriter *writer) const
 /*!
     \class QXmppExternalServiceDiscoveryIq
     \inmodule QXmpp
+    \inheaderfile QXmppExternalServiceDiscoveryIq.h
 
     \brief The QXmppExternalServiceDiscoveryIq class represents an IQ used to discover external
     services as defined by \xep{0215}{External Service Discovery}.

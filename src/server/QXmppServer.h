@@ -27,6 +27,7 @@ class QXmppStanza;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppServer.h
 
     \brief The QXmppServer class represents an XMPP server.
 
@@ -119,6 +120,7 @@ class QXmppSslServerPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppServer.h
 
     \brief The QXmppSslServer class represents an SSL-enabled TCP server.
 */

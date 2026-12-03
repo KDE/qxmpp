@@ -20,6 +20,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppExternalServiceDiscoveryManager
     \inmodule QXmpp
+    \inheaderfile QXmppExternalServiceDiscoveryManager.h
 
     \brief The QXmppExternalServiceDiscoveryManager class makes it possible to
     discover information about external services from providers

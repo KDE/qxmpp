@@ -101,6 +101,7 @@ struct QXmppExportDataPrivate : QSharedData {
 /*!
     \class QXmppExportData
     \inmodule QXmpp
+    \inheaderfile QXmppAccountMigrationManager.h
 
     \brief The QXmppExportData class contains the data of an account that is exported or
     imported by the QXmppAccountMigrationManager.
@@ -442,6 +443,7 @@ struct QXmppAccountMigrationManagerPrivate {
 /*!
     \class QXmppAccountMigrationManager
     \inmodule QXmpp
+    \inheaderfile QXmppAccountMigrationManager.h
 
     \brief Allows to export and import account data.
 

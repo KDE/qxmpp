@@ -17,6 +17,7 @@ class QXmppHttpUploadSlotIqPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppHttpUploadIq.h
 
     \brief Represents an HTTP File Upload IQ for requesting an upload slot as
     defined by \xep{0363}{HTTP File Upload}.
@@ -59,6 +60,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppHttpUploadIq.h
 
     \brief Represents an HTTP File Upload IQ result for receiving an upload slot as
     defined by \xep{0363}{HTTP File Upload}.

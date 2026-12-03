@@ -19,6 +19,7 @@ class QXmppTask;
 /*!
     \class QXmppEntityCapsStorage
     \inmodule QXmpp
+    \inheaderfile QXmppEntityCapsStorage.h
     \brief Storage backend used by QXmppDiscoveryManager to keep verified service discovery
     information of entity capabilities between sessions.
 
@@ -73,6 +74,7 @@ public:
     /*!
         \struct QXmppEntityCapsStorage::Key
         \inmodule QXmpp
+        \inheaderfile QXmppEntityCapsStorage.h
         \brief Identifies stored information by the hash it has been verified with.
 
         Other methods and hash algorithms may be used in the future, so implementations

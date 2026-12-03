@@ -26,6 +26,7 @@ struct QXmppCredentialsPrivate : QSharedData, Credentials { };
 /*!
     \class QXmppCredentials
     \inmodule QXmpp
+    \inheaderfile QXmppCredentials.h
 
     \brief Stores different kinds of credentials used for authentication.
 

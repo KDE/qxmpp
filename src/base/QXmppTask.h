@@ -69,6 +69,7 @@ class QXmppTask;
 /*!
     \class QXmppPromise
     \inmodule QXmpp
+    \inheaderfile QXmppTask.h
 
     \brief Create and update QXmppTask objects to communicate results of asynchronous operations.
 
@@ -319,6 +320,7 @@ private:
 /*!
     \class QXmppTask
     \inmodule QXmpp
+    \inheaderfile QXmppTask.h
 
     \brief Handle for an ongoing operation that finishes in the future.
 

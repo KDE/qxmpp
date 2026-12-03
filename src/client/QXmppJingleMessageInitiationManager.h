@@ -23,6 +23,7 @@ class QXMPP_EXPORT QXmppJingleMessageInitiation : public QObject
 public:
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppJingleMessageInitiationManager.h
         \brief Indicates that the session was rejected by the remote party.
     */
     struct Rejected {
@@ -32,6 +33,7 @@ public:
 
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppJingleMessageInitiationManager.h
         \brief Indicates that the session proposal was retracted by the initiator.
     */
     struct Retracted {
@@ -41,6 +43,7 @@ public:
 
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppJingleMessageInitiationManager.h
         \brief Indicates that the session has finished.
     */
     struct Finished {

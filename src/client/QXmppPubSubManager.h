@@ -60,6 +60,7 @@ public:
 
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppPubSubManager.h
         \brief Used to indicate a service type mismatch.
     */
     struct InvalidServiceType { };

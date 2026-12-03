@@ -744,6 +744,7 @@ void HtToken::toXml(XmlWriter &w) const
 /*!
     \class QXmppSasl2UserAgent
     \inmodule QXmpp
+    \inheaderfile QXmppSasl2UserAgent.h
 
     \brief User-agent for identifying devices across reconnects, defined in \xep{0388}{Extensible
     SASL Profile}.

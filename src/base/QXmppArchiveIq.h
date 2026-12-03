@@ -12,6 +12,7 @@
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppArchiveIq.h
 
     \brief The QXmppArchiveMessage class represents an archived message
     as defined by \xep{0136}{Message Archiving}.
@@ -38,6 +39,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppArchiveIq.h
 
     \brief The QXmppArchiveChat class represents an archived conversation
     as defined by \xep{0136}{Message Archiving}.
@@ -81,6 +83,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppArchiveIq.h
 
     \brief Represents an archive chat as defined by \xep{0136}{Message Archiving}.
 
@@ -112,6 +115,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppArchiveIq.h
 
     \brief Represents an archive list as defined by \xep{0136}{Message Archiving}.
 
@@ -159,6 +163,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppArchiveIq.h
 
     \brief Represents an archive remove IQ as defined by \xep{0136}{Message Archiving}.
 
@@ -192,6 +197,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppArchiveIq.h
 
     \brief Represents an archive retrieve IQ as defined by \xep{0136}{Message Archiving}.
 
@@ -227,6 +233,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppArchiveIq.h
 
     \brief Represents an archive preference IQ as defined by \xep{0136}{Message Archiving}.
 

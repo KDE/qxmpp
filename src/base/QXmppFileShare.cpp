@@ -69,6 +69,7 @@ public:
 /*!
     \class QXmppFileSourcesAttachment
     \inmodule QXmpp
+    \inheaderfile QXmppFileShare.h
 
     Attachment of file sources to a previous file sharing element from \xep{0447}{Stateless file
     sharing}.
@@ -169,6 +170,7 @@ public:
 /*!
     \class QXmppFileShare
     \inmodule QXmpp
+    \inheaderfile QXmppFileShare.h
 
     File sharing element from \xep{0447}{Stateless file sharing}. Contains
     metadata and source URLs.

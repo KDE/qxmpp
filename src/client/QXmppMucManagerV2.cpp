@@ -502,6 +502,7 @@ static QDateTime sentTime(const QXmppMessage &message)
 /*!
     \class QXmppMucManagerV2
     \inmodule QXmpp
+    \inheaderfile QXmppMucManagerV2.h
 
     \brief \xep{0045}{Multi-User Chat} manager.
 

@@ -42,6 +42,7 @@ enum class SendError : uint8_t {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppSendResult.h
 
     \brief A struct indicating success when sending packets.
 

@@ -23,6 +23,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppAttentionManager
     \inmodule QXmpp
+    \inheaderfile QXmppAttentionManager.h
     \ingroup qxmpp-managers
 
     \brief The QXmppAttentionManager class manages attention requests as defined

@@ -20,6 +20,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppPubSubSubscription
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubSubscription.h
 
     The QXmppPubSubSubscription class represents a PubSub subscription contained
     in event notifications and IQ requests, as defined in \xep{0060}{Publish-

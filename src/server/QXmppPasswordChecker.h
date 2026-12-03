@@ -11,6 +11,7 @@
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppPasswordChecker.h
 
     \brief The QXmppPasswordRequest class represents a password request.
 */
@@ -43,6 +44,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppPasswordChecker.h
 
     \brief The QXmppPasswordReply class represents a password reply.
 */
@@ -92,6 +94,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppPasswordChecker.h
 
     \brief The QXmppPasswordChecker class represents an abstract password checker.
 */

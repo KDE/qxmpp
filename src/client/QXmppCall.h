@@ -22,6 +22,7 @@ class QXmppError;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppCall.h
 
     \brief The QXmppCall class represents a voice or video call using \xep{0166}{Jingle}.
 

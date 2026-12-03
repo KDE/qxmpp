@@ -19,6 +19,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppMessageModeration
     \inmodule QXmpp
+    \inheaderfile QXmppMessageRetraction.h
 
     \brief The QXmppMessageModeration class represents the moderation information of a moderated
     message retraction or tombstone as defined by \xep{0425}{Moderated Message Retraction}.
@@ -128,6 +129,7 @@ void QXmppMessageModeration::writeModerated(QXmlStreamWriter *writer) const
 /*!
     \class QXmppMessageRetraction
     \inmodule QXmpp
+    \inheaderfile QXmppMessageRetraction.h
 
     \brief The QXmppMessageRetraction class represents a message retraction as defined by
     \xep{0424}{Message Retraction}.
@@ -264,6 +266,7 @@ void QXmppMessageRetraction::toXml(QXmlStreamWriter *writer) const
 /*!
     \class QXmppMessageRetracted
     \inmodule QXmpp
+    \inheaderfile QXmppMessageRetraction.h
 
     \brief The QXmppMessageRetracted class represents a retracted-message tombstone as defined by
     \xep{0424}{Message Retraction}.
@@ -413,6 +416,7 @@ struct QXmppMessageRetractionLimitsPrivate : QSharedData {
 /*!
     \class QXmppMessageRetractionLimits
     \inmodule QXmpp
+    \inheaderfile QXmppMessageRetraction.h
 
     Data form used in service discovery information for advertising the limits an entity enforces on
     message retractions. See \xep{0424}{Message Retraction} for details.

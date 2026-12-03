@@ -89,6 +89,7 @@ public:
 /*!
     \class QXmppPubSubNodeConfig
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubNodeConfig.h
 
     \brief The QXmppPubSubNodeConfig class represents the configuration of a PubSub node as
     defined by \xep{0060}{Publish-Subscribe}.
@@ -1101,6 +1102,7 @@ void QXmppPubSubNodeConfig::serializeForm(QXmppDataForm &form) const
 /*!
     \class QXmppPubSubPublishOptions
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubNodeConfig.h
 
     \brief The QXmppPubSubPublishOptions class represents the publish options of a PubSub
     publish request as defined by \xep{0060}{Publish-Subscribe}.

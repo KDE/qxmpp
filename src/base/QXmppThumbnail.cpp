@@ -31,6 +31,7 @@ public:
 /*!
     \class QXmppThumbnail
     \inmodule QXmpp
+    \inheaderfile QXmppThumbnail.h
 
     Thumbnail from \xep{0264}{Jingle Content Thumbnails}.
 

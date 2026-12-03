@@ -213,6 +213,7 @@ PartResult prepareDomain(QStringView domain)
 /*!
     \struct QXmpp::JidParsingError
     \inmodule QXmpp
+    \inheaderfile QXmppJid.h
 
     Error returned when a string is not a valid JID (see QXmpp::Jid).
 
@@ -243,6 +244,7 @@ PartResult prepareDomain(QStringView domain)
 /*!
     \class QXmpp::Jid
     \inmodule QXmpp
+    \inheaderfile QXmppJid.h
 
     \brief An XMPP address (JID) as defined in \rfc{7622}.
 

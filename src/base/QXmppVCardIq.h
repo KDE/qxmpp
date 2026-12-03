@@ -23,6 +23,7 @@ class QXmppVCardIqPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppVCardIq.h
 
     \brief Represent a vCard address.
 */
@@ -95,6 +96,7 @@ QXMPP_EXPORT bool operator!=(const QXmppVCardAddress &left, const QXmppVCardAddr
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppVCardIq.h
 
     \brief Represents a vCard e-mail address.
 */
@@ -155,6 +157,7 @@ QXMPP_EXPORT bool operator!=(const QXmppVCardEmail &left, const QXmppVCardEmail 
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppVCardIq.h
 
     \brief Represents a vCard phone number.
 */
@@ -231,6 +234,7 @@ QXMPP_EXPORT bool operator!=(const QXmppVCardPhone &left, const QXmppVCardPhone 
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppVCardIq.h
 
     \brief Represents organization information in XMPP vCards.
 
@@ -279,6 +283,7 @@ QXMPP_EXPORT bool operator!=(const QXmppVCardOrganization &left, const QXmppVCar
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppVCardIq.h
 
     \brief Represents the XMPP vCard.
 

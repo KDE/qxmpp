@@ -5,6 +5,7 @@
 /*!
     \class QXmppMessageHandler
     \inmodule QXmpp
+    \inheaderfile QXmppMessageHandler.h
 
     Interface for handling messages.
 

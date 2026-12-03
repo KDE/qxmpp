@@ -243,6 +243,7 @@ void QXmppDiscoveryManager::setInfoForms(const QList<QXmppDataForm> &dataForms)
 /*!
     \struct QXmpp::Disco::CollectInfo
     \inmodule QXmpp
+    \inheaderfile QXmppDiscoveryManager.h
 
     Hook for adding features and identities to the service discovery information of the client,
     see QXmppDiscoveryManager::buildClientInfo().
@@ -293,6 +294,7 @@ static bool isKnown(QXmppDiscoInfoWatch::State state)
 /*!
     \class QXmppDiscoInfoWatch
     \inmodule QXmpp
+    \inheaderfile QXmppDiscoveryManager.h
 
     \brief Lightweight handle to a watch on the service discovery information of an entity.
 
@@ -510,6 +512,7 @@ QXmppDiscoFeatureWatch QXmppDiscoInfoWatch::watchFeatures(const QList<QXmpp::Nam
 /*!
     \class QXmppDiscoFeatureWatch
     \inmodule QXmpp
+    \inheaderfile QXmppDiscoveryManager.h
 
     \brief Lightweight handle to a watch on whether an entity supports features.
 

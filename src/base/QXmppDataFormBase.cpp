@@ -13,6 +13,7 @@
 /*!
     \class QXmppDataFormBase
     \inmodule QXmpp
+    \inheaderfile QXmppDataFormBase.h
 
     QXmppDataFormBase is an abstract class types that can be serialized to data
     forms.
@@ -147,6 +148,7 @@ void QXmppDataFormBase::serializeDatetime(QXmppDataForm &form, const QString &na
 /*!
     \class QXmppExtensibleDataFormBase
     \inmodule QXmpp
+    \inheaderfile QXmppDataFormBase.h
 
     This class is used for parsing a QXmppDataForm in an extensible way with
     inheritance and keeping additional unknown fields.

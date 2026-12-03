@@ -17,6 +17,7 @@ class QXmppIqPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppIq.h
 
     \brief The QXmppIq class is the base class for all IQs.
 

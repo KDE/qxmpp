@@ -16,6 +16,7 @@ class QXmppServerExtensionPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppServerExtension.h
 
     \brief The QXmppServerExtension class is the base class for QXmppServer
     extensions.

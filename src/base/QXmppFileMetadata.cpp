@@ -41,6 +41,7 @@ public:
 /*!
     \class QXmppFileMetadata
     \inmodule QXmpp
+    \inheaderfile QXmppFileMetadata.h
 
     File metadata from \xep{0446}{File metadata element}.
 

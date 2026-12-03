@@ -12,6 +12,7 @@
 /*!
     \class QXmppInvokable
     \inmodule QXmpp
+    \inheaderfile QXmppInvokable.h
 
     \brief The QXmppInvokable class is the base class for all objects that can be invoked via
     RPC.

@@ -1160,6 +1160,7 @@ namespace QXmpp {
 /*!
     \class QXmpp::OmemoManager
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoManager.h
 
     \brief The OmemoManager class implements \xep{0384}{OMEMO Encryption} as OMEMO 0
     (\c eu.siacs.conversations.axolotl, version 0.3) and OMEMO 2 (\c urn:xmpp:omemo:2, version 0.8
@@ -1341,12 +1342,14 @@ void OmemoManager::setEnabledVersions(QList<Version> versions)
 
 /*!
     \struct QXmpp::OmemoManager::DefaultDeviceLabel
+    \inheaderfile QXmppOmemoManager.h
 
     Publishes defaultDeviceLabel() as the label of this device.
 */
 
 /*!
     \struct QXmpp::OmemoManager::NoDeviceLabel
+    \inheaderfile QXmppOmemoManager.h
 
     Publishes no label for this device.
 */
@@ -1473,6 +1476,7 @@ QBindable<QByteArray> OmemoManager::ownFingerprint() const
 /*!
     \struct QXmpp::Omemo::Device
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoManager.h
 
     \brief A device of a JID listed in its device list of a version.
 
@@ -1528,6 +1532,7 @@ QBindable<QByteArray> OmemoManager::ownFingerprint() const
 /*!
     \struct QXmpp::Omemo::OptOut
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoManager.h
 
     \brief Signals that the sender wants to stop using OMEMO and continue in plain text (\xep{0384}).
 
@@ -1569,6 +1574,7 @@ void OptOut::toXml(QXmlStreamWriter *writer) const
 /*!
     \struct QXmpp::Omemo::EncryptionInfo
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoManager.h
 
     \brief The devices a message has been encrypted for, available via
     QXmpp::Messages::Sent::encryptionInfo() of messages encrypted with OMEMO.
@@ -1614,6 +1620,7 @@ void OptOut::toXml(QXmlStreamWriter *writer) const
 /*!
     \struct QXmpp::Omemo::EncryptionInfo::SkippedDevice
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoManager.h
 
     \var QXmpp::Omemo::EncryptionInfo::SkippedDevice::device
     the device, its trust level is \c Undecided if it has not been checked
@@ -1624,6 +1631,7 @@ void OptOut::toXml(QXmlStreamWriter *writer) const
 /*!
     \class QXmpp::Omemo::DeviceWatch
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoManager.h
 
     \brief Handle to the devices of a JID, returned by OmemoManager::watchDevices().
 

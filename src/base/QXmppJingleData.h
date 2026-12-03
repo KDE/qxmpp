@@ -185,6 +185,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     \brief The QXmppJinglePayloadType class represents a payload type
     as specified by \xep{0167}{Jingle RTP Sessions} and \rfc{5245}.
@@ -265,6 +266,7 @@ using QXmppJingleDescription [[deprecated]] = QXmppJingleRtpDescription;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     \brief The QXmppJingleCandidate class represents a transport candidate
     as specified by \xep{0176}{Jingle ICE-UDP Transport Method}.
@@ -419,6 +421,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     \brief The QXmppJingleIq class represents an IQ used for initiating media
     sessions as specified by \xep{0166}{Jingle}.
@@ -497,6 +500,7 @@ public:
 
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppJingleData.h
 
         \internal
 
@@ -706,6 +710,7 @@ public:
 
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppJingleData.h
         \brief References a Jingle session for a call invite.
     */
     struct Jingle {
@@ -720,6 +725,7 @@ public:
 
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppJingleData.h
         \brief References an external URI for a call invite.
     */
     struct External {

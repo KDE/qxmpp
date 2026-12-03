@@ -28,6 +28,7 @@ struct TurnServer;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppStun.h
 
     \internal
 
@@ -171,6 +172,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppStun.h
 
     \brief The QXmppIceComponent class represents a piece of a media stream
     requiring a single transport address, as defined by \rfc{5245}
@@ -226,6 +228,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppStun.h
 
     \brief The QXmppIceConnection class represents a set of UDP sockets
     capable of performing Interactive Connectivity Establishment (\rfc{5245}).

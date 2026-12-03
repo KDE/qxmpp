@@ -18,6 +18,7 @@ struct QXmppError;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppVCardManager.h
 
     \brief The QXmppVCardManager class gets/sets XMPP vCards. It is an
     implementation of \xep{0054}{vcard-temp}.

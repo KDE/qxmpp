@@ -11,6 +11,7 @@
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppEntityTimeIq.h
 
     \brief QXmppEntityTimeIq represents an entity time request/response as
     defined in \xep{0202}{Entity Time}.

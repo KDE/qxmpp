@@ -38,6 +38,7 @@ QXmppBitsOfBinaryDataPrivate::QXmppBitsOfBinaryDataPrivate()
 /*!
     \class QXmppBitsOfBinaryData
     \inmodule QXmpp
+    \inheaderfile QXmppBitsOfBinaryData.h
 
     QXmppBitsOfBinaryData represents a \a data element for \xep{0231}{Bits of
     Binary}. It can be used as an extension in other stanzas.
@@ -207,6 +208,7 @@ bool QXmppBitsOfBinaryData::operator==(const QXmppBitsOfBinaryData &other) const
 /*!
     \class QXmppBitsOfBinaryDataList
     \inmodule QXmpp
+    \inheaderfile QXmppBitsOfBinaryDataList.h
 
     QXmppBitsOfBinaryDataList represents a list of data elements from
     \xep{0231}{Bits of Binary}.
@@ -253,6 +255,7 @@ void QXmppBitsOfBinaryDataList::toXml(QXmlStreamWriter *writer) const
 /*!
     \class QXmppBitsOfBinaryIq
     \inmodule QXmpp
+    \inheaderfile QXmppBitsOfBinaryIq.h
 
     QXmppBitsOfBinaryIq represents a \xep{0231}{Bits of Binary} IQ to request
     and transmit Bits of Binary data elements.
@@ -316,6 +319,7 @@ QXmppBitsOfBinaryContentIdPrivate::QXmppBitsOfBinaryContentIdPrivate()
 /*!
     \class QXmppBitsOfBinaryContentId
     \inmodule QXmpp
+    \inheaderfile QXmppBitsOfBinaryContentId.h
 
     QXmppBitsOfBinaryContentId represents a link to or an identifier of
     \xep{0231}{Bits of Binary} data.

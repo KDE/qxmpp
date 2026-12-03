@@ -253,6 +253,7 @@ QXmppJingleIqContentPrivate::QXmppJingleIqContentPrivate()
 /*!
     \struct QXmppJingleIq::RtpSessionStateActive
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     Actively participating in the session after having been on mute or having put the other party on
     hold
@@ -263,6 +264,7 @@ QXmppJingleIqContentPrivate::QXmppJingleIqContentPrivate()
 /*!
     \struct QXmppJingleIq::RtpSessionStateHold
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     Temporarily not listening for media from the other party
 
@@ -272,6 +274,7 @@ QXmppJingleIqContentPrivate::QXmppJingleIqContentPrivate()
 /*!
     \struct QXmppJingleIq::RtpSessionStateUnhold
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     Ending hold state
 
@@ -281,6 +284,7 @@ QXmppJingleIqContentPrivate::QXmppJingleIqContentPrivate()
 /*!
     \struct QXmppJingleIq::RtpSessionStateMuting
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     State for muting or unmuting
 
@@ -290,6 +294,7 @@ QXmppJingleIqContentPrivate::QXmppJingleIqContentPrivate()
 /*!
     \struct QXmppJingleIq::RtpSessionStateRinging
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     State after the callee acknowledged the call but did not yet interacted with it
 
@@ -972,6 +977,7 @@ public:
 /*!
     \class QXmppJingleReason
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     The QXmppJingleReason class represents the "reason" element of a
     QXmppJingle element.
@@ -1880,6 +1886,7 @@ public:
 /*!
     \class QXmppJingleRtpDescription
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     \brief Represents a description for \xep{0167}{Jingle RTP Sessions}, including media type,
     streaming source, namespace and payload types.
@@ -1984,6 +1991,7 @@ public:
 /*!
     \class QXmppSdpParameter
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     \brief The QXmppSdpParameter class represents a Session Description Protocol (SDP) parameter
     specified by \rfc{4566} and used by several XEPs based on \xep{0166}{Jingle}.
@@ -2074,6 +2082,7 @@ public:
 /*!
     \class QXmppJingleRtpCryptoElement
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     \brief The QXmppJingleRtpCryptoElement class represents the \xep{0167}{Jingle RTP Sessions}
     "crypto" element used for SRTP negotiation.
@@ -2198,6 +2207,7 @@ public:
 /*!
     \class QXmppJingleRtpEncryption
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     \brief The QXmppJingleRtpEncryption class represents the \xep{0167}{Jingle RTP Sessions}
     "encryption" element used for SRTP negotiation.
@@ -2283,6 +2293,7 @@ public:
 /*!
     \class QXmppJingleRtpFeedbackProperty
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     \brief The QXmppJingleRtpFeedbackProperty class represents the
     \xep{0293}{Jingle RTP Feedback Negotiation} "rtcp-fb" element.
@@ -2396,6 +2407,7 @@ bool QXmppJingleRtpFeedbackProperty::isJingleRtpFeedbackProperty(const QDomEleme
 /*!
     \class QXmppJingleRtpFeedbackInterval
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     \brief The QXmppJingleRtpFeedbackInterval class represents the
     \xep{0293}{Jingle RTP Feedback Negotiation} "rtcp-fb-trr-int" element.
@@ -2472,6 +2484,7 @@ public:
 /*!
     \class QXmppJingleRtpHeaderExtensionProperty
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     \brief The QXmppJingleRtpHeaderExtensionProperty class represents the
     \xep{0294}{Jingle RTP Header Extensions Negotiation} "rtp-hdrext" element.
@@ -2635,6 +2648,7 @@ QXMPP_PRIVATE_DEFINE_RULE_OF_SIX(QXmppJingleReason)
 /*!
     \class QXmppJingleMessageInitiationElement
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     \brief The QXmppJingleMessageInitiationElement class represents a Jingle Message Initiation
     element as specified by \xep{0353}{Jingle Message Initiation}.
@@ -2856,6 +2870,7 @@ public:
 /*!
     \class QXmppCallInviteElement
     \inmodule QXmpp
+    \inheaderfile QXmppJingleData.h
 
     \brief The QXmppCallInviteElement class represents a Call Invite
     element as specified by \xep{0482}{Call Invites}.

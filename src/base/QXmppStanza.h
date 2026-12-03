@@ -56,6 +56,7 @@ enum class JingleErrorCondition {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppStanza.h
 
     \brief Represents an extended address as defined by \xep{0033}{Extended
     Stanza Addressing}.
@@ -103,6 +104,7 @@ class QXmppStanzaErrorPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppStanza.h
 
     \brief The QXmppStanza class is the base class for all XMPP stanzas.
 
@@ -113,6 +115,7 @@ class QXMPP_EXPORT QXmppStanza : public QXmppNonza
 public:
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppStanza.h
 
         \brief The Error class represents a stanza error.
     */

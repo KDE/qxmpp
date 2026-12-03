@@ -41,6 +41,7 @@ using namespace QXmpp::Private;
 /*!
     \struct QXmpp::PubSub::EventReceived
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubManager.h
 
     Hook for handling incoming \xep{0060}{Publish-Subscribe} event notifications.
 
@@ -63,6 +64,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppPubSubEventHandler
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubEventHandler.h
 
     Interface for handling \xep{0060}{Publish-Subscribe} (PubSub) events.
 
@@ -90,6 +92,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppPubSubManager
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubManager.h
 
     \brief The QXmppPubSubManager aims to provide publish-subscribe
     functionality as specified in \xep{0060}{Publish-Subscribe} (PubSub).
@@ -132,6 +135,7 @@ using namespace QXmpp::Private;
 /*!
     \struct QXmppPubSubManager::Items
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubManager.h
 
     Struct containing a list of items and a continuation if the results were
     incomplete.

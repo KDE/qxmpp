@@ -60,6 +60,7 @@ public:
 /*!
     \class QXmppFileUpload
     \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
 
     \brief Provides progress of stateless file sharing uploads.
 
@@ -69,6 +70,7 @@ public:
 /*!
     \class QXmppFileUpload::FileResult
     \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
 
     \brief Contains QXmppFileShare of the uploaded file and possible data blobs containing
     referenced thumbnails.
@@ -198,6 +200,7 @@ public:
 /*!
     \class QXmppFileDownload
     \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
 
     \brief Provides progress of stateless file sharing uploads.
 
@@ -207,6 +210,7 @@ public:
 /*!
     \struct QXmppFileDownload::Downloaded
     \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
 
     Indicates that the file could be downloaded.
 */
@@ -313,6 +317,7 @@ public:
 /*!
     \class QXmppFileSharingProvider
     \inmodule QXmpp
+    \inheaderfile QXmppFileSharingProvider.h
 
     Base class for Stateless File Sharing providers
 
@@ -332,6 +337,7 @@ public:
 /*!
     \class QXmppFileSharingManager
     \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
     \ingroup qxmpp-managers
 
     The file sharing manager allows to easily send and retrieve files in a chat.

@@ -9,6 +9,7 @@
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppStartTlsPacket.h
 
     \brief The QXmppStartTlsPacket represents packets used for initiating
     STARTTLS negotiation when connecting.

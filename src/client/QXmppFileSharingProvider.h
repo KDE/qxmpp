@@ -42,6 +42,7 @@ public:
 
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppFileSharingProvider.h
 
         Used to control ongoing downloads
     */
@@ -55,6 +56,7 @@ public:
 
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppFileSharingProvider.h
 
         Used to control ongoing uploads
     */

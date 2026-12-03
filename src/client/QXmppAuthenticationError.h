@@ -13,6 +13,7 @@ namespace QXmpp {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppAuthenticationError.h
     \brief Indicates an authentication error.
 
     \since QXmpp 1.7

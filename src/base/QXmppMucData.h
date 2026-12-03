@@ -30,6 +30,7 @@ namespace Muc {
 /*!
     \class QXmpp::Muc::HistoryOptions
     \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
 
     \brief History options for joining a \xep{0045}{Multi-User Chat} room (§7.2.13).
 
@@ -153,6 +154,7 @@ enum class LeaveReason {
 /*!
     \class QXmpp::Muc::Destroy
     \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
 
     \brief Information about a destroyed \xep{0045}{Multi-User Chat} room (§10.9).
 
@@ -187,6 +189,7 @@ private:
 /*!
     \class QXmpp::Muc::Item
     \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
 
     \brief A \xep{0045}{Multi-User Chat} room item carrying role and/or affiliation data.
 
@@ -252,6 +255,7 @@ private:
 /*!
     \struct QXmpp::Muc::Avatar
     \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
 
     \brief Room avatar data containing a MIME content type and raw image bytes.
 
@@ -267,6 +271,7 @@ struct QXMPP_EXPORT Avatar {
 /*!
     \class QXmpp::Muc::DirectInvitation
     \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
 
     \brief A direct \xep{0045}{Multi-User Chat} invitation as defined by
     \xep{0249}{Direct MUC Invitations}.
@@ -324,6 +329,7 @@ private:
 /*!
     \class QXmpp::Muc::Invite
     \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
 
     \brief A mediated \xep{0045}{Multi-User Chat} invitation (§7.8.2).
 
@@ -363,6 +369,7 @@ private:
 /*!
     \class QXmpp::Muc::Decline
     \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
 
     \brief A mediated \xep{0045}{Multi-User Chat} invitation decline (§7.8.2).
 
@@ -402,6 +409,7 @@ private:
 /*!
     \class QXmpp::Muc::UserQuery
     \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
 
     \brief The \c x element with namespace \c muc#user as defined by \xep{0045}{Multi-User Chat}.
 

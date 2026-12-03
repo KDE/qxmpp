@@ -24,6 +24,7 @@ class QXmppLoggerPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppLogger.h
 
     \brief The QXmppLogger class represents a sink for logging messages.
 
@@ -221,6 +222,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppLogger.h
 
     \brief The QXmppLoggable class represents a source of logging messages.
 

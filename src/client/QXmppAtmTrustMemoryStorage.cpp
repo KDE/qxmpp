@@ -15,6 +15,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppAtmTrustMemoryStorage
     \inmodule QXmpp
+    \inheaderfile QXmppAtmTrustMemoryStorage.h
 
     \brief The QXmppAtmTrustMemoryStorage class stores trust data for
     \xep{0450}{Automatic Trust Management (ATM)} in the memory.

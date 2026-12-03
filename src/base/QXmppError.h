@@ -16,6 +16,7 @@ class QNetworkReply;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppError.h
 
     \brief The QXmppError struct describes an error with a human-readable description and an
     optional typed error value.

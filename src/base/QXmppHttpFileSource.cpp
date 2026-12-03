@@ -19,6 +19,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppHttpFileSource
     \inmodule QXmpp
+    \inheaderfile QXmppHttpFileSource.h
 
     Represents an HTTP File source for file sharing.
 

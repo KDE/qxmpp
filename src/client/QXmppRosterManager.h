@@ -27,6 +27,7 @@ class QXmppRosterStorage;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppRosterManager.h
 
     \brief The QXmppRosterManager class provides access to a connected client's
     roster.

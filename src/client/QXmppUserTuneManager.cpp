@@ -21,6 +21,7 @@ static QXmppPubSubManager *pubSub(QXmppClient *client)
 /*!
     \class QXmppUserTuneManager
     \inmodule QXmpp
+    \inheaderfile QXmppUserTuneManager.h
 
     The QXmppUserTuneManager implements \xep{0118}{User Tune}. You'll receive
     tune updates from all presence subscriptions. You can publish tune

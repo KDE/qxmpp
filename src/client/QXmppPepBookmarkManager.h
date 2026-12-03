@@ -21,6 +21,7 @@ struct Bookmarks2Conference;
 /*!
     \class QXmppMucBookmark
     \inmodule QXmpp
+    \inheaderfile QXmppPepBookmarkManager.h
 
     \brief Bookmark data for a MUC room stored via \xep{0402}{PEP Native Bookmarks}.
 
@@ -61,6 +62,7 @@ struct QXmppPepBookmarkManagerPrivate;
 /*!
     \class QXmppPepBookmarkManager
     \inmodule QXmpp
+    \inheaderfile QXmppPepBookmarkManager.h
 
     \brief Manages \xep{0402}{PEP Native Bookmarks}.
 

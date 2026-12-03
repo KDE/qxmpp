@@ -15,6 +15,7 @@ class QXmppServerExtension;
 /*!
     \class QXmppServerPluginInterface
     \inmodule QXmpp
+    \inheaderfile QXmppServerPlugin.h
 
     \brief The QXmppServerPluginInterface class is the Qt plugin interface for QXmppServer
     plugins.
@@ -35,6 +36,7 @@ Q_DECLARE_INTERFACE(QXmppServerPluginInterface, "com.googlecode.qxmpp.ServerPlug
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppServerPlugin.h
 
     \brief The QXmppServerPlugin class is the base class for QXmppServer plugins.
 */

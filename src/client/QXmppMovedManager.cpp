@@ -86,6 +86,7 @@ public:
 /*!
     \class QXmppMovedManager
     \inmodule QXmpp
+    \inheaderfile QXmppMovedManager.h
 
     This class manages user account moving as specified in \xep{0283}{Moved}
 

@@ -42,6 +42,7 @@ enum class Sensitivity : uint8_t {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppXmlRegistry.h
 
     \brief A global registry for type-driven parsing and serialization of XML extension elements.
 

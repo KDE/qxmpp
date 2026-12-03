@@ -176,6 +176,7 @@ public:
 /*!
     \struct QXmpp::Mam::Query
     \inmodule QXmpp
+    \inheaderfile QXmppMamManager.h
 
     Archive query of QXmppMamManager::retrieve().
 
@@ -282,6 +283,7 @@ public:
 /*!
     \struct QXmpp::Mam::Page
     \inmodule QXmpp
+    \inheaderfile QXmppMamManager.h
 
     Result of QXmppMamManager::retrieve().
 
@@ -312,6 +314,7 @@ public:
 /*!
     \struct QXmpp::Mam::MessageReceived
     \inmodule QXmpp
+    \inheaderfile QXmppMamManager.h
 
     Hook run for each message of a query of QXmppMamManager::retrieve() as soon as it has been
     processed by the message pipeline (see QXmpp::Messages), i.e. before the query has finished.
@@ -332,6 +335,7 @@ public:
 /*!
     \struct QXmppMamManager::RetrievedMessages
     \inmodule QXmpp
+    \inheaderfile QXmppMamManager.h
 
     \brief Contains all retrieved messages and the result IQ that can be used for pagination.
 

@@ -17,6 +17,7 @@ class QXmppPresencePrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppPresence.h
 
     \brief The QXmppPresence class represents an XMPP presence stanza.
 

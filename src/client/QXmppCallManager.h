@@ -23,6 +23,7 @@ struct TurnServer;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppCallManager.h
 
     \brief The QXmppCallManager class provides support for making and receiving
     voice and video calls using \xep{0166}{Jingle}.
