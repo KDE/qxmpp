@@ -238,7 +238,8 @@ void tst_QXmppMixManager::testServiceDiscovery()
     auto &client = tester.client;
     auto manager = tester.manager;
 
-    QVERIFY(manager->services().isEmpty());
+    QVERIFY(manager->mixServices().value().isEmpty());
+    QVERIFY(!manager->mixServicesLoaded().value());
 
     // Trigger discovery via connect
     client.setStreamManagementState(QXmppClient::NewStream);
@@ -285,10 +286,12 @@ void tst_QXmppMixManager::testServiceDiscovery()
                               "<feature var='http://jabber.org/protocol/muc'/>"
                               "</query></iq>");
 
-    QCOMPARE(manager->services().size(), 1);
-    QCOMPARE(manager->services().at(0).jid, u"mix.shakespeare.example"_s);
-    QVERIFY(manager->services().at(0).channelsSearchable);
-    QVERIFY(manager->services().at(0).channelCreationAllowed);
+    const auto services = manager->mixServices().value();
+    QCOMPARE(services.size(), 1);
+    QCOMPARE(services.at(0).jid, u"mix.shakespeare.example"_s);
+    QVERIFY(services.at(0).channelsSearchable);
+    QVERIFY(services.at(0).channelCreationAllowed);
+    QVERIFY(manager->mixServicesLoaded().value());
 }
 
 void tst_QXmppMixManager::testUpdateSupport_data()

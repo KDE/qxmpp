@@ -85,8 +85,15 @@ public:
     Q_SIGNAL void messageArchivingSupportChanged();
 #endif
 
+    QBindable<QList<Service>> mixServices() const;
+    QBindable<bool> mixServicesLoaded() const;
+
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use mixServices()")]]
     QList<Service> services() const;
+    [[deprecated("Use mixServices()")]]
     Q_SIGNAL void servicesChanged();
+#endif
 
     QXmppTask<CreationResult> createChannel(const QString &serviceJid, const QString &channelId = {});
 

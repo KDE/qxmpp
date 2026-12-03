@@ -106,6 +106,7 @@ public:
     QPropertyNotifier participantSupportNotifier;
     QPropertyNotifier messageArchivingSupportNotifier;
     QProperty<QList<QXmppMixManager::Service>> services;
+    QProperty<bool> servicesLoaded { false };
     std::optional<QXmppDiscoServicesWatch> servicesWatch;
     QPropertyNotifier servicesNotifier;
 };
@@ -327,6 +328,8 @@ static void serializeMixData(const MixData &d, QXmlStreamWriter &writer)
     \property QXmppMixManager::services
 
     \sa QXmppMixManager::services()
+
+    \deprecated since QXmpp 1.18, use mixServices() instead.
 */
 
 /*!
@@ -623,6 +626,39 @@ QXmppMixManager::Support QXmppMixManager::messageArchivingSupport() const
 
     Such services provide MIX channels and their nodes.
     It interacts directly with clients or with their servers.
+
+    Services are added as soon as they have been discovered, even if the discovery of other
+    services is still running. Check mixServicesLoaded() to distinguish a server without MIX
+    services from a discovery that has not finished yet.
+
+    \sa mixServicesLoaded(), {Reactive Properties}
+    \since QXmpp 1.18
+*/
+QBindable<QList<QXmppMixManager::Service>> QXmppMixManager::mixServices() const
+{
+    return &d->services;
+}
+
+/*!
+    Returns whether the discovery of the services providing MIX on the own server has finished.
+
+    The discovery runs again on every new session.
+
+    \sa mixServices()
+    \since QXmpp 1.18
+*/
+QBindable<bool> QXmppMixManager::mixServicesLoaded() const
+{
+    return &d->servicesLoaded;
+}
+
+/*!
+    Returns the services providing MIX on the own server.
+
+    Such services provide MIX channels and their nodes.
+    It interacts directly with clients or with their servers.
+
+    \deprecated since QXmpp 1.18, use mixServices() instead.
 */
 QList<QXmppMixManager::Service> QXmppMixManager::services() const
 {
@@ -633,6 +669,8 @@ QList<QXmppMixManager::Service> QXmppMixManager::services() const
     \fn QXmppMixManager::servicesChanged()
 
     Emitted when the services providing MIX on the own server changed.
+
+    \deprecated since QXmpp 1.18, use mixServices() instead.
 */
 
 /*!
@@ -1197,9 +1235,16 @@ void QXmppMixManager::onRegistered(QXmppClient *client)
         return result;
     });
 
+    d->servicesLoaded.setBinding([this] {
+        return d->servicesWatch->loaded().value();
+    });
+
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
     d->servicesNotifier = d->services.addNotifier([this]() {
         Q_EMIT servicesChanged();
     });
+    QT_WARNING_POP
 
     d->participantSupportWatch = watchParticipantSupport();
     d->messageArchivingSupportWatch = watchMessageArchivingSupport();
@@ -1293,6 +1338,7 @@ void QXmppMixManager::onUnregistered(QXmppClient *client)
     d->client = nullptr;
     d->servicesNotifier = {};
     d->services = QList<Service>();
+    d->servicesLoaded = false;
     d->servicesWatch = {};
     d->participantSupport = Unknown;
     d->messageArchivingSupport = Unknown;
