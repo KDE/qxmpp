@@ -638,6 +638,24 @@ static QDateTime sentTime(const QXmppMessage &message)
     }
     \endcode
 
+    The tasks of all invitation functions return the sent message, e.g. for displaying the
+    invitation in the chat with the invitee. An optional message can be passed, e.g. with an ID
+    for storing the invitation before it has been sent, and replacing it with the returned
+    message afterwards. Its ID and origin ID (\xep{0359}{Unique and Stable Stanza IDs}) are
+    generated if not set.
+
+    \code
+    QXmppMessage message;
+    message.setId(QXmppUtils::generateStanzaUuid());
+    // store a pending invitation with the ID of the message
+
+    r.invite(u"hecate@shakespeare.lit"_s, u"Join us!"_s, message).then(this, [](auto result) {
+        if (auto *sent = std::get_if<QXmppMessage>(&result)) {
+            // replace the pending invitation with the sent message
+        }
+    });
+    \endcode
+
     There are two kinds of invitations, which can also be sent directly:
 
     \list
@@ -2522,7 +2540,7 @@ QXmppTask<Result<>> QXmppMucManagerV2Private::grantMembership(std::shared_ptr<Mu
     co_return Success();
 }
 
-QXmppTask<SendResult> QXmppMucManagerV2Private::sendDirectInvitation(const MucRoomData &data, const QString &to, Muc::DirectInvitation invitation, QXmppMessage message)
+QXmppTask<Result<QXmppMessage>> QXmppMucManagerV2Private::sendDirectInvitation(const MucRoomData &data, const QString &to, Muc::DirectInvitation invitation, QXmppMessage message)
 {
     invitation.setJid(data.roomJid);
     if (invitation.password().isEmpty()) {
@@ -2531,18 +2549,28 @@ QXmppTask<SendResult> QXmppMucManagerV2Private::sendDirectInvitation(const MucRo
     message.setTo(to);
     message.setType(QXmppMessage::Normal);
     message.setMucDirectInvitation(std::move(invitation));
-    return q->client()->send(std::move(message));
+    return sendInvitation(std::move(message));
 }
 
-QXmppTask<SendResult> QXmppMucManagerV2Private::sendMediatedInvitation(const MucRoomData &data, Muc::Invite invite)
+QXmppTask<Result<QXmppMessage>> QXmppMucManagerV2Private::sendMediatedInvitation(const MucRoomData &data, Muc::Invite invite, QXmppMessage message)
 {
-    QXmppMessage message;
     message.setTo(data.roomJid);
     message.setType(QXmppMessage::Normal);
     Muc::UserQuery userQuery;
     userQuery.setInvite(std::move(invite));
     message.setMucUserQuery(std::move(userQuery));
-    return q->client()->send(std::move(message));
+    return sendInvitation(std::move(message));
+}
+
+// The returned message can be stored, its IDs identify it in archives and carbons.
+QXmppTask<Result<QXmppMessage>> QXmppMucManagerV2Private::sendInvitation(QXmppMessage message)
+{
+    setReflectionIds(message);
+    auto result = co_await q->client()->send(QXmppMessage(message)).withContext(q);
+    if (auto *error = std::get_if<QXmppError>(&result)) {
+        co_return std::move(*error);
+    }
+    co_return message;
 }
 
 // Waits until the affiliation lists of the current session have been retrieved.
@@ -3596,12 +3624,18 @@ QXmppTask<SendResult> QXmppMucRoomV2::answerVoiceRequest(const QXmppMucVoiceRequ
     be retrieved via requestAffiliationList() with Muc::Affiliation::Outcast. In open rooms,
     banned users are not unbanned and can not enter the room.
 
-    The task fails if canInvite() is \c false or the invitation could not be sent.
+    The optional \a message is used for the direct invitation like with sendDirectInvitation().
+    If only a mediated invitation is sent, only its ID and origin ID are used, because the room
+    creates a new message for the invitee.
+
+    The task returns the direct invitation, or the mediated invitation if only that has been
+    sent. They can be distinguished via QXmppMessage::mucDirectInvitation(). The task fails if
+    canInvite() is \c false or the invitation could not be sent.
 
     \sa canInvite(), sendDirectInvitation(), sendMediatedInvitation()
     \since QXmpp 1.18
 */
-QXmppTask<SendResult> QXmppMucRoomV2::invite(QString jid, QString reason)
+QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::invite(QString jid, QString reason, QXmppMessage message)
 {
     // The handle may be a temporary that is gone when the coroutine resumes.
     auto data = m_data;
@@ -3630,18 +3664,24 @@ QXmppTask<SendResult> QXmppMucRoomV2::invite(QString jid, QString reason)
     }
 
     // both are sent before waiting for the acknowledgements
-    std::optional<QXmppTask<SendResult>> mediated;
+    std::optional<QXmppTask<Result<QXmppMessage>>> mediated;
     if (sendsMediated) {
         Muc::Invite invite;
         invite.setTo(inviteeJid);
         invite.setReason(reason);
-        mediated = d->sendMediatedInvitation(*data, std::move(invite));
+        // only the IDs, the room creates a new message for the invitee
+        QXmppMessage mediatedMessage;
+        if (passwordUnknown) {
+            mediatedMessage.setId(message.id());
+            mediatedMessage.setOriginId(message.originId());
+        }
+        mediated = d->sendMediatedInvitation(*data, std::move(invite), std::move(mediatedMessage));
     }
-    std::optional<QXmppTask<SendResult>> direct;
+    std::optional<QXmppTask<Result<QXmppMessage>>> direct;
     if (!passwordUnknown) {
         Muc::DirectInvitation invitation;
         invitation.setReason(reason);
-        direct = d->sendDirectInvitation(*data, jid, std::move(invitation), {});
+        direct = d->sendDirectInvitation(*data, jid, std::move(invitation), std::move(message));
     }
 
     if (mediated) {
@@ -3670,12 +3710,13 @@ QXmppTask<SendResult> QXmppMucRoomV2::invite(QString jid, QString reason)
     should ask for a confirmation before inviting them. Banned users can be retrieved via
     requestAffiliationList() with Muc::Affiliation::Outcast.
 
-    invite() selects the kind of invitation automatically.
+    The task returns the sent message. The ID and origin ID of the message are generated if not
+    set in \a message. invite() selects the kind of invitation automatically.
 
     \sa canInvite(), sendMediatedInvitation()
     \since QXmpp 1.18
 */
-QXmppTask<SendResult> QXmppMucRoomV2::sendDirectInvitation(QString to, Muc::DirectInvitation invitation, QXmppMessage message)
+QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::sendDirectInvitation(QString to, Muc::DirectInvitation invitation, QXmppMessage message)
 {
     // The handle may be a temporary that is gone when the coroutine resumes.
     auto data = m_data;
@@ -3705,18 +3746,21 @@ QXmppTask<SendResult> QXmppMucRoomV2::sendDirectInvitation(QString to, Muc::Dire
     invite others. Some clients ignore mediated invitations, e.g. because the room could fake
     the inviting user.
 
-    invite() selects the kind of invitation automatically.
+    The optional \a message can be used to set custom extensions on the message stanza; its
+    \c to, \c type and \c muc#user element are overwritten. The task returns the sent message.
+    Its ID and origin ID are generated if not set in \a message. invite() selects the kind of
+    invitation automatically.
 
     \sa canInvite(), sendDirectInvitation()
     \since QXmpp 1.18
 */
-QXmppTask<SendResult> QXmppMucRoomV2::sendMediatedInvitation(QXmpp::Muc::Invite invite)
+QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::sendMediatedInvitation(QXmpp::Muc::Invite invite, QXmppMessage message)
 {
     auto *d = m_data->manager->d.get();
     if (!d->isJoined(*m_data)) {
-        return makeReadyTask<SendResult>(QXmppError { u"Room is not joined."_s });
+        return makeReadyTask<Result<QXmppMessage>>(QXmppError { u"Room is not joined."_s });
     }
-    return d->sendMediatedInvitation(*m_data, std::move(invite));
+    return d->sendMediatedInvitation(*m_data, std::move(invite), std::move(message));
 }
 
 /*!

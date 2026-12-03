@@ -5330,6 +5330,28 @@ void tst_QXmppMuc::requestRoomConfigJoinsInFlightFetch()
     QCOMPARE(room.roomConfig().value()->name(), u"New Name"_s);
 }
 
+// Sent invitations get random IDs, which are returned with the message.
+static QXmppMessage expectInvitation(TestClient &test, const QString &expected)
+{
+    QXmppMessage message;
+    parsePacket(message, test.takePacket().toUtf8());
+    [&]() {
+        QVERIFY(!message.id().isEmpty());
+        QCOMPARE(message.originId(), message.id());
+    }();
+    auto withoutIds = message;
+    withoutIds.setId({});
+    withoutIds.setOriginId({});
+    serializePacket(withoutIds, expected.toUtf8());
+    return message;
+}
+
+// Acknowledges all sent stanzas via stream management.
+static void acknowledgeSent(TestClient &test)
+{
+    test.handlePacketReceived(xmlToDom(u"<a xmlns='urn:xmpp:sm:3' h='1000'/>"_s));
+}
+
 void tst_QXmppMuc::sendMediatedInvitation()
 {
     TestClient test(true);
@@ -5344,14 +5366,16 @@ void tst_QXmppMuc::sendMediatedInvitation()
     invite.setReason(u"Hey Hecate!"_s);
 
     auto task = room.sendMediatedInvitation(invite);
-    test.expect(u"<message to='coven@chat.shakespeare.lit' type='normal'>"
-                "<x xmlns='http://jabber.org/protocol/muc#user'>"
-                "<invite to='hecate@shakespeare.lit'>"
-                "<reason>Hey Hecate!</reason>"
-                "</invite>"
-                "</x>"
-                "</message>"_s);
+    expectInvitation(test, u"<message to='coven@chat.shakespeare.lit' type='normal'>"
+                           u"<x xmlns='http://jabber.org/protocol/muc#user'>"
+                           u"<invite to='hecate@shakespeare.lit'>"
+                           u"<reason>Hey Hecate!</reason>"
+                           u"</invite>"
+                           u"</x>"
+                           u"</message>"_s);
     QVERIFY(!task.isFinished());
+    acknowledgeSent(test);
+    QCOMPARE(expectFutureVariant<QXmppMessage>(task).mucUserQuery()->invite()->reason(), u"Hey Hecate!"_s);
 }
 
 void tst_QXmppMuc::invitationReceived()
@@ -5600,15 +5624,28 @@ void tst_QXmppMuc::sendDirectInvitation()
     // the room JID and the password used for joining are filled in
     Muc::DirectInvitation inv(u"darkcave@macbeth.shakespeare.lit"_s, {}, u"Hey Hecate!"_s, true, u"thread123"_s);
     auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s, inv);
-    test.expect(u"<message to='hecate@shakespeare.lit' type='normal'>"
-                "<x xmlns='jabber:x:conference'"
-                u" jid='coven@chat.shakespeare.lit'"
-                " password='cauldronburn'"
-                " reason='Hey Hecate!'"
-                " continue='true'"
-                " thread='thread123'/>"
-                "</message>"_s);
+    expectInvitation(test, u"<message to='hecate@shakespeare.lit' type='normal'>"
+                           u"<x xmlns='jabber:x:conference'"
+                           u" jid='coven@chat.shakespeare.lit'"
+                           u" password='cauldronburn'"
+                           u" reason='Hey Hecate!'"
+                           u" continue='true'"
+                           u" thread='thread123'/>"
+                           u"</message>"_s);
     QVERIFY(!task.isFinished());
+    acknowledgeSent(test);
+    auto sent = expectFutureVariant<QXmppMessage>(task);
+    QVERIFY(!sent.id().isEmpty());
+    QCOMPARE(sent.mucDirectInvitation()->password(), u"cauldronburn"_s);
+
+    // IDs set by the caller are kept
+    QXmppMessage message;
+    message.setId(u"invitation1"_s);
+    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s, {}, message);
+    sent = expectInvitation(test, u"<message to='hecate@shakespeare.lit' type='normal'>"
+                                  u"<x xmlns='jabber:x:conference' jid='coven@chat.shakespeare.lit' password='cauldronburn'/>"
+                                  u"</message>"_s);
+    QCOMPARE(sent.id(), u"invitation1"_s);
 
     // a password set in the invitation is kept
     inv.setPassword(u"other"_s);
@@ -5637,9 +5674,9 @@ void tst_QXmppMuc::sendDirectInvitationMembersOnly()
     answerAffiliationLists(test, { { u"member"_s, { u"crone1@shakespeare.lit"_s } }, { u"owner"_s, { u"crone2@shakespeare.lit"_s } } });
     QVERIFY(!task.isFinished());
     answerIq(test, grantHecateMembership);
-    test.expect(u"<message to='hecate@shakespeare.lit/broom' type='normal'>"
-                u"<x xmlns='jabber:x:conference' jid='coven@chat.shakespeare.lit'/>"
-                u"</message>"_s);
+    expectInvitation(test, u"<message to='hecate@shakespeare.lit/broom' type='normal'>"
+                           u"<x xmlns='jabber:x:conference' jid='coven@chat.shakespeare.lit'/>"
+                           u"</message>"_s);
 
     // members, also the new one, and owners are invited directly
     for (const auto &jid : { u"crone1@shakespeare.lit"_s, u"crone2@shakespeare.lit"_s, u"hecate@shakespeare.lit"_s }) {
@@ -5723,8 +5760,21 @@ void tst_QXmppMuc::invite()
 
     // open rooms: direct invitation only
     auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
-    test.expect(QString(directInvitation));
+    expectInvitation(test, directInvitation);
     test.expectNoPacket();
+
+    // e.g. with an ID for storing the invitation before sending it
+    QXmppMessage message;
+    message.setId(u"invitation1"_s);
+    task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s, message);
+    QCOMPARE(expectInvitation(test, directInvitation).id(), u"invitation1"_s);
+    acknowledgeSent(test);
+    auto sent = expectFutureVariant<QXmppMessage>(task);
+    QCOMPARE(sent.id(), u"invitation1"_s);
+    QCOMPARE(sent.originId(), u"invitation1"_s);
+    QCOMPARE(sent.to(), u"hecate@shakespeare.lit"_s);
+    QCOMPARE(sent.mucDirectInvitation()->jid(), u"coven@chat.shakespeare.lit"_s);
+    QCOMPARE(sent.mucDirectInvitation()->reason(), u"Hi"_s);
 
     task = room.invite(u"invalid@"_s);
     expectFutureVariant<QXmppError>(task);
@@ -5743,7 +5793,7 @@ void tst_QXmppMuc::inviteMembersOnly()
     auto task = room.invite(QString::fromUtf8("hecate@shakespeare.lit"), QString::fromUtf8("Hi"));
     answerAffiliationLists(test, {});
     answerIq(test, grantHecateMembership);
-    test.expect(QString(directInvitation));
+    expectInvitation(test, directInvitation);
     test.expectNoPacket();
 }
 
@@ -5760,10 +5810,14 @@ void tst_QXmppMuc::inviteAsMember()
     auto room = joinRoomAs(test, muc, u"member"_s, membersOnlyInfo + allowInvites);
 
     // the room grants membership for the mediated invitation, the direct one reaches all clients
-    auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
-    test.expect(QString(mediatedInvitation));
-    test.expect(QString(directInvitation));
+    QXmppMessage message;
+    message.setId(u"invitation1"_s);
+    auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s, message);
+    QVERIFY(expectInvitation(test, mediatedInvitation).id() != u"invitation1"_s);
+    QCOMPARE(expectInvitation(test, directInvitation).id(), u"invitation1"_s);
     test.expectNoPacket();
+    acknowledgeSent(test);
+    QVERIFY(expectFutureVariant<QXmppMessage>(task).mucDirectInvitation());
 
     // not allowed without allowinvites
     TestClient test2(true);
@@ -5784,10 +5838,18 @@ void tst_QXmppMuc::invitePasswordUnknown()
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
     auto room = joinRoomAs(test, muc, u"owner"_s, u"<feature var='muc_passwordprotected'/>"_s);
 
-    // only the room knows the password
-    auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
-    test.expect(QString(mediatedInvitation));
+    // only the room knows the password, the IDs are used for the mediated invitation
+    QXmppMessage message;
+    message.setId(u"invitation1"_s);
+    message.setBody(u"Join us!"_s);
+    auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s, message);
+    QCOMPARE(expectInvitation(test, mediatedInvitation).id(), u"invitation1"_s);
     test.expectNoPacket();
+    acknowledgeSent(test);
+    auto sent = expectFutureVariant<QXmppMessage>(task);
+    QCOMPARE(sent.id(), u"invitation1"_s);
+    QVERIFY(!sent.mucDirectInvitation());
+    QCOMPARE(sent.mucUserQuery()->invite()->to(), u"hecate@shakespeare.lit"_s);
 }
 
 void tst_QXmppMuc::invitePasswordFromRoomConfig()

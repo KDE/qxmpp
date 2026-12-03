@@ -298,9 +298,9 @@ public:
 
     QXmppTask<QXmpp::SendResult> requestVoice();
     QXmppTask<QXmpp::SendResult> answerVoiceRequest(const QXmppMucVoiceRequest &request, bool allow);
-    QXmppTask<QXmpp::SendResult> invite(QString jid, QString reason = {});
-    QXmppTask<QXmpp::SendResult> sendDirectInvitation(QString to, QXmpp::Muc::DirectInvitation invitation = {}, QXmppMessage message = {});
-    QXmppTask<QXmpp::SendResult> sendMediatedInvitation(QXmpp::Muc::Invite invite);
+    QXmppTask<QXmpp::Result<QXmppMessage>> invite(QString jid, QString reason = {}, QXmppMessage message = {});
+    QXmppTask<QXmpp::Result<QXmppMessage>> sendDirectInvitation(QString to, QXmpp::Muc::DirectInvitation invitation = {}, QXmppMessage message = {});
+    QXmppTask<QXmpp::Result<QXmppMessage>> sendMediatedInvitation(QXmpp::Muc::Invite invite, QXmppMessage message = {});
 
     QXmppTask<QXmpp::Result<QXmppMucRoomConfig>> requestRoomConfig(bool watch = false);
     QXmppTask<QXmpp::Result<>> setRoomConfig(const QXmppMucRoomConfig &config);
