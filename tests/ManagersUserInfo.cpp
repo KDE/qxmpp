@@ -396,6 +396,7 @@ private:
     Q_SLOT void watchServerSupport();
     Q_SLOT void testHandleStanza_data();
     Q_SLOT void testHandleStanza();
+    Q_SLOT void requestsNotHandled();
     Q_SLOT void fetchVCard();
     Q_SLOT void setVCard();
 
@@ -470,6 +471,21 @@ void tst_QXmppVCardManager::testHandleStanza()
     QVERIFY(accepted);
     QVERIFY(vCardReceived);
     QCOMPARE(clientVCardReceived, isClientVCard);
+}
+
+void tst_QXmppVCardManager::requestsNotHandled()
+{
+    TestClient test;
+    test.configuration().setJid(u"stpeter@jabber.org/roundabout"_s);
+    auto *manager = test.addNewExtension<QXmppVCardManager>();
+    QSignalSpy clientVCardSpy(manager, &QXmppVCardManager::clientVCardReceived);
+    QSignalSpy vCardSpy(manager, &QXmppVCardManager::vCardReceived);
+
+    for (const auto &type : { u"get"_s, u"set"_s, u"error"_s }) {
+        QVERIFY(!test.handleStanza(u"<iq id='1' type='%1'><vCard xmlns='vcard-temp'><FN>Fake</FN></vCard></iq>"_s.arg(type)));
+    }
+    QCOMPARE(clientVCardSpy.size(), 0);
+    QCOMPARE(vCardSpy.size(), 0);
 }
 
 void tst_QXmppVCardManager::fetchVCard()

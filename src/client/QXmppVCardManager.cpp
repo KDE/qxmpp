@@ -193,7 +193,9 @@ QXmppDiscoFeatureWatch QXmppVCardManager::watchServerSupport() const
 
 bool QXmppVCardManager::handleIncomingStanza(const QDomElement &element)
 {
-    if (isIqElement<QXmppVCardIq>(element)) {
+    // Only results are vCards. Requests (e.g. a 'set' replacing the vCard of the own account) are
+    // not for clients and errors contain no vCard.
+    if (element.attribute(u"type"_s) == u"result" && isIqElement<QXmppVCardIq>(element)) {
         QXmppVCardIq vCardIq;
         vCardIq.parse(element);
 
