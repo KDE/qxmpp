@@ -38,7 +38,7 @@ public:
     /*!
         The SubscribeOptionsSupport enum describes whether the availability of a
         subscription configuration. This is also known as
-        &lt;subscribe-options/&gt;.
+        \c{<subscribe-options/>}.
 
         \value Unavailable A subscription configuration is not advertised.
         \value Available Configuration of the subscription is possible, but not required.

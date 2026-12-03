@@ -52,7 +52,7 @@ private:
     Returns true, if \a element is a valid PubSub item and (if existant) the
     payload is correct.
 
-    \a element is the element to be checked to be an &lt;item/&gt; element.
+    \a element is the element to be checked to be an \c{<item/>} element.
     \a isPayloadValid is a function that validates the payload element (first
     child element). The functions needs to return true, if the payload is valid.
     In case there is no payload, the function is not called.

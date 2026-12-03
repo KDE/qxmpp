@@ -319,7 +319,7 @@ bool QXmppRosterIq::Item::isApproved() const
     Sets whether the item has a pre-approved presence subscription.
 
     This cannot be used to initiate a pre-approved subscription. For this
-    purpose the client must send a &lt;presence/&gt; stanza of type
+    purpose the client must send a \c{<presence/>} stanza of type
     \c subscribed to the user.
 
     \since QXmpp 1.3

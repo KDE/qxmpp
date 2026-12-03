@@ -913,7 +913,7 @@ void QXmppMessage::setMucInvitationReason(const QString &reason)
 }
 
 /*!
-    Returns if the message is marked with a &lt;private/&gt; tag, in which case
+    Returns if the message is marked with a \c{<private/>} tag, in which case
     it will not be forwarded to other resources according to \xep{0280}{Message Carbons}.
 
     \since QXmpp 1.0
@@ -924,7 +924,7 @@ bool QXmppMessage::isPrivate() const
 }
 
 /*!
-    If true is passed, the message is marked with a &lt;private/&gt; tag, in
+    If true is passed, the message is marked with a \c{<private/>} tag, in
     which case it will not be forwarded to other resources according to
     \xep{0280}{Message Carbons}.
 
@@ -2293,7 +2293,7 @@ bool QXmppMessage::parseExtension(const QDomElement &element, QXmpp::SceMode sce
     \a sceMode is the mode which decides which elements to output (only useful
     for encryption).
     \a baseNamespace is a custom namespace added to basic XMPP-Core elements
-    like &lt;body/&gt; (needed when encrypting elements outside of the stream).
+    like \c{<body/>} (needed when encrypting elements outside of the stream).
 
     \since QXmpp 1.5
 */
