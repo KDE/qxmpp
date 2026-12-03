@@ -55,6 +55,7 @@ private:
     Q_SLOT void testJoinChannelPrivate();
     Q_SLOT void testPrepareJoinIq();
     Q_SLOT void testHandlePubSubEvent();
+    Q_SLOT void testHandlePubSubEventWithoutItems();
     Q_SLOT void testCreateChannel();
     Q_SLOT void testCreateChannelWithId();
     Q_SLOT void testRequestChannelJids();
@@ -718,6 +719,27 @@ void tst_QXmppMixManager::testRequestChannelNodes()
 
     auto nodes = expectFutureVariant<QXmppMixConfigItem::Nodes>(task);
     QCOMPARE(nodes, QXmppMixConfigItem::Node::AllowedJids | QXmppMixConfigItem::Node::Presence);
+}
+
+void tst_QXmppMixManager::testHandlePubSubEventWithoutItems()
+{
+    QXmppMixManager manager;
+    QSignalSpy channelConfigurationUpdatedSpy(&manager, &QXmppMixManager::channelConfigurationUpdated);
+    QSignalSpy channelInformationUpdatedSpy(&manager, &QXmppMixManager::channelInformationUpdated);
+
+    const auto channelJid = QXmpp::Jid::fromString(u"coven@mix.shakespeare.example"_s).value();
+    for (const auto &node : { u"urn:xmpp:mix:nodes:config"_s, u"urn:xmpp:mix:nodes:info"_s }) {
+        const auto event = xmlToDom(
+            u"<message from='coven@mix.shakespeare.example' to='hag66@shakespeare.example'>"
+            u"<event xmlns='http://jabber.org/protocol/pubsub#event'>"
+            u"<items node='%1'/>"
+            u"</event>"
+            u"</message>"_s.arg(node));
+        QCOMPARE(manager.handlePubSubEvent(event, channelJid, node), QXmpp::HookResult::Stop);
+    }
+
+    QCOMPARE(channelConfigurationUpdatedSpy.size(), 0);
+    QCOMPARE(channelInformationUpdatedSpy.size(), 0);
 }
 
 void tst_QXmppMixManager::testRequestChannelConfiguration()

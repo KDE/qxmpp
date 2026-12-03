@@ -1388,8 +1388,10 @@ HookResult QXmppMixManager::handlePubSubEvent(const QDomElement &element, const 
 
         switch (event.eventType()) {
         case QXmppPubSubEventBase::Items: {
-            const auto item = event.items().constFirst();
-            Q_EMIT channelConfigurationUpdated(pubSubService, item);
+            // an event may contain no item
+            if (const auto items = event.items(); !items.isEmpty()) {
+                Q_EMIT channelConfigurationUpdated(pubSubService, items.constFirst());
+            }
             break;
         }
         case QXmppPubSubEventBase::Retract:
@@ -1409,8 +1411,10 @@ HookResult QXmppMixManager::handlePubSubEvent(const QDomElement &element, const 
 
         switch (event.eventType()) {
         case QXmppPubSubEventBase::Items: {
-            const auto item = event.items().constFirst();
-            Q_EMIT channelInformationUpdated(pubSubService, item);
+            // an event may contain no item
+            if (const auto items = event.items(); !items.isEmpty()) {
+                Q_EMIT channelInformationUpdated(pubSubService, items.constFirst());
+            }
             break;
         }
         case QXmppPubSubEventBase::Retract:
