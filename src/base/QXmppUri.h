@@ -122,8 +122,8 @@ struct TrustMessage {
 struct OmemoFingerprint {
     /*! the ID of the OMEMO device, 0 for the legacy format without device ID */
     uint32_t deviceId = 0;
-    /*! the public identity key of the device, as it is encoded in the URI (not converted) */
-    QByteArray keyId;
+    /*! the fingerprint of the device, as it is encoded in the URI (not converted) */
+    QByteArray fingerprint;
 
     /*! Returns true if the two objects are equal (default comparison). */
     bool operator==(const OmemoFingerprint &) const = default;

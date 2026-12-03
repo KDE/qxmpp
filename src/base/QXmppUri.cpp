@@ -170,25 +170,26 @@ namespace QXmpp::Uri {
 
     \c {xmpp:alice@example.org?omemo-sid-123456=08a6...;omemo-sid-654321=c7f1...}
 
-    Each fingerprint is a key-value pair \c {omemo-sid-<device ID>=<key>} with the key encoded as
+    Each fingerprint is a key-value pair \c {omemo-sid-<device ID>=<fingerprint>} encoded as
     Base16. The fingerprints can be the only items of the query (without a query type) or follow
     any query, e.g. \c {xmpp:alice@example.org?message;omemo-sid-123456=08a6...}. Older versions
-    of Conversations used \c {omemo=<key>} without the device ID, it is parsed with the device ID
-    0. See QXmppUri::omemoFingerprints().
+    of Conversations used \c {omemo=<fingerprint>} without the device ID, it is parsed with the
+    device ID 0. See QXmppUri::omemoFingerprints().
 
-    The format of the key depends on the OMEMO version, the URI doesn't tell which one is used:
+    The format depends on the OMEMO version, the URI doesn't tell which one is used:
     \list
     \li OMEMO 0 (\c {eu.siacs.conversations.axolotl}), used by Conversations: the Curve25519
     public identity key (32 bytes) without the leading key type byte (0x05) of its serialization
     in the bundle.
-    \li OMEMO 2 (\c {urn:xmpp:omemo:2}), used by QXmppOmemoManager: the Ed25519 public identity
-    key (32 bytes), as in QXmppOmemoDevice::keyId().
+    \li OMEMO 2 (\c {urn:xmpp:omemo:2}), used by the deprecated QXmppOmemoManager: the Ed25519
+    public identity key (32 bytes), as in QXmppOmemoDevice::keyId().
     \endlist
 
     Both are the same key in different representations: the Curve25519 key is the Montgomery form
-    of the Ed25519 key. QXmppUri doesn't convert the keys. To compare a key from a URI of
-    Conversations with an OMEMO 2 key ID, convert the Ed25519 key to its Montgomery form; the
-    other direction is ambiguous because the Curve25519 key lacks the sign bit.
+    of the Ed25519 key and is QXmpp::Omemo::Device::fingerprint for both versions. QXmppUri
+    doesn't convert the keys. To compare a fingerprint from a URI of Conversations with an
+    Ed25519 key of OMEMO 2, convert the key to its Montgomery form; the other direction is
+    ambiguous because the Curve25519 key lacks the sign bit.
 
     \since QXmpp 1.18
 */
@@ -374,7 +375,7 @@ CustomQuery parseCustomQuery(const QUrlQuery &q)
 }
 
 // Whether the key is the key of an OMEMO fingerprint parameter of Conversations
-// ("omemo-sid-<device ID>=<key ID>" or legacy "omemo=<key ID>").
+// ("omemo-sid-<device ID>=<fingerprint>" or legacy "omemo=<fingerprint>").
 static bool isOmemoFingerprintKey(const QString &key)
 {
     return key.startsWith(OMEMO_FINGERPRINT_KEY_PREFIX) || key == OMEMO_FINGERPRINT_LEGACY_KEY;
@@ -407,7 +408,7 @@ static void serializeOmemoFingerprint(const OmemoFingerprint &fingerprint, QUrlQ
     auto key = fingerprint.deviceId == 0
         ? OMEMO_FINGERPRINT_LEGACY_KEY.toString()
         : OMEMO_FINGERPRINT_KEY_PREFIX + QString::number(fingerprint.deviceId);
-    query.addQueryItem(key, QString::fromLatin1(fingerprint.keyId.toHex()));
+    query.addQueryItem(key, QString::fromLatin1(fingerprint.fingerprint.toHex()));
 }
 
 struct QXmppUriPrivate : QSharedData {

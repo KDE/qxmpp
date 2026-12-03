@@ -190,14 +190,14 @@ struct Device {
     QXmpp::Jid jid {};
     uint32_t id = 0;
     QString label {};
-    QByteArray keyId {};
+    QByteArray key {};
     QXmpp::TrustLevel trustLevel = QXmpp::TrustLevel::Undecided;
-    QByteArray omemo0KeyId {};
+    QByteArray omemo0Key {};
     QByteArray fingerprint {};
 
-    bool hasKey(const QByteArray &key) const { return !key.isEmpty() && (key == keyId || key == omemo0KeyId); }
+    bool hasKey(const QByteArray &otherKey) const { return !otherKey.isEmpty() && (otherKey == key || otherKey == omemo0Key); }
     bool isDistrusted() const { return trustLevel == QXmpp::TrustLevel::AutomaticallyDistrusted || trustLevel == QXmpp::TrustLevel::ManuallyDistrusted; }
-    bool isAuthenticatable() const { return !keyId.isEmpty() && trustLevel != QXmpp::TrustLevel::Authenticated && trustLevel != QXmpp::TrustLevel::Undecided; }
+    bool isAuthenticatable() const { return !key.isEmpty() && trustLevel != QXmpp::TrustLevel::Authenticated && trustLevel != QXmpp::TrustLevel::Undecided; }
 
     bool operator==(const Device &) const = default;
 };

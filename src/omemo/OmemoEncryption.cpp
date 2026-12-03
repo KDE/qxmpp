@@ -176,9 +176,9 @@ QList<QByteArray> OmemoManagerPrivate::sameIdentityKeys(Version version, const Q
     const auto other = otherVersion(version);
     QList<QByteArray> keys;
     for (const auto &device : versions.at(other).devices.value(jid)) {
-        if (!device.keyId.isEmpty() && !keys.contains(device.keyId) &&
-            (other == Version::Omemo0 ? device.keyId : omemo0Key(device.keyId)) == curveKey) {
-            keys.append(device.keyId);
+        if (!device.key.isEmpty() && !keys.contains(device.key) &&
+            (other == Version::Omemo0 ? device.key : omemo0Key(device.key)) == curveKey) {
+            keys.append(device.key);
         }
     }
     return keys;
@@ -208,10 +208,10 @@ QByteArray OmemoManagerPrivate::fingerprint(Version version, const QByteArray &k
 // OMEMO 0 device is known, otherwise by the ID.
 bool OmemoManagerPrivate::isSameDevice(const OmemoStorage::Device &omemo2Device, const OmemoStorage::Device &omemo0Device) const
 {
-    if (omemo2Device.keyId.isEmpty()) {
+    if (omemo2Device.key.isEmpty()) {
         return false;
     }
-    return omemo0Device.keyId.isEmpty() ? omemo2Device.id == omemo0Device.id : omemo0Key(omemo2Device.keyId) == omemo0Device.keyId;
+    return omemo0Device.key.isEmpty() ? omemo2Device.id == omemo0Device.id : omemo0Key(omemo2Device.key) == omemo0Device.key;
 }
 
 // Whether the OMEMO 0 device of the JID uses OMEMO 2. It is encrypted for with OMEMO 2 only then.
@@ -257,20 +257,20 @@ QXmppTask<PreparedSession> OmemoManagerPrivate::prepareSession(Version version, 
     auto checkTrust = [&](TrustLevel trust) {
         return PreparedSession { trust, acceptedTrustLevels.testFlag(trust) ? std::nullopt : std::optional(SkipReason::Untrusted) };
     };
-    if (versions.at(version).sessions->hasSession(address) && !device->keyId.isEmpty()) {
-        co_return checkTrust(co_await trustLevel(version, jid, device->keyId).withContext(q));
+    if (versions.at(version).sessions->hasSession(address) && !device->key.isEmpty()) {
+        co_return checkTrust(co_await trustLevel(version, jid, device->key).withContext(q));
     }
     // Without session, it can not be encrypted for with OMEMO 0, but it gets OMEMO 2 when encrypting
     // with both versions, so it is no candidate of OMEMO 0 in selectDevices().
     auto onlyKey = [&] { return onlyKeyIfUsingOmemo2 && usesOmemo2(jid, deviceId); };
-    if (!device->keyId.isEmpty() && onlyKey()) {
-        const auto trust = co_await trustLevel(version, jid, device->keyId).withContext(q);
+    if (!device->key.isEmpty() && onlyKey()) {
+        const auto trust = co_await trustLevel(version, jid, device->key).withContext(q);
         co_return PreparedSession { trust, SkipReason::NoSession };
     }
 
     // fetched in advance
-    if (auto cached = versions.at(version).bundles.constFind(address); cached != versions.at(version).bundles.cend() && !device->keyId.isEmpty()) {
-        const auto trust = co_await trustLevel(version, jid, device->keyId).withContext(q);
+    if (auto cached = versions.at(version).bundles.constFind(address); cached != versions.at(version).bundles.cend() && !device->key.isEmpty()) {
+        const auto trust = co_await trustLevel(version, jid, device->key).withContext(q);
         if (preparation == Preparation::Bundle || !acceptedTrustLevels.testFlag(trust)) {
             co_return PreparedSession { trust, acceptedTrustLevels.testFlag(trust) ? SkipReason::NoSession : SkipReason::Untrusted };
         }
@@ -300,7 +300,7 @@ QXmppTask<PreparedSession> OmemoManagerPrivate::prepareSession(Version version, 
     if (!device) {
         co_return PreparedSession { TrustLevel::Undecided, SkipReason::NoSession };
     }
-    if (!device->keyId.isEmpty() && device->keyId != bundle.identityKey) {
+    if (!device->key.isEmpty() && device->key != bundle.identityKey) {
         q->warning(u"OMEMO bundle of %1 (device %2) has another identity key than before"_s.arg(jid, QString::number(deviceId)));
         co_return PreparedSession { TrustLevel::Undecided, SkipReason::NoSession };
     }
@@ -310,8 +310,8 @@ QXmppTask<PreparedSession> OmemoManagerPrivate::prepareSession(Version version, 
         co_return PreparedSession { trust, SkipReason::NoSession };
     }
     // also stored if the device is not trusted, so the key can be authenticated
-    if (device->keyId.isEmpty()) {
-        device->keyId = bundle.identityKey;
+    if (device->key.isEmpty()) {
+        device->key = bundle.identityKey;
         storage->addDevice(*device);
         updateWatch(jid);
     }
@@ -501,8 +501,8 @@ Device OmemoManagerPrivate::publicDevice(Version version, const QString &jid, ui
     Device device { .version = version, .jid = jidOrNull(jid), .id = deviceId, .trustLevel = trustLevel };
     if (const auto *stored = storedDevice(version, jid, deviceId)) {
         device.label = verifiedLabel(version, *stored);
-        device.keyId = stored->keyId;
-        device.fingerprint = fingerprint(version, stored->keyId);
+        device.key = stored->key;
+        device.fingerprint = fingerprint(version, stored->key);
     }
     return device;
 }
@@ -567,7 +567,7 @@ QXmppTask<Result<DecryptedEnvelope>> OmemoManagerPrivate::decryptKey(Version ver
     // stored once with the changed session and counters
     QSet<Address> changed;
     auto result = deferDeviceStores(version, changed, [&] {
-        return sessions.decrypt(address, data, isKeyExchange, knownDevice ? knownDevice->keyId : QByteArray());
+        return sessions.decrypt(address, data, isKeyExchange, knownDevice ? knownDevice->key : QByteArray());
     });
     if (auto *error = std::get_if<QXmppError>(&result)) {
         storeDevices(version, changed);
@@ -587,8 +587,8 @@ QXmppTask<Result<DecryptedEnvelope>> OmemoManagerPrivate::decryptKey(Version ver
         refreshDeviceList(version, jid);
     }
     if (isKeyExchange) {
-        if (device->keyId.isEmpty()) {
-            device->keyId = decrypted.senderIdentityKey;
+        if (device->key.isEmpty()) {
+            device->key = decrypted.senderIdentityKey;
             updateWatch(jid);
         }
         // TODO: XEP-0384 recommends keeping the pre key until a MAM catch-up is complete and then
@@ -619,7 +619,7 @@ QXmppTask<Result<DecryptedEnvelope>> OmemoManagerPrivate::decryptKey(Version ver
     }
     changed.insert(address);
     storeDevices(version, changed);
-    const auto senderKey = device->keyId;
+    const auto senderKey = device->key;
 
     if (sendEmpty) {
         sendEmptyMessage(version, jid, deviceId);

@@ -171,12 +171,12 @@ QByteArray OmemoManagerPrivate::ownLabelSignature(const QList<DeviceList::Entry>
 // only available after the key has been received, e.g. with the bundle.
 QString OmemoManagerPrivate::verifiedLabel(Version version, const OmemoStorage::Device &device) const
 {
-    if (version != Version::Omemo2 || device.label.isEmpty() || device.keyId.isEmpty()) {
+    if (version != Version::Omemo2 || device.label.isEmpty() || device.key.isEmpty()) {
         return {};
     }
-    auto [it, inserted] = labelSignatureCache.try_emplace({ device.keyId, device.labelSignature, device.label });
+    auto [it, inserted] = labelSignatureCache.try_emplace({ device.key, device.labelSignature, device.label });
     if (inserted) {
-        it->second = isLabelSignatureValid(device.keyId, device.label, device.labelSignature);
+        it->second = isLabelSignatureValid(device.key, device.label, device.labelSignature);
     }
     return it->second ? device.label : QString();
 }
@@ -664,8 +664,8 @@ QXmppTask<QList<Device>> OmemoManagerPrivate::devices(QString jid)
         const auto &keys = trustLevels[std::size_t(version)];
         for (auto id : deviceIds(version, jid)) {
             const auto &device = stored[id];
-            const auto trustLevel = device.keyId.isEmpty() ? TrustLevel::Undecided : keys.value(device.keyId, TrustLevel::Undecided);
-            devices.append({ version, deviceJid, id, verifiedLabel(version, device), device.keyId, trustLevel, {}, fingerprint(version, device.keyId) });
+            const auto trustLevel = device.key.isEmpty() ? TrustLevel::Undecided : keys.value(device.key, TrustLevel::Undecided);
+            devices.append({ version, deviceJid, id, verifiedLabel(version, device), device.key, trustLevel, {}, fingerprint(version, device.key) });
         }
     }
     co_return devices;
@@ -863,11 +863,11 @@ QList<Device> OmemoManagerPrivate::mergeVersions(const QList<Device> &devices) c
     }
     omemo0Devices.removeIf([&](const Device &omemo0Device) {
         for (auto &device : omemo2Devices) {
-            if (device.keyId.isEmpty() || device.jid != omemo0Device.jid) {
+            if (device.key.isEmpty() || device.jid != omemo0Device.jid) {
                 continue;
             }
-            if (omemo0Device.keyId.isEmpty() ? device.id == omemo0Device.id : omemo0Key(device.keyId) == omemo0Device.keyId) {
-                device.omemo0KeyId = omemo0Device.keyId;
+            if (omemo0Device.key.isEmpty() ? device.id == omemo0Device.id : omemo0Key(device.key) == omemo0Device.key) {
+                device.omemo0Key = omemo0Device.key;
                 return true;
             }
         }
@@ -943,13 +943,13 @@ static std::optional<Uri::TrustMessage> omemo2TrustMessage(const QXmppUri &uri)
     return trustMessage;
 }
 
-// The OMEMO 0 keys of a URI in the format of Conversations
+// The OMEMO 0 keys of the fingerprints of a URI in the format of Conversations
 static QList<QByteArray> omemo0Keys(const QXmppUri &uri)
 {
     QList<QByteArray> keys;
-    for (const auto &fingerprint : uri.omemoFingerprints()) {
-        if (fingerprint.keyId.size() == FINGERPRINT_SIZE) {
-            keys.append(OMEMO_0_KEY_TYPE + fingerprint.keyId);
+    for (const auto &[deviceId, fingerprint] : uri.omemoFingerprints()) {
+        if (fingerprint.size() == FINGERPRINT_SIZE) {
+            keys.append(OMEMO_0_KEY_TYPE + fingerprint);
         }
     }
     return keys;
@@ -978,21 +978,21 @@ QString OmemoManagerPrivate::authenticationUri(const QString &jid, const QList<D
             trustedKeys.append(QString::fromLatin1(ownKey.value().toHex()));
         }
         if (const auto key = ownKeyOmemo0.value(); isEnabled(Version::Omemo0) && key.size() == FINGERPRINT_SIZE + 1) {
-            fingerprints.append({ .deviceId = device.deviceId, .keyId = key.mid(1) });
+            fingerprints.append({ .deviceId = device.deviceId, .fingerprint = key.mid(1) });
         }
     }
     for (const auto &other : devices) {
-        if (other.keyId.isEmpty()) {
+        if (other.key.isEmpty()) {
             continue;
         }
         if (other.version == Version::Omemo2) {
             if (other.trustLevel == TrustLevel::Authenticated) {
-                trustedKeys.append(QString::fromLatin1(other.keyId.toHex()));
+                trustedKeys.append(QString::fromLatin1(other.key.toHex()));
             } else if (other.trustLevel == TrustLevel::ManuallyDistrusted) {
-                distrustedKeys.append(QString::fromLatin1(other.keyId.toHex()));
+                distrustedKeys.append(QString::fromLatin1(other.key.toHex()));
             }
-        } else if (other.trustLevel == TrustLevel::Authenticated && other.keyId.size() == FINGERPRINT_SIZE + 1) {
-            fingerprints.append({ .deviceId = other.id, .keyId = other.fingerprint });
+        } else if (other.trustLevel == TrustLevel::Authenticated && other.key.size() == FINGERPRINT_SIZE + 1) {
+            fingerprints.append({ .deviceId = other.id, .fingerprint = other.fingerprint });
         }
     }
 
@@ -1087,7 +1087,7 @@ void OmemoManagerPrivate::updateWatches()
 bool OmemoManagerPrivate::isUsable(const Device &device)
 {
     const auto *stored = storedDevice(device.version, device.jid, device.id);
-    return isEnabled(device.version) && stored && !device.keyId.isEmpty() &&
+    return isEnabled(device.version) && stored && !device.key.isEmpty() &&
         DEFAULT_ACCEPTED_TRUST_LEVELS.testFlag(device.trustLevel) &&
         stored->unrespondedSentStanzasCount < UNRESPONDED_STANZAS_UNTIL_ENCRYPTION_STOPS;
 }
@@ -1095,7 +1095,7 @@ bool OmemoManagerPrivate::isUsable(const Device &device)
 // Fetches the bundles of the devices of a watched JID without session, so their keys are known and
 // the sessions can be built right before sending without network access. Devices using OMEMO 2 are
 // only encrypted for with OMEMO 2 if both versions are enabled (see selectDevices()), so only the
-// keys of their OMEMO 0 devices are fetched, e.g. for Device::omemo0KeyId.
+// keys of their OMEMO 0 devices are fetched, e.g. for Device::omemo0Key.
 QXmppTask<void> OmemoManagerPrivate::fetchBundles(QString jid)
 {
     if (!isSetUp || !isLoggedIn || watches.value(jid).expired()) {
@@ -1444,7 +1444,7 @@ QBindable<uint32_t> OmemoManager::ownDeviceId() const
     it is in its Curve25519 form with the type prefix (0x05), as used in the bundles and shown as
     fingerprint by other OMEMO 0 clients.
 
-    The format is the same as of Device::keyId.
+    The format is the same as of Device::key.
 */
 QBindable<QByteArray> OmemoManager::ownKey(Version version) const
 {
@@ -1478,15 +1478,15 @@ QBindable<QByteArray> OmemoManager::ownFingerprint() const
     \var QXmpp::Omemo::Device::label
     label of the device, only available with OMEMO 2 and if it has been signed with the identity
     key of the device, i.e., not before the key is known
-    \var QXmpp::Omemo::Device::keyId
+    \var QXmpp::Omemo::Device::key
     public identity key in the format of the version (Curve25519 for OMEMO 0, Ed25519 for OMEMO
     2), empty until the bundle of the device has been fetched, e.g. for building a session
     \var QXmpp::Omemo::Device::trustLevel
     trust level of the key, \c Undecided while the key is unknown
-    \var QXmpp::Omemo::Device::omemo0KeyId
+    \var QXmpp::Omemo::Device::omemo0Key
     public identity key of OMEMO 0 of a device listed by DeviceWatch::devices() with OMEMO 2 that
     also uses OMEMO 0, empty otherwise and while the key is unknown, it has the same trust level as
-    \c keyId
+    \c key
     \var QXmpp::Omemo::Device::fingerprint
     identity key as shown to users for comparing it, e.g. as hex: the Curve25519 key without the
     type byte of OMEMO 0, the same for both versions as recommended by \xep{0384}, empty while the
@@ -1494,10 +1494,10 @@ QBindable<QByteArray> OmemoManager::ownFingerprint() const
 */
 
 /*!
-    \fn bool QXmpp::Omemo::Device::hasKey(const QByteArray &key) const
+    \fn bool QXmpp::Omemo::Device::hasKey(const QByteArray &otherKey) const
 
-    Returns whether \a key is the key of the device in one of the versions (\c keyId or
-    \c omemo0KeyId), e.g. the key of the sender of a message.
+    Returns whether \a otherKey is the key of the device in one of the versions (\c key or
+    \c omemo0Key), e.g. the key of the sender of a message.
 */
 
 /*!
@@ -1668,7 +1668,7 @@ QBindable<DeviceWatch::State> DeviceWatch::state() const
 /*!
     Returns the devices listed in the device lists of all versions, the devices only using OMEMO 0
     first, each sorted by ID. A device using both versions is listed once with OMEMO 2 and its key
-    of OMEMO 0 (Device::omemo0KeyId) as soon as its key of OMEMO 2 is known. For the own JID, this
+    of OMEMO 0 (Device::omemo0Key) as soon as its key of OMEMO 2 is known. For the own JID, this
     device is not included.
 */
 QBindable<QList<Device>> DeviceWatch::devices() const
@@ -1793,8 +1793,8 @@ QXmppTask<void> OmemoManager::setTrustLevel(QList<Device> devices, QXmpp::TrustL
     for (auto version : ALL_VERSIONS) {
         QMultiHash<QString, QByteArray> keys;
         for (const auto &device : std::as_const(devices)) {
-            if (device.version == version && !device.keyId.isEmpty()) {
-                keys.insert(device.jid, device.keyId);
+            if (device.version == version && !device.key.isEmpty()) {
+                keys.insert(device.jid, device.key);
             }
         }
         if (!keys.isEmpty()) {
@@ -1855,18 +1855,19 @@ QXmppTask<void> OmemoManager::authenticate(Jid jid, QList<QByteArray> fingerprin
     QList<QByteArray> omemo2Keys;
     QList<QByteArray> omemo0Keys;
     const auto omemo2Devices = d->versions.at(Version::Omemo2).devices.value(bareJid);
-    for (const auto &fingerprint : std::as_const(fingerprints)) {
+    // also keys of OMEMO 2
+    for (const auto &fingerprintOrKey : std::as_const(fingerprints)) {
         bool isOmemo2Key = false;
         for (const auto &device : omemo2Devices) {
-            if (device.keyId == fingerprint) {
+            if (device.key == fingerprintOrKey) {
                 isOmemo2Key = true;
-                omemo2Keys.append(device.keyId);
-            } else if (!device.keyId.isEmpty() && d->fingerprint(Version::Omemo2, device.keyId) == fingerprint) {
-                omemo2Keys.append(device.keyId);
+                omemo2Keys.append(device.key);
+            } else if (!device.key.isEmpty() && d->fingerprint(Version::Omemo2, device.key) == fingerprintOrKey) {
+                omemo2Keys.append(device.key);
             }
         }
         if (!isOmemo2Key) {
-            omemo0Keys.append(OMEMO_0_KEY_TYPE + fingerprint);
+            omemo0Keys.append(OMEMO_0_KEY_TYPE + fingerprintOrKey);
         }
     }
     co_await d->authenticate(bareJid, omemo2Keys, {}, omemo0Keys).withContext(this);
