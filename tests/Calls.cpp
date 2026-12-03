@@ -946,6 +946,7 @@ private:
     Q_SLOT void testHandleMessageRejected();
     Q_SLOT void testHandleMessageRetracted();
     Q_SLOT void testHandleMessageLeft();
+    Q_SLOT void testSenderImpersonation();
 
     QXmppClient m_client;
     QXmppLogger m_logger;
@@ -1424,6 +1425,45 @@ void tst_QXmppCallInviteManager::testHandleMessageLeft()
 
     QVERIFY(m_manager.handleMessage(message));
     serializePacket(message, xmlLeft);
+    m_manager.clearAll();
+}
+
+void tst_QXmppCallInviteManager::testSenderImpersonation()
+{
+    // The JID of the Jingle element does not identify the call partner.
+    QXmppMessage invite;
+    invite.parse(xmlToDom(QByteArray(
+        "<message from='mallory@example.org/res' to='mixer@example.com' type='chat'>"
+        "<invite xmlns='urn:xmpp:call-invites:0' id='id1_testSenderImpersonation' video='true'>"
+        "<jingle sid='sid1' jid='alice@example.org/res'/>"
+        "</invite>"
+        "</message>")));
+
+    QSignalSpy invitedSpy(&m_manager, &QXmppCallInviteManager::invited);
+    QVERIFY(m_manager.handleMessage(invite));
+    QCOMPARE(invitedSpy.count(), 1);
+    QCOMPARE(invitedSpy.at(0).at(0).value<std::shared_ptr<QXmppCallInvite>>()->callPartnerJid(), u"mallory@example.org"_s);
+    m_manager.clearAll();
+
+    // Others cannot accept an invite to the call partner.
+    auto callInvite = m_manager.addCallInvite(u"alice@example.org"_s);
+    callInvite->setId(u"id2_testSenderImpersonation"_s);
+    QSignalSpy acceptedSpy(callInvite.get(), &QXmppCallInvite::accepted);
+
+    QXmppMessage accept;
+    accept.parse(xmlToDom(QByteArray(
+        "<message from='mallory@example.org/res' to='mixer@example.com' type='chat'>"
+        "<accept xmlns='urn:xmpp:call-invites:0' id='id2_testSenderImpersonation'>"
+        "<jingle sid='sid1' jid='alice@example.org/res'/>"
+        "</accept>"
+        "</message>")));
+    QVERIFY(!m_manager.handleMessage(accept));
+    QCOMPARE(acceptedSpy.count(), 0);
+
+    accept.setFrom(u"alice@example.org/res"_s);
+    QVERIFY(m_manager.handleMessage(accept));
+    QCOMPARE(acceptedSpy.count(), 1);
+    QCOMPARE(acceptedSpy.at(0).at(1).toString(), u"res"_s);
     m_manager.clearAll();
 }
 

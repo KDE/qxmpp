@@ -263,10 +263,10 @@ bool QXmppCallInviteManager::handleMessage(const QXmppMessage &message)
 
     // Only continue if the message contains a Call Invite element.
     if (auto callInviteElement = message.callInviteElement()) {
-        QString senderJid {
-            callInviteElement->jingle() && callInviteElement->jingle()->jid ? callInviteElement->jingle()->jid.value() : client()->configuration().jid()
-        };
-
+        // The sender is the call partner. The JID of the Jingle element is only the address for
+        // the Jingle session and set by the sender, so it must not identify the call partner.
+        // Messages without 'from' are sent by the server on behalf of the own account.
+        const auto senderJid = message.from().isEmpty() ? client()->configuration().jidBare() : message.from();
         if (senderJid.isEmpty()) {
             return false;
         }
