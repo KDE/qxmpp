@@ -162,7 +162,8 @@ void QXmppHttpUploadSlotIq::setGetUrl(const QUrl &getUrl)
 /*!
     Returns a map of header fields (header name -> value) that need to be
     included in the PUT (upload) request. This won't contain any other fields
-    than: "Authorization", "Cookie" or "Expires".
+    than: "Authorization", "Cookie" or "Expires". The values contain no newline
+    characters.
 */
 QMap<QString, QString> QXmppHttpUploadSlotIq::putHeaders() const
 {
@@ -172,7 +173,7 @@ QMap<QString, QString> QXmppHttpUploadSlotIq::putHeaders() const
 /*!
     Sets the header fields the client needs to include in the PUT (upload)
     request. All fields other than "Authorization", "Cookie" or "Expires" will
-    be ignored.
+    be ignored. Newline characters are removed from the values (XEP-0363, section 4).
 
     \a putHeaders.
 */
@@ -182,7 +183,12 @@ void QXmppHttpUploadSlotIq::setPutHeaders(const QMap<QString, QString> &putHeade
     std::for_each(putHeaders.keyBegin(), putHeaders.keyEnd(),
                   [this, &putHeaders](const QString &name) {
                       if (name == u"Authorization" || name == u"Cookie" || name == u"Expires") {
-                          d->putHeaders.insert(name, putHeaders[name]);
+                          // XEP-0363 requires stripping newlines so the values can't inject
+                          // other HTTP headers.
+                          auto value = putHeaders[name];
+                          value.remove(u'\r');
+                          value.remove(u'\n');
+                          d->putHeaders.insert(name, value);
                       }
                   });
 }

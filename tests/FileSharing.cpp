@@ -1010,6 +1010,10 @@ void tst_QXmppHttpUploadIq::httpUploadSlot()
     QMap<QString, QString> emptyMap;
     iq.setPutHeaders(emptyMap);
     QCOMPARE(iq.putHeaders(), emptyMap);
+
+    // newlines are stripped (XEP-0363, section 4)
+    iq.setPutHeaders({ { u"Cookie"_s, u"a=b\r\nX-Injected: 1\n"_s } });
+    QCOMPARE(iq.putHeaders(), (QMap<QString, QString> { { u"Cookie"_s, u"a=bX-Injected: 1"_s } }));
 }
 
 void tst_QXmppHttpUploadIq::httpUploadIsSlot_data()
