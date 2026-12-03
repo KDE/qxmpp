@@ -50,10 +50,36 @@ enum class HookResult : uint8_t {
     \since QXmpp 1.18
 */
 namespace HookSequence {
+/*!
+    \variable QXmpp::HookSequence::First
+
+    Sequence number 0 for handlers that must run before all others.
+*/
 constexpr int First = 0;
+/*!
+    \variable QXmpp::HookSequence::Early
+
+    Sequence number 25 for handlers that run before the default ones, e.g. to replace a handler of
+    QXmpp.
+*/
 constexpr int Early = 25;
+/*!
+    \variable QXmpp::HookSequence::Default
+
+    Sequence number 50, used if no sequence number is given.
+*/
 constexpr int Default = 50;
+/*!
+    \variable QXmpp::HookSequence::Late
+
+    Sequence number 75 for handlers that run after the default ones.
+*/
 constexpr int Late = 75;
+/*!
+    \variable QXmpp::HookSequence::Last
+
+    Sequence number 100 for handlers that must run after all others.
+*/
 constexpr int Last = 100;
 }  // namespace HookSequence
 
