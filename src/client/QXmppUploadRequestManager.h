@@ -86,6 +86,8 @@ private:
     can provide the JID of the upload service which should be used for
     uploading.
 
+    \include hook-usage.qdocinc QXmppUploadRequestManager
+
     \since QXmpp 1.1
 
     \deprecated since QXmpp 1.18, use QXmppHttpUploadManager. slotReceived() and requestFailed()

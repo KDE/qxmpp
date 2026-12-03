@@ -151,6 +151,7 @@ namespace QXmpp::Messages {
     \struct QXmpp::Messages::SelectEncryption
     \inmodule QXmpp
     \inheaderfile QXmppMessages.h
+    \ingroup qxmpp-hook-list
 
     Asynchronous hook selecting the end-to-end encryption of an outgoing message.
 
@@ -173,23 +174,29 @@ namespace QXmpp::Messages {
     If no encryption is selected, sensitive stanzas sent by QXmpp's managers (and via the
     deprecated QXmppClient::sendSensitive()) are encrypted with the deprecated encryption
     extension (QXmppClient::setEncryptionExtension()) as in earlier versions.
+
+    \include hook-usage.qdocinc QXmpp::Messages::SelectEncryption
 */
 
 /*!
     \struct QXmpp::Messages::Prepare
     \inmodule QXmpp
     \inheaderfile QXmppMessages.h
+    \ingroup qxmpp-hook-list
 
     Hook run synchronously for each outgoing message after the encryption has been selected.
     Handlers can modify the message. Handlers returning QXmpp::HookResult::Stop cancel sending,
     which then fails with the error set via QXmpp::Messages::OutgoingMessage::setError() or else
     with QXmpp::SendError::Cancelled.
+
+    \include hook-usage.qdocinc QXmpp::Messages::Prepare
 */
 
 /*!
     \struct QXmpp::Messages::ConfirmDelivery
     \inmodule QXmpp
     \inheaderfile QXmppMessages.h
+    \ingroup qxmpp-hook-list
 
     Asynchronous hook run for each outgoing message right after it has been written to the
     stream, also before the server has acknowledged it, as a confirmation may arrive earlier.
@@ -202,12 +209,15 @@ namespace QXmpp::Messages {
     stream reports an error, sending fails without waiting for the handlers.
 
     QXmppMucManagerV2 waits for the reflection of messages sent to joined rooms.
+
+    \include hook-usage.qdocinc QXmpp::Messages::ConfirmDelivery
 */
 
 /*!
     \struct QXmpp::Messages::ResolveRecipients
     \inmodule QXmpp
     \inheaderfile QXmppMessages.h
+    \ingroup qxmpp-hook-list
 
     Asynchronous hook run for each outgoing message that is encrypted. The recipients are
     QXmppSendStanzaParams::encryptionJids() or else the bare JID of the addressee. Handlers can
@@ -219,6 +229,8 @@ namespace QXmpp::Messages {
     (\xep{0384}{OMEMO Encryption}). The lists are retrieved before the first encrypted message
     after joining and are kept up to date afterwards. Messages to anonymous rooms can not be
     encrypted and fail.
+
+    \include hook-usage.qdocinc QXmpp::Messages::ResolveRecipients
 */
 
 /*!
@@ -264,6 +276,7 @@ void BodyOnlyMessage::allowLowRiskElements()
     \struct QXmpp::Messages::PrepareBodyOnly
     \inmodule QXmpp
     \inheaderfile QXmppMessages.h
+    \ingroup qxmpp-hook-list
 
     Hook run synchronously when an outgoing message is encrypted for recipients of an encryption
     protecting only the body (QXmpp::E2ee::ContentEncryption::BodyOnly, e.g. OMEMO 0), at most
@@ -286,6 +299,8 @@ void BodyOnlyMessage::allowLowRiskElements()
     The message is not sent to those recipients if a handler calls
     BodyOnlyMessage::setUnsupported(), if it is a correction whose marker is not sent in the clear
     (it would appear as a new message), or if it has neither a body nor elements in the clear.
+
+    \include hook-usage.qdocinc QXmpp::Messages::PrepareBodyOnly
 */
 
 /*!
@@ -320,6 +335,7 @@ void BodyOnlyMessage::allowLowRiskElements()
     \struct QXmpp::Messages::ResolveSender
     \inmodule QXmpp
     \inheaderfile QXmppMessages.h
+    \ingroup qxmpp-hook-list
 
     Asynchronous hook run for each incoming message before it is decrypted. MUC sets the real
     sender here. Handlers returning QXmpp::HookResult::Stop drop the message.
@@ -328,17 +344,22 @@ void BodyOnlyMessage::allowLowRiskElements()
     conversation have been processed, so handlers returning without waiting see the state at
     the time the message was received if no earlier handler waits (e.g. the occupants of a MUC). Handlers that need to wait,
     e.g. for a database, return a QXmppTask. Later messages of the conversation wait for them.
+
+    \include hook-usage.qdocinc QXmpp::Messages::ResolveSender
 */
 
 /*!
     \struct QXmpp::Messages::Received
     \inmodule QXmpp
     \inheaderfile QXmppMessages.h
+    \ingroup qxmpp-hook-list
 
     Hook run for each incoming message after the decryption. Handlers returning
     QXmpp::HookResult::Stop consume the message, it is then not delivered via
     QXmppClient::messageReceived(). It is not run for messages of archive queries, they are only
     returned by QXmppMamManager::retrieve().
+
+    \include hook-usage.qdocinc QXmpp::Messages::Received
 */
 
 /*!

@@ -711,6 +711,8 @@ static QDateTime sentTime(const QXmppMessage &message)
     \warning THIS API IS NOT FINALIZED YET and may still change in incompatible ways
     before it is released.
 
+    \include hook-usage.qdocinc QXmppMucManagerV2
+
     \sa {Reactive Properties}
 
     \ingroup qxmpp-managers

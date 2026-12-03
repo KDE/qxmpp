@@ -319,6 +319,8 @@ void QXmppOmemoDevice::setTrustLevel(TrustLevel trustLevel)
     client->send(stanza, params);
     \endcode
 
+    \include hook-usage.qdocinc QXmppOmemoManager
+
     \ingroup qxmpp-managers
 
     \since QXmpp 1.5

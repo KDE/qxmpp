@@ -133,7 +133,8 @@ QXmpp::Iq::SelectEncryption hook. Replies to encrypted requests are encrypted th
 Extensions are connected via hooks instead of virtual functions or signals. A hook is a type
 with a name and a handler signature; any extension (or the application) can add handlers to the
 hooks of the client. Handlers can run asynchronously, stop further handlers, be keyed (e.g. per
-PubSub node) or be the single responder of a hook. See QXmpp::Hooks for the details.
+PubSub node) or be the single responder of a hook. See QXmpp::Hooks for the details
+and \l {qxmpp-hook-list}{Hooks} for the hooks of QXmpp.
 
 Extensions add their handlers in their constructor via QXmppClientExtension::hooks(), the
 application via QXmppClient::hooks(). Handlers are removed when their owner is destroyed:

@@ -126,7 +126,7 @@ QXmppTask<bool> runHandlers(std::shared_ptr<const HookRegistry::EntryList> entri
     run instead.
 
     Names use a reverse domain prefix, so hooks of different projects don't collide. Hooks of
-    QXmpp start with \c org.qxmpp.
+    QXmpp start with \c org.qxmpp, they are listed in \l {qxmpp-hook-list}{Hooks}.
 
     \code
     struct AffiliationChanged {

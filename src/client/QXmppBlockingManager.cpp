@@ -172,6 +172,8 @@ struct QXmppBlockingManagerPrivate {
     Checking whether the server supports blocking using watchServerSupport() requires the
     QXmppDiscoveryManager to be registered with the client.
 
+    \include hook-usage.qdocinc QXmppBlockingManager
+
     \ingroup qxmpp-managers
     \sa QXmppBlocklist
     \since QXmpp 1.6

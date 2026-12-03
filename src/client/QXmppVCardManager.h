@@ -44,6 +44,8 @@ struct QXmppError;
     Checking whether the server supports vCards using watchServerSupport() requires the
     QXmppDiscoveryManager to be registered with the client.
 
+    \include hook-usage.qdocinc QXmppVCardManager
+
     \ingroup qxmpp-managers
 */
 class QXMPP_EXPORT QXmppVCardManager : public QXmppClientExtension

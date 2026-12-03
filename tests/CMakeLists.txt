@@ -24,6 +24,12 @@ macro(add_simple_test TEST_NAME)
     endif()
 endmacro()
 
+# The documentation of the hooks is generated from the sources, see utils/generate-hook-docs.py
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME hook-docs COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/utils/generate-hook-docs.py --check)
+endif()
+
 add_simple_test(Calls)
 if(WITH_GSTREAMER)
     target_compile_definitions(tst_Calls PRIVATE WITH_GSTREAMER)

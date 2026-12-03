@@ -19,6 +19,8 @@ class QXmppBookmarkSet;
 
     \brief The QXmppBookmarkManager class allows you to store and retrieve
     bookmarks as defined by \xep{0048}{Bookmarks}.
+
+    \include hook-usage.qdocinc QXmppBookmarkManager
 */
 
 class QXMPP_EXPORT QXmppBookmarkManager : public QXmppClientExtension

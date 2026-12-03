@@ -225,6 +225,7 @@ namespace QXmpp::Iq {
     \struct QXmpp::Iq::Received
     \inmodule QXmpp
     \inheaderfile QXmppIqHandling.h
+    \ingroup qxmpp-hook-list
 
     Hook for incoming IQ requests of the type \c IqT, e.g. \c {QXmpp::Iq::Get<Payload>}. The
     handler is only called for requests of this type with the tag name and namespace of
@@ -266,6 +267,8 @@ namespace QXmpp::Iq {
     Only one handler per type and payload is used. A handler with a lower sequence number (see
     QXmpp::HookSequence) replaces the handler of another extension. Requests without handler are
     passed to QXmpp::Connection::StanzaReceived.
+
+    \include hook-usage.qdocinc QXmpp::Iq::Received
 
     \since QXmpp 1.18
 */

@@ -63,6 +63,9 @@ include(ECMGenerateQDoc)
 # pass the qdocconf via a path that is valid both from
 # CMAKE_CURRENT_SOURCE_DIR (= docs/) and from src/ via ".." normalization.
 ecm_generate_qdoc(${QXMPP_TARGET} ../docs/qxmpp.qdocconf)
+if(TARGET update_hook_docs)
+    add_dependencies(generate_docs_${QXMPP_TARGET} update_hook_docs)
+endif()
 
 # DOAP rendering files used by xep.qdoc (iframe in the XEP support page).
 # Copy them next to the generated HTML so the iframe can resolve them in

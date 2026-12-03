@@ -306,6 +306,8 @@ public:
     \brief The QXmppJingleMessageInitiationManager class makes it possible to retrieve
     Jingle Message Initiation elements as defined by \xep{0353}{Jingle Message Initiation}.
 
+    \include hook-usage.qdocinc QXmppJingleMessageInitiationManager
+
     \since QXmpp 1.6
 */
 QXmppJingleMessageInitiationManager::QXmppJingleMessageInitiationManager()

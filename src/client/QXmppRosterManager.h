@@ -82,6 +82,8 @@ class QXmppRosterStorage;
     are verified and automatically accepted without emitting subscriptionRequestReceived(). If
     verification fails, the **invalid** old JID is passed in subscriptionRequestReceived()!
 
+    \include hook-usage.qdocinc QXmppRosterManager
+
     \ingroup qxmpp-managers
 */
 class QXMPP_EXPORT QXmppRosterManager : public QXmppClientExtension

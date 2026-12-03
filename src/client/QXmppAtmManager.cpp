@@ -64,6 +64,8 @@ using namespace QXmpp::Private;
     no body, so they can not be sent with encryptions only encrypting the body, such as OMEMO 0
     (\c eu.siacs.conversations.axolotl). Sending them fails with QXmpp::SendError::EncryptionError.
 
+    \include hook-usage.qdocinc QXmppAtmManager
+
     \ingroup qxmpp-managers
 
     \since QXmpp 1.5

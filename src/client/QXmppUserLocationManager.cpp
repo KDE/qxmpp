@@ -37,6 +37,8 @@ static QXmppPubSubManager *pubSub(QXmppClient *client)
     auto *locationManager = client.addNewExtension<QXmppUserLocationManager>();
     \endcode
 
+    \include hook-usage.qdocinc QXmppUserLocationManager
+
     \since QXmpp 1.5
 
     \ingroup qxmpp-managers
