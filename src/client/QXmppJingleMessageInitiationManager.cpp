@@ -362,6 +362,12 @@ bool QXmppJingleMessageInitiationManager::handleMessage(const QXmppMessage &mess
         return false;
     }
 
+    // Carbon copies of messages sent by other own clients are not from the call partner, e.g. a
+    // proposal to a contact would be handled as a call from the own account.
+    if (message.isCarbonForwarded() && bareJidsEqual(message.from(), client()->configuration().jidBare())) {
+        return false;
+    }
+
     // Only continue if the message contains a JMI element.
     if (auto jmiElement = message.jingleMessageInitiationElement()) {
         return handleJmiElement(std::move(*jmiElement), message.from());

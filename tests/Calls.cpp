@@ -75,6 +75,7 @@ private:
     Q_SLOT void testHandleJmiElement();
     Q_SLOT void testHandleMessage_data();
     Q_SLOT void testHandleMessage();
+    Q_SLOT void testHandleOwnCarbonCopy();
     Q_SLOT void testHandleMessageRinging();
     Q_SLOT void testHandleMessageProceeded();
     Q_SLOT void testHandleMessageClosedRejected();
@@ -750,6 +751,23 @@ void tst_QXmppJingleMessageInitiationManager::testHandleMessage()
     serializePacket(message, xml);
 
     m_manager.clearAll();
+}
+
+void tst_QXmppJingleMessageInitiationManager::testHandleOwnCarbonCopy()
+{
+    TestClient test;
+    test.configuration().setJid(u"juliet@capulet.example/balcony"_s);
+    auto *manager = test.addNewExtension<QXmppJingleMessageInitiationManager>();
+    QSignalSpy proposedSpy(manager, &QXmppJingleMessageInitiationManager::proposeReceived);
+
+    QXmppMessage message;
+    message.parse(xmlToDom(u"<message from='juliet@capulet.example/phone' to='romeo@montague.example' type='chat'>"
+                           u"<propose xmlns='urn:xmpp:jingle-message:0' id='ca3cf894-5325-482f-a412-a6e9f832298d'>"
+                           u"<description xmlns='urn:xmpp:jingle:apps:rtp:1' media='audio'/>"
+                           u"</propose></message>"_s));
+    message.setCarbonForwarded(true);
+    QVERIFY(!manager->handleMessage(message));
+    QCOMPARE(proposedSpy.size(), 0);
 }
 
 void tst_QXmppJingleMessageInitiationManager::testHandleMessageRinging()
