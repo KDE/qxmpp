@@ -11,6 +11,7 @@
 // original test keeps its own namespace; main() runs them in turn.
 
 #include "QXmppArchiveIq.h"
+#include "QXmppArchiveManager.h"
 #include "QXmppAsync_p.h"
 #include "QXmppAttentionManager.h"
 #include "QXmppCarbonManager.h"
@@ -1833,6 +1834,43 @@ void tst_QXmppMessageReceiptManager::testReceipt()
 
 // ============================================================
 
+namespace Archive {
+
+class tst_QXmppArchiveManager : public QObject
+{
+    Q_OBJECT
+
+private:
+    Q_SLOT void onlyOwnArchive();
+};
+
+void tst_QXmppArchiveManager::onlyOwnArchive()
+{
+    TestClient client;
+    client.configuration().setJid(u"juliet@capulet.lit/balcony"_s);
+    auto *manager = client.addNewExtension<QXmppArchiveManager>();
+    QSignalSpy chatSpy(manager, &QXmppArchiveManager::archiveChatReceived);
+
+    auto chat = [](const QString &from) {
+        return u"<iq id='qx1' %1 type='result'>"
+               u"<chat xmlns='urn:xmpp:archive' with='romeo@montague.lit' start='2026-01-01T12:00:00Z'>"
+               u"<from secs='0'><body>Fake</body></from>"
+               u"</chat>"
+               u"</iq>"_s.arg(from);
+    };
+
+    QVERIFY(!client.handleStanza(chat(u"from='mallory@example.org/res'"_s)));
+    QCOMPARE(chatSpy.size(), 0);
+
+    QVERIFY(client.handleStanza(chat({})));
+    QVERIFY(client.handleStanza(chat(u"from='juliet@capulet.lit'"_s)));
+    QCOMPARE(chatSpy.size(), 2);
+}
+
+}  // namespace Archive
+
+// ============================================================
+
 namespace ArchiveIq {
 
 class tst_QXmppArchiveIq : public QObject
@@ -2011,6 +2049,6 @@ void tst_QXmppArchiveIq::testArchiveRetrieve()
 
 }  // namespace ArchiveIq
 
-QXMPP_TEST_MAIN(Mam::tst_QXmppMamManager, Carbon::tst_QXmppCarbonManager, Attention::tst_QXmppAttentionManager, MessageReceipt::tst_QXmppMessageReceiptManager, ArchiveIq::tst_QXmppArchiveIq)
+QXMPP_TEST_MAIN(Mam::tst_QXmppMamManager, Carbon::tst_QXmppCarbonManager, Attention::tst_QXmppAttentionManager, MessageReceipt::tst_QXmppMessageReceiptManager, Archive::tst_QXmppArchiveManager, ArchiveIq::tst_QXmppArchiveIq)
 
 #include "ManagersMessages.moc"

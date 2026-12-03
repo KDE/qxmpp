@@ -8,6 +8,7 @@
 #include "QXmppClient.h"
 #include "QXmppConstants_p.h"
 #include "QXmppDiscoveryManager.h"
+#include "QXmppJid_p.h"
 #include "QXmppStanzaHandling_p.h"
 #include "QXmppTask.h"
 #include "QXmppUtils.h"
@@ -32,6 +33,14 @@ QXmppArchiveManager::~QXmppArchiveManager() = default;
 
 bool QXmppArchiveManager::handleIncomingStanza(const QDomElement &element)
 {
+    // Only results from the archive of the own account are used, others could send any messages.
+    if (element.tagName() != u"iq" || element.attribute(u"type"_s) != u"result") {
+        return false;
+    }
+    if (const auto from = element.attribute(u"from"_s); !from.isEmpty() && !jidsEqual(from, client()->configuration().jidBare())) {
+        return false;
+    }
+
     auto tag = iqPayloadXmlTag(element);
 
     if (tag == PayloadXmlTag<QXmppArchiveChatIq>) {
