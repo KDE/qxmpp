@@ -261,6 +261,12 @@ bool QXmppCallInviteManager::handleMessage(const QXmppMessage &message)
         return false;
     }
 
+    // Carbon copies of messages sent by other own clients are not from the call partner, e.g. an
+    // invite to a contact would be handled as an invite from the own account.
+    if (message.isCarbonForwarded() && bareJidsEqual(message.from(), client()->configuration().jidBare())) {
+        return false;
+    }
+
     // Only continue if the message contains a Call Invite element.
     if (auto callInviteElement = message.callInviteElement()) {
         // The sender is the call partner. The JID of the Jingle element is only the address for

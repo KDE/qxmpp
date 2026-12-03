@@ -965,6 +965,7 @@ private:
     Q_SLOT void testHandleMessageRetracted();
     Q_SLOT void testHandleMessageLeft();
     Q_SLOT void testSenderImpersonation();
+    Q_SLOT void testHandleOwnCarbonCopy();
 
     QXmppClient m_client;
     QXmppLogger m_logger;
@@ -1483,6 +1484,22 @@ void tst_QXmppCallInviteManager::testSenderImpersonation()
     QCOMPARE(acceptedSpy.count(), 1);
     QCOMPARE(acceptedSpy.at(0).at(1).toString(), u"res"_s);
     m_manager.clearAll();
+}
+
+void tst_QXmppCallInviteManager::testHandleOwnCarbonCopy()
+{
+    // An invite sent by another own client is not an invite from the own account.
+    QXmppMessage invite;
+    invite.parse(xmlToDom(QByteArray(
+        "<message from='mixer@example.com/other' to='mara@example.org' type='chat'>"
+        "<invite xmlns='urn:xmpp:call-invites:0' id='id1_testHandleOwnCarbonCopy' video='true'/>"
+        "</message>")));
+    invite.setCarbonForwarded(true);
+
+    QSignalSpy invitedSpy(&m_manager, &QXmppCallInviteManager::invited);
+    QVERIFY(!m_manager.handleMessage(invite));
+    QCOMPARE(invitedSpy.count(), 0);
+    QCOMPARE(m_manager.callInvites().size(), 0);
 }
 
 // ============================================================
