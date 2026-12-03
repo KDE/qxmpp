@@ -1080,7 +1080,7 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
         // XEP-0045 §7.8.2: Mediated invitations, only from the room itself, not from occupants
         if (const auto &ue = uncheckedMessage.mucUserQuery(); ue && ue->invite() && !ue->invite()->from().isEmpty() &&
             jidResource(uncheckedMessage.from()).isEmpty()) {
-            Q_EMIT invitationReceived(bareFrom, *ue->invite(), ue->password());
+            Q_EMIT invitationReceived(bareFrom, *ue->invite(), ue->password(), uncheckedMessage);
             return true;
         }
     }
@@ -1116,7 +1116,7 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
                 return true;
             }
             if (const auto &ue = message.mucUserQuery(); ue && ue->decline() && !ue->decline()->from().isEmpty()) {
-                Q_EMIT invitationDeclined(bareFrom, *ue->decline());
+                Q_EMIT invitationDeclined(bareFrom, *ue->decline(), message);
                 return true;
             }
             // Affiliation changes of users not in the room (XEP-0045 §9.3 ff.)
@@ -1167,7 +1167,7 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
             // room/service itself, i.e. from the bare room JID without an occupant resource.
             // Spoofed moderated retractions are not signalled via messageRetracted().
             if (!retraction->moderation() || jidResource(message.from()).isEmpty()) {
-                Q_EMIT messageRetracted(bareFrom, *retraction);
+                Q_EMIT messageRetracted(bareFrom, *retraction, message);
             }
         }
         const auto isSubjectChange = message.hasSubject() && message.body().isEmpty();

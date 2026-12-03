@@ -116,12 +116,13 @@ public:
         retractions (claiming moderation but not sent by the room itself) never trigger this
         signal.
 
-        The retraction message is also delivered via QXmppClient::messageReceived() (with its
-        QXmppMessage::retraction() set), so clients that need the raw stanza still receive it.
+        The retraction \a message is also delivered via QXmppClient::messageReceived(). For
+        retractions that are not moderated, its sender must be checked to be the sender of the
+        retracted message, e.g. via QXmppMessage::mucOccupantId().
 
         \since QXmpp 1.17
     */
-    Q_SIGNAL void messageRetracted(const QString &roomJid, const QXmppMessageRetraction &retraction);
+    Q_SIGNAL void messageRetracted(const QString &roomJid, const QXmppMessageRetraction &retraction, const QXmppMessage &message);
     /*!
         Emitted when a voice \a request is received in the joined moderated room at \a roomJid.
 
@@ -133,7 +134,7 @@ public:
     Q_SIGNAL void voiceRequestReceived(const QString &roomJid, const QXmppMucVoiceRequest &request);
     /*!
         Emitted when a mediated \a invite is received from the room at \a roomJid, protected by
-        the given \a password (if any).
+        the given \a password (if any), in \a message.
 
         The inviting user (Muc::Invite::from()) is only claimed by the room, which could fake it.
         It should not be used to decide whether the invitation is trusted, e.g. via the roster.
@@ -143,14 +144,14 @@ public:
 
         \since QXmpp 1.16
     */
-    Q_SIGNAL void invitationReceived(const QString &roomJid, const QXmpp::Muc::Invite &invite, const QString &password);
+    Q_SIGNAL void invitationReceived(const QString &roomJid, const QXmpp::Muc::Invite &invite, const QString &password, const QXmppMessage &message);
     /*!
         Emitted when the room at \a roomJid reports that an invitee declined an invitation via
-        \a decline.
+        \a decline in \a message.
 
         \since QXmpp 1.16
     */
-    Q_SIGNAL void invitationDeclined(const QString &roomJid, const QXmpp::Muc::Decline &decline);
+    Q_SIGNAL void invitationDeclined(const QString &roomJid, const QXmpp::Muc::Decline &decline, const QXmppMessage &message);
 
     /*!
         Emitted when a \xep{0249}{Direct MUC Invitations} \a invitation is received.

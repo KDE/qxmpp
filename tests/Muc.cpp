@@ -1837,9 +1837,11 @@ void tst_QXmppMuc::messageRetractedReceived()
     joinedRoom(test, muc);
 
     std::optional<QXmppMessageRetraction> retracted;
-    QObject::connect(muc, &QXmppMucManagerV2::messageRetracted, muc, [&](const QString &roomJid, const QXmppMessageRetraction &retraction) {
+    QString sender;
+    QObject::connect(muc, &QXmppMucManagerV2::messageRetracted, muc, [&](const QString &roomJid, const QXmppMessageRetraction &retraction, const QXmppMessage &message) {
         QCOMPARE(roomJid, u"coven@chat.shakespeare.lit"_s);
         retracted = retraction;
+        sender = message.from();
     });
     // The retraction must also be delivered via QXmppClient::messageReceived().
     bool gotMessage = false;
@@ -1860,6 +1862,14 @@ void tst_QXmppMuc::messageRetractedReceived()
     QCOMPARE(retracted->moderation()->moderatorJid(), u"coven@chat.shakespeare.lit/secondwitch"_s);
     QCOMPARE(retracted->reason(), u"Spam"_s);
     QVERIFY(gotMessage);
+
+    // the sender of retractions that are not moderated is passed for checking it
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit/secondwitch' type='groupchat'>"
+                       u"<retract xmlns='urn:xmpp:message-retract:1' id='stanza-id-2'/>"
+                       u"</message>"_s);
+    QCOMPARE(retracted->retractedId(), u"stanza-id-2"_s);
+    QVERIFY(!retracted->moderation());
+    QCOMPARE(sender, u"coven@chat.shakespeare.lit/secondwitch"_s);
 }
 
 void tst_QXmppMuc::messageRetractedSpoofed()
@@ -5412,6 +5422,7 @@ void tst_QXmppMuc::invitationReceivedUnknownRoom()
     QCOMPARE(invite.from(), u"crone1@shakespeare.lit/desktop");
     QCOMPARE(invite.reason(), u"Join us!");
     QVERIFY(spy.at(0).at(2).toString().isEmpty());
+    QCOMPARE(spy.at(0).at(3).value<QXmppMessage>().from(), u"coven@chat.shakespeare.lit");
 }
 
 void tst_QXmppMuc::declineInvitation()
@@ -5463,6 +5474,7 @@ void tst_QXmppMuc::invitationDeclined()
     auto decline = spy.at(0).at(1).value<QXmpp::Muc::Decline>();
     QCOMPARE(decline.from(), u"hecate@shakespeare.lit");
     QCOMPARE(decline.reason(), u"Too busy.");
+    QCOMPARE(spy.at(0).at(2).value<QXmppMessage>().from(), u"coven@chat.shakespeare.lit");
 
     // occupants can not fake declines
     parsePacket(msg,
