@@ -22,6 +22,7 @@ static QXmppPubSubManager *pubSub(QXmppClient *client)
 /*!
     \class QXmppUserLocationManager
     \inmodule QXmpp
+    \inheaderfile QXmppUserLocationManager.h
 
     The QXmppUserLocationManager implements \xep{0080}{User Location}. You'll receive
     location updates from all presence subscriptions. You can publish location

@@ -30,6 +30,7 @@ public:
 /*!
     \class QXmppNetworkMonitor
     \inmodule QXmpp
+    \inheaderfile QXmppNetworkMonitor.h
 
     \brief The QXmppNetworkMonitor class reconnects the client based on network changes reported
     by QNetworkInformation.

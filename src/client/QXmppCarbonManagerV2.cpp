@@ -67,6 +67,7 @@ auto parseIq(std::variant<QDomElement, QXmppError> &&sendResult) -> std::optiona
 /*!
     \class QXmppCarbonManagerV2
     \inmodule QXmpp
+    \inheaderfile QXmppCarbonManagerV2.h
 
     \brief The QXmppCarbonManagerV2 class handles message carbons as described in \xep{0280}{Message Carbons}.
 

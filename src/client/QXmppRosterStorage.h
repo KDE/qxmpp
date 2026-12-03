@@ -18,6 +18,7 @@ class QXmppTask;
 /*!
     \class QXmppRosterStorage
     \inmodule QXmpp
+    \inheaderfile QXmppRosterStorage.h
     \brief Storage backend used by QXmppRosterManager to cache the roster between
     sessions (\rfcsection{6121}{2.6}, Roster Versioning).
 
@@ -55,6 +56,7 @@ public:
     /*!
         \struct QXmppRosterStorage::RosterCache
         \inmodule QXmpp
+        \inheaderfile QXmppRosterStorage.h
         \brief Snapshot of the persisted roster: server version + items.
     */
     struct RosterCache {

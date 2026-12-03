@@ -13,6 +13,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppColorGeneration
     \inmodule QXmpp
+    \inheaderfile QXmppColorGeneration.h
 
     \brief Generates colors from strings as defined in \xep{0392}{Consistent Color Generation}.
 

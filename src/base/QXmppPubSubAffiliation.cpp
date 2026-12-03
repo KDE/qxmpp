@@ -18,6 +18,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppPubSubAffiliation
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubAffiliation.h
 
     This class represents an affiliation of a user with a PubSub node as defined
     in \xep{0060}{Publish-Subscribe}.

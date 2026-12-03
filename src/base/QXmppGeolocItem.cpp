@@ -29,6 +29,7 @@ public:
 /*!
     \class QXmppGeolocItem
     \inmodule QXmpp
+    \inheaderfile QXmppGeolocItem.h
 
     This class represents a PubSub item for \xep{0080}{User Location}.
 

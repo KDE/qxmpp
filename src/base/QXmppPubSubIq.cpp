@@ -21,6 +21,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppPubSubIq
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubIq.h
 
     The QXmppPubSubIq class represents an IQ used for the publish-subscribe
     mechanisms defined by \xep{0060}{Publish-Subscribe}.

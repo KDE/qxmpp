@@ -12,6 +12,7 @@ class QXmppVersionManagerPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppVersionManager.h
 
     \brief The QXmppVersionManager class makes it possible to request for
     the software version of an entity as defined by \xep{0092}{Software Version}.

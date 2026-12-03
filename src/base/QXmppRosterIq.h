@@ -23,6 +23,7 @@ class QXmppRosterIqPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppRosterIq.h
 
     \brief The QXmppRosterIq class represents a roster IQ.
 
@@ -35,6 +36,7 @@ public:
 
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppRosterIq.h
 
         \brief The QXmppRosterIq::Item class represents a roster entry.
     */

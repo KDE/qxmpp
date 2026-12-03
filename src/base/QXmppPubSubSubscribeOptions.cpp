@@ -72,6 +72,7 @@ public:
 /*!
     \class QXmppPubSubSubscribeOptions
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubSubscribeOptions.h
 
     \brief The QXmppPubSubSubscribeOptions class represents the options of a PubSub
     subscription as defined by \xep{0060}{Publish-Subscribe}.

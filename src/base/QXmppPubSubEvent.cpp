@@ -18,6 +18,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppPubSubEventBase
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubEvent.h
 
     The QXmppPubSubEventBase class is an abstract class used for parsing of
     generic PubSub event notifications as defined by \xep{0060}{Publish-
@@ -32,6 +33,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppPubSubEvent
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubEvent.h
 
     \brief The QXmppPubSubEvent class represents a PubSub event notification as
     defined by \xep{0060}{Publish-Subscribe}.

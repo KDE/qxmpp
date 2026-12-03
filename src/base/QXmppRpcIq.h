@@ -19,6 +19,7 @@ public:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppRpcIq.h
 
     \brief The QXmppRpcResponseIq class represents an IQ used to carry
     an RPC response as specified by \xep{0009}{Jabber-RPC}.
@@ -54,6 +55,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppRpcIq.h
 
     \brief The QXmppRpcInvokeIq class represents an IQ used to carry
     an RPC invocation as specified by \xep{0009}{Jabber-RPC}.

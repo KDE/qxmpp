@@ -24,6 +24,7 @@ class QXmppUploadRequestManagerPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppUploadRequestManager.h
 
     \brief QXmppUploadService represents an HTTP File Upload service.
 
@@ -53,6 +54,7 @@ private:
 /*!
     \class QXmppUploadRequestManager
     \inmodule QXmpp
+    \inheaderfile QXmppUploadRequestManager.h
 
     \brief The QXmppUploadRequestManager implements the core of \xep{0363}{HTTP File Upload}.
 

@@ -180,6 +180,7 @@ static void serializeMixData(const MixData &d, QXmlStreamWriter &writer)
 /*!
     \class QXmppMixManager
     \inmodule QXmpp
+    \inheaderfile QXmppMixManager.h
 
     This class manages group chat communication as specified in the following XEPs:
     \list
@@ -350,6 +351,7 @@ static void serializeMixData(const MixData &d, QXmlStreamWriter &writer)
 /*!
     \struct QXmppMixManager::Service
     \inmodule QXmpp
+    \inheaderfile QXmppMixManager.h
 
     Service providing MIX channels and corresponding nodes.
 */
@@ -382,6 +384,7 @@ bool QXmppMixManager::Service::operator==(const Service &other) const
 /*!
     \struct QXmppMixManager::Subscription
     \inmodule QXmpp
+    \inheaderfile QXmppMixManager.h
 
     Subscription to nodes of a MIX channel.
 */
@@ -401,6 +404,7 @@ bool QXmppMixManager::Service::operator==(const Service &other) const
 /*!
     \struct QXmppMixManager::Participation
     \inmodule QXmpp
+    \inheaderfile QXmppMixManager.h
 
     Participation in a channel.
 */

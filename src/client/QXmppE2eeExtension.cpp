@@ -7,6 +7,7 @@
 /*!
     \class QXmppE2eeExtension
     \inmodule QXmpp
+    \inheaderfile QXmppE2eeExtension.h
 
     Abstract client extension for end-to-end-encryption protocols.
 
@@ -16,6 +17,7 @@
 /*!
     \struct QXmppE2eeExtension::NotEncrypted
     \inmodule QXmpp
+    \inheaderfile QXmppE2eeExtension.h
 
     Indicates that the input was not encrypted and so nothing could be decrypted.
 */

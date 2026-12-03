@@ -20,6 +20,7 @@ using namespace QXmpp::Private;
 /*!
     \struct QXmpp::Mam::QueryRequest
     \inmodule QXmpp
+    \inheaderfile QXmppMamIq.h
 
     \brief IQ payload of an archive query (\xep{0313}{Message Archive Management}).
 
@@ -70,6 +71,7 @@ using namespace QXmpp::Private;
 /*!
     \struct QXmpp::Mam::QueryResult
     \inmodule QXmpp
+    \inheaderfile QXmppMamIq.h
 
     \brief IQ payload of the response to an archive query (\xep{0313}{Message Archive Management}).
 
@@ -158,6 +160,7 @@ void Mam::QueryResult::toXml(QXmlStreamWriter *writer) const
 /*!
     \struct QXmpp::Mam::ArchiveEntry
     \inmodule QXmpp
+    \inheaderfile QXmppMamIq.h
 
     \brief First or last message of an archive, see QXmpp::Mam::ArchiveMetadata.
 
@@ -179,6 +182,7 @@ void Mam::QueryResult::toXml(QXmlStreamWriter *writer) const
 /*!
     \struct QXmpp::Mam::ArchiveMetadata
     \inmodule QXmpp
+    \inheaderfile QXmppMamIq.h
 
     \brief IQ payload with the metadata of an archive (\xep{0313}{Message Archive Management}).
 
@@ -266,6 +270,7 @@ public:
 /*!
     \class QXmppMamQueryIq
     \inmodule QXmpp
+    \inheaderfile QXmppMamIq.h
 
     The QXmppMamQueryIq class represents the query IQ for \xep{0313}{Message
     Archive Management}.
@@ -385,6 +390,7 @@ public:
 /*!
     \class QXmppMamResultIq
     \inmodule QXmpp
+    \inheaderfile QXmppMamIq.h
 
     The QXmppMamResultIq class represents the result IQ for \xep{0313}{Message
     Archive Management}.

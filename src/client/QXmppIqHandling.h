@@ -30,6 +30,7 @@ namespace QXmpp::Iq {
 /*!
     \class QXmpp::Iq::Context
     \inmodule QXmpp
+    \inheaderfile QXmppIqHandling.h
 
     Information about an incoming IQ request besides its payload.
 
@@ -65,6 +66,7 @@ private:
 /*!
     \class QXmpp::Iq::Reply
     \inmodule QXmpp
+    \inheaderfile QXmppIqHandling.h
 
     Reply to an incoming IQ request: a result with an optional payload or an error.
 
@@ -222,6 +224,7 @@ namespace QXmpp::Iq {
 /*!
     \struct QXmpp::Iq::Received
     \inmodule QXmpp
+    \inheaderfile QXmppIqHandling.h
 
     Hook for incoming IQ requests of the type \c IqT, e.g. \c {QXmpp::Iq::Get<Payload>}. The
     handler is only called for requests of this type with the tag name and namespace of

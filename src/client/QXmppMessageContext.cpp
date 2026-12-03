@@ -64,6 +64,7 @@ namespace QXmpp::Messages {
 /*!
     \class QXmpp::Messages::EncryptionSelection
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     Input and result of the SelectEncryption hook.
 
@@ -78,6 +79,7 @@ namespace QXmpp::Messages {
 /*!
     \class QXmpp::Messages::OutgoingMessage
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     State of an outgoing message in the Prepare, ResolveRecipients and ConfirmDelivery hooks.
 
@@ -104,6 +106,7 @@ namespace QXmpp::Messages {
 /*!
     \class QXmpp::Messages::Sent
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     Result of a message sent via QXmppClient::sendMessage(): the state of its delivery and how
     it has been processed by the pipeline.
@@ -130,6 +133,7 @@ namespace QXmpp::Messages {
 /*!
     \struct QXmpp::Messages::Confirmation
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     Confirmation of the delivery of a message by a handler of QXmpp::Messages::ConfirmDelivery.
 
@@ -146,6 +150,7 @@ namespace QXmpp::Messages {
 /*!
     \struct QXmpp::Messages::SelectEncryption
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     Asynchronous hook selecting the end-to-end encryption of an outgoing message.
 
@@ -173,6 +178,7 @@ namespace QXmpp::Messages {
 /*!
     \struct QXmpp::Messages::Prepare
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     Hook run synchronously for each outgoing message after the encryption has been selected.
     Handlers can modify the message. Handlers returning QXmpp::HookResult::Stop cancel sending,
@@ -183,6 +189,7 @@ namespace QXmpp::Messages {
 /*!
     \struct QXmpp::Messages::ConfirmDelivery
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     Asynchronous hook run for each outgoing message right after it has been written to the
     stream, also before the server has acknowledged it, as a confirmation may arrive earlier.
@@ -200,6 +207,7 @@ namespace QXmpp::Messages {
 /*!
     \struct QXmpp::Messages::ResolveRecipients
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     Asynchronous hook run for each outgoing message that is encrypted. The recipients are
     QXmppSendStanzaParams::encryptionJids() or else the bare JID of the addressee. Handlers can
@@ -216,6 +224,7 @@ namespace QXmpp::Messages {
 /*!
     \class QXmpp::Messages::BodyOnlyMessage
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     Input and result of the PrepareBodyOnly hook.
 
@@ -254,6 +263,7 @@ void BodyOnlyMessage::allowLowRiskElements()
 /*!
     \struct QXmpp::Messages::PrepareBodyOnly
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     Hook run synchronously when an outgoing message is encrypted for recipients of an encryption
     protecting only the body (QXmpp::E2ee::ContentEncryption::BodyOnly, e.g. OMEMO 0), at most
@@ -294,6 +304,7 @@ void BodyOnlyMessage::allowLowRiskElements()
 /*!
     \class QXmpp::Messages::ArchiveInfo
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     Attachment of messages retrieved from an archive (\xep{0313}{Message Archive Management}),
     see Context::attachment().
@@ -308,6 +319,7 @@ void BodyOnlyMessage::allowLowRiskElements()
 /*!
     \struct QXmpp::Messages::ResolveSender
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     Asynchronous hook run for each incoming message before it is decrypted. MUC sets the real
     sender here. Handlers returning QXmpp::HookResult::Stop drop the message.
@@ -321,6 +333,7 @@ void BodyOnlyMessage::allowLowRiskElements()
 /*!
     \struct QXmpp::Messages::Received
     \inmodule QXmpp
+    \inheaderfile QXmppMessages.h
 
     Hook run for each incoming message after the decryption. Handlers returning
     QXmpp::HookResult::Stop consume the message, it is then not delivered via
@@ -348,6 +361,7 @@ void BodyOnlyMessage::allowLowRiskElements()
 /*!
     \class QXmpp::Messages::Context
     \inmodule QXmpp
+    \inheaderfile QXmppMessageContext.h
 
     State of an incoming message while it is processed.
 

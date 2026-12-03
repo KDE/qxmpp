@@ -164,6 +164,7 @@ namespace QXmpp::Iq {
 /*!
     \struct QXmpp::Iq::Stanza
     \inmodule QXmpp
+    \inheaderfile QXmppIqStanza.h
 
     \brief An IQ stanza of type \c T with a typed payload.
 
@@ -325,6 +326,7 @@ struct Stanza<Type::Error, Payload> {
 /*!
     \struct QXmpp::Iq::DefaultResponse
     \inmodule QXmpp
+    \inheaderfile QXmppIqStanza.h
 
     \brief Selects the response payload of QXmpp::Iq::ResponseTraits when sending an IQ request.
 
@@ -337,6 +339,7 @@ struct DefaultResponse { };
 /*!
     \struct QXmpp::Iq::ResponseTraits
     \inmodule QXmpp
+    \inheaderfile QXmppIqStanza.h
 
     \brief Defines the payload of the response to the IQ request \c Request.
 

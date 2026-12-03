@@ -6,6 +6,7 @@
 /*!
     \class QXmppOmemoStorage
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoStorage.h
 
     \brief The QXmppOmemoStorage class stores data used by
     \xep{0384}{OMEMO Encryption}.
@@ -86,6 +87,7 @@
 /*!
     \class QXmpp::OmemoStorage
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoStorage.h
 
     \brief The OmemoStorage class stores the data of the \xep{0384}{OMEMO Encryption} manager for all
     supported versions.

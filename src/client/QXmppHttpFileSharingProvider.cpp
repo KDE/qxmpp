@@ -23,6 +23,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppHttpFileSharingProvider
     \inmodule QXmpp
+    \inheaderfile QXmppHttpFileSharingProvider.h
 
     A file sharing provider that uses HTTP File Upload to upload and download files.
 

@@ -50,6 +50,7 @@ public:
 /*!
     \class QXmppPubSubMetadata
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubMetadata.h
 
     \brief The QXmppPubSubMetadata class represents the metadata of a PubSub node as defined by
     \xep{0060}{Publish-Subscribe}.

@@ -32,6 +32,7 @@ namespace QXmpp::Xml {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppXmlElement.h
 
     \brief A single XML attribute (name-value pair).
 
@@ -46,6 +47,7 @@ struct QXMPP_EXPORT Attribute {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppXmlElement.h
 
     \brief A generic, recursive representation of an XML element.
 

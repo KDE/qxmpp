@@ -52,6 +52,7 @@ public:
 /*!
     \class QXmppHttpUploadService
     \inmodule QXmpp
+    \inheaderfile QXmppHttpUploadManager.h
 
     \brief QXmppHttpUploadService represents an HTTP File Upload service.
 
@@ -173,6 +174,7 @@ private:
 /*!
     \class QXmppHttpUpload
     \inmodule QXmpp
+    \inheaderfile QXmppHttpUploadManager.h
 
     Object that represents an ongoing or finished upload.
 
@@ -215,6 +217,7 @@ QXmppHttpUpload::~QXmppHttpUpload() = default;
 /*!
     \class QXmppHttpUploadManager
     \inmodule QXmpp
+    \inheaderfile QXmppHttpUploadManager.h
     \ingroup qxmpp-managers
 
     The upload manager allows to upload a file to a server via \xep{0363}{HTTP File Upload}.

@@ -171,6 +171,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppDiscoveryManager.h
 
     \brief The QXmppDiscoveryManager class makes it possible to discover information
     about XMPP entities as defined by \xep{0030}{Service Discovery}.

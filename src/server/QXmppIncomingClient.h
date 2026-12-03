@@ -21,6 +21,7 @@ struct StreamOpen;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppIncomingClient.h
 
     \brief The QXmppIncomingClient class represents an incoming XMPP stream
     from an XMPP client.

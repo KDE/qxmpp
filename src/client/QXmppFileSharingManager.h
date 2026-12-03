@@ -127,6 +127,7 @@ class QXMPP_EXPORT QXmppFileSharingManager : public QXmppClientExtension
 public:
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppFileSharingManager.h
         \brief Thumbnail image provided by the metadata generator.
     */
     struct MetadataThumbnail {
@@ -138,6 +139,7 @@ public:
 
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppFileSharingManager.h
         \brief Result produced by the metadata generator for a file to be shared.
     */
     struct MetadataGeneratorResult {

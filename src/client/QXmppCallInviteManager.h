@@ -22,16 +22,19 @@ class QXMPP_EXPORT QXmppCallInvite : public QObject
 public:
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppCallInviteManager.h
         \brief Indicates that the call invite was rejected by the remote party.
     */
     struct Rejected { };
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppCallInviteManager.h
         \brief Indicates that the call invite was retracted by the initiator.
     */
     struct Retracted { };
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppCallInviteManager.h
         \brief Indicates that a participant has left the call.
     */
     struct Left { };

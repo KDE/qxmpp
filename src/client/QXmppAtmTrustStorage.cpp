@@ -5,6 +5,7 @@
 /*!
     \class QXmppAtmTrustStorage
     \inmodule QXmpp
+    \inheaderfile QXmppAtmTrustStorage.h
 
     \brief The QXmppAtmTrustStorage class stores trust data for
     \xep{0450}{Automatic Trust Management (ATM)}.

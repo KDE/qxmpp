@@ -96,6 +96,7 @@ struct QXmppBlockingManagerPrivate {
 /*!
     \class QXmppBlockingManager
     \inmodule QXmpp
+    \inheaderfile QXmppBlockingManager.h
 
     \brief Uses \xep{0191}{Blocking Command} to manage blocked accounts and services.
 
@@ -426,6 +427,7 @@ void QXmppBlockingManager::onSessionEnded()
 /*!
     \class QXmppBlocklist
     \inmodule QXmpp
+    \inheaderfile QXmppBlockingManager.h
 
     \brief List of blocked entries according to \xep{0191}{Blocking Command} with helper functions
     to check the blocking state of JIDs.

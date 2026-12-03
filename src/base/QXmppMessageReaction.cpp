@@ -25,6 +25,7 @@ public:
 /*!
     \class QXmppMessageReaction
     \inmodule QXmpp
+    \inheaderfile QXmppMessageReaction.h
 
     \brief The QXmppMessageReaction class represents a reaction to a message in the form of emojis
     as specified by \xep{0444}{Message Reactions}.

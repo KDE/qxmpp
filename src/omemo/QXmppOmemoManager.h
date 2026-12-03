@@ -91,6 +91,7 @@ public:
     /*!
         \struct QXmppOmemoManager::DevicesResult
         \inmodule QXmpp
+        \inheaderfile QXmppOmemoManager.h
         \brief Result of a per-JID OMEMO device list operation.
     */
     struct DevicesResult {

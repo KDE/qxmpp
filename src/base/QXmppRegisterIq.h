@@ -14,6 +14,7 @@ class QXmppRegisterIqPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppRegisterIq.h
 
     \brief The QXmppRegisterIq class represents a registration IQ
     as defined by \xep{0077}{In-Band Registration}.

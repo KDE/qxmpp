@@ -17,6 +17,7 @@ public:
     /*!
         \struct QXmppColorGeneration::Rgb
         \inmodule QXmpp
+        \inheaderfile QXmppColorGeneration.h
         \brief An RGB color generated from a string as specified in \xep{0392}{Consistent Color Generation}.
     */
     struct QXMPP_EXPORT Rgb {

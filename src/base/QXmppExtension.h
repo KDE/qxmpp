@@ -9,6 +9,7 @@
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppExtension.h
 
     \brief The QXmppExtension class is the base class for XEP implementation classes.
 */

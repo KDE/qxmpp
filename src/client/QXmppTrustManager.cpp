@@ -16,6 +16,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppTrustManager
     \inmodule QXmpp
+    \inheaderfile QXmppTrustManager.h
 
     \brief The QXmppTrustManager manages end-to-end encryption trust decisions.
 

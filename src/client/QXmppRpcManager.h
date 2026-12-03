@@ -22,6 +22,7 @@ QT_WARNING_DISABLE_DEPRECATED
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppRpcManager.h
 
     \brief The QXmppRpcManager class make it possible to invoke remote methods
     and to expose local interfaces for remote procedure calls, as specified by

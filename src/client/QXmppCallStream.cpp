@@ -463,6 +463,7 @@ void QXmppCallStreamPrivate::onPeerCertificateReceived(GCharPtr pem)
 /*!
     \class QXmppCallStream
     \inmodule QXmpp
+    \inheaderfile QXmppCallStream.h
 
     The QXmppCallStream class represents an RTP stream in a VoIP call.
 

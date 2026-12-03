@@ -11,6 +11,7 @@ class QXmppMessage;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppCarbonManager.h
 
     \brief The QXmppCarbonManager class handles message carbons
     as described in \xep{0280}{Message Carbons}.

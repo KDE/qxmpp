@@ -17,6 +17,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppMucRoomInfo
     \inmodule QXmpp
+    \inheaderfile QXmppMucForms.h
 
     \c {muc#roominfo} form as defined in \xep{0045}{Multi-User Chat}.
 
@@ -306,6 +307,7 @@ bool QXmppMucRoomInfo::operator==(const QXmppMucRoomInfo &other) const
 
     \class QXmppMucVoiceRequest
     \inmodule QXmpp
+    \inheaderfile QXmppMucForms.h
 
     \brief Represents a voice request data form (muc#request) for moderated rooms.
 
@@ -464,6 +466,7 @@ void QXmppMucVoiceRequest::setRequestAllow(std::optional<bool> allow)
 
     \class QXmppMucRoomConfig
     \inmodule QXmpp
+    \inheaderfile QXmppMucForms.h
 
     \brief Represents the \c muc#roomconfig data form for configuring a MUC room.
 

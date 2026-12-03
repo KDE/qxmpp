@@ -24,6 +24,7 @@ struct Credentials;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppConfiguration.h
 
     \brief The QXmppConfiguration class holds configuration options.
 

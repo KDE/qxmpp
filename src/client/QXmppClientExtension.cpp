@@ -80,6 +80,7 @@ bool QXmppClientExtension::handleStanza(const QDomElement &, const std::optional
 /*!
     \struct QXmpp::Connection::StanzaReceived
     \inmodule QXmpp
+    \inheaderfile QXmppClientExtension.h
 
     Hook run for each incoming stanza that is not handled by the stream itself, e.g. IQs,
     presences and messages. Decrypted IQ requests are passed with their \c e2eeMetadata, it is
@@ -100,6 +101,7 @@ bool QXmppClientExtension::handleStanza(const QDomElement &, const std::optional
 /*!
     \struct QXmpp::Connection::SessionStarted
     \inmodule QXmpp
+    \inheaderfile QXmppClientExtension.h
 
     Hook run when a new session has been established, before QXmppClient::connected() is
     emitted.
@@ -115,6 +117,7 @@ bool QXmppClientExtension::handleStanza(const QDomElement &, const std::optional
 /*!
     \struct QXmpp::Connection::SessionEnded
     \inmodule QXmpp
+    \inheaderfile QXmppClientExtension.h
 
     Hook run once when the session has ended and its state on the server (e.g. presence
     subscriptions of the session, joined rooms or pending IQ requests) is lost.

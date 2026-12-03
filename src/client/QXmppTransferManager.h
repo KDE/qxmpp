@@ -26,6 +26,7 @@ class QXmppTransferManagerPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppTransferManager.h
 
     \brief The QXmppTransferFileInfo class holds metadata about a file being transferred.
 
@@ -67,6 +68,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppTransferManager.h
 
     \brief The QXmppTransferJob class represents a single file transfer job,
     as defined by \xep{0096}{SI File Transfer}.
@@ -261,6 +263,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppTransferManager.h
 
     \brief The QXmppTransferManager class provides support for sending and receiving files,
     as defined by \xep{0096}{SI File Transfer}.

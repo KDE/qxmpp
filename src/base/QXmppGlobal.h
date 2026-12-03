@@ -198,6 +198,7 @@ enum Cipher {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppGlobal.h
 
     \brief An empty struct indicating success in results.
 
@@ -207,6 +208,7 @@ struct Success { };
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppGlobal.h
 
     \brief Unit struct used to indicate that a process has been cancelled.
 
@@ -216,6 +218,7 @@ struct Cancelled { };
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppGlobal.h
 
     \brief Unit struct indicating a client-side timeout (or keep-alive) error.
 

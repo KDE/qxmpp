@@ -28,6 +28,7 @@ public:
 /*!
     \class QXmppMixInvitation
     \inmodule QXmpp
+    \inheaderfile QXmppMixInvitation.h
 
     \brief The QXmppMixInvitation class is used to invite a user to a
     \xep{0369}{Mediated Information eXchange (MIX)} channel as defined by

@@ -25,6 +25,7 @@ public:
 /*!
     \class QXmppOutOfBandUrl
     \inmodule QXmpp
+    \inheaderfile QXmppOutOfBandUrl.h
 
     A URL and a description of its contents, from \xep{0066}{Out of Band Data}
 

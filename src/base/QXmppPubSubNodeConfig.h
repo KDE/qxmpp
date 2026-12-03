@@ -17,6 +17,7 @@ class QXMPP_EXPORT QXmppPubSubNodeConfig : public QXmppExtensibleDataFormBase
 public:
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppPubSubNodeConfig.h
 
         Sentinel type indicating that no item limit has been set.
 
@@ -26,6 +27,7 @@ public:
 
     /*!
         \inmodule QXmpp
+        \inheaderfile QXmppPubSubNodeConfig.h
 
         Sentinel type indicating that the item limit is set to the maximum
         value supported by the service.

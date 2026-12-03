@@ -27,6 +27,7 @@ namespace QXmpp::Xml {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppXmlExtensions.h
 
     \brief A type-safe, ordered container for XML extension elements.
 

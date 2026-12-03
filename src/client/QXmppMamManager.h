@@ -58,6 +58,7 @@ struct MessageReceived {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppMamManager.h
 
     \brief The QXmppMamManager class makes it possible to access message
     archives as defined by \xep{0313}{Message Archive Management}.

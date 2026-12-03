@@ -13,6 +13,7 @@
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppBookmarkSet.h
 
     \brief The QXmppBookmarkConference class represents a bookmark for a conference room,
     as defined by \xep{0048}{Bookmarks}.
@@ -47,6 +48,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppBookmarkSet.h
 
     \brief The QXmppBookmarkUrl class represents a bookmark for a web page,
     as defined by \xep{0048}{Bookmarks}.
@@ -71,6 +73,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppBookmarkSet.h
 
     \brief The QXmppbookmarkSets class represents a set of bookmarks, as defined
     by \xep{0048}{Bookmarks}.

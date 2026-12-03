@@ -48,6 +48,7 @@ public:
 /*!
     \class QXmppOmemoOwnDevice
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoManager.h
 
     \brief The QXmppOmemoOwnDevice class represents the \xep{0384}{OMEMO Encryption} device of this
     client instance.
@@ -120,6 +121,7 @@ public:
 /*!
     \class QXmppOmemoDevice
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoManager.h
 
     \brief The QXmppOmemoDevice class represents a \xep{0384}{OMEMO Encryption} device.
 
@@ -214,6 +216,7 @@ void QXmppOmemoDevice::setTrustLevel(TrustLevel trustLevel)
 /*!
     \class QXmppOmemoManager
     \inmodule QXmpp
+    \inheaderfile QXmppOmemoManager.h
 
     The QXmppOmemoManager class manages OMEMO encryption as defined in \xep{0384}{OMEMO Encryption}.
 

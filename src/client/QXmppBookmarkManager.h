@@ -14,6 +14,7 @@ class QXmppBookmarkSet;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppBookmarkManager.h
     \ingroup qxmpp-managers
 
     \brief The QXmppBookmarkManager class allows you to store and retrieve

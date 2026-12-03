@@ -19,6 +19,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppTrustMessageElement
     \inmodule QXmpp
+    \inheaderfile QXmppTrustMessageElement.h
 
     \brief The QXmppTrustMessageElement class represents a trust message element
     as defined by \xep{0434}{Trust Messages (TM)}.
@@ -139,6 +140,7 @@ bool QXmppTrustMessageElement::isTrustMessageElement(const QDomElement &element)
 /*!
     \class QXmppTrustMessageKeyOwner
     \inmodule QXmpp
+    \inheaderfile QXmppTrustMessageKeyOwner.h
 
     \brief The QXmppTrustMessageKeyOwner class represents a key owner of the
     trust message as defined by \xep{0434}{Trust Messages (TM)}.

@@ -12,6 +12,7 @@
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppResultSet.h
 
     \brief The QXmppResultSetQuery class represents a set element in a query
     as defined by \xep{0059}{Result Set Management}.
@@ -47,6 +48,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppResultSet.h
 
     \brief The QXmppResultSetReply class represents a set element in a reply
     as defined by \xep{0059}{Result Set Management}.

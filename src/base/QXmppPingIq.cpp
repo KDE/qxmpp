@@ -18,6 +18,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppPingIq
     \inmodule QXmpp
+    \inheaderfile QXmppPingIq.h
 
     QXmppPingIq represents a Ping IQ as defined by \xep{0199}{XMPP Ping}.
 

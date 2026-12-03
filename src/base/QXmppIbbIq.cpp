@@ -19,6 +19,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppIbbOpenIq
     \inmodule QXmpp
+    \inheaderfile QXmppIbbIq.h
 
     The QXmppIbbOpenIq represents an IBB open request as defined by \xep{0047}{In-Band Bytestreams}.
 
@@ -88,6 +89,7 @@ void QXmppIbbOpenIq::toXmlElementFromChild(QXmlStreamWriter *writer) const
 /*!
     \class QXmppIbbCloseIq
     \inmodule QXmpp
+    \inheaderfile QXmppIbbIq.h
 
     The QXmppIbbCloseIq represents an IBB close request as defined by \xep{0047}{In-Band Bytestreams}.
 
@@ -132,6 +134,7 @@ void QXmppIbbCloseIq::toXmlElementFromChild(QXmlStreamWriter *writer) const
 /*!
     \class QXmppIbbDataIq
     \inmodule QXmpp
+    \inheaderfile QXmppIbbIq.h
 
     The QXmppIbbDataIq represents an IBB data request as defined by \xep{0047}{In-Band Bytestreams}.
 

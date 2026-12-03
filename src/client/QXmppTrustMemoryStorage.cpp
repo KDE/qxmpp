@@ -14,6 +14,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppTrustMemoryStorage
     \inmodule QXmpp
+    \inheaderfile QXmppTrustMemoryStorage.h
 
     \brief The QXmppTrustMemoryStorage class stores trust data for end-to-end
     encryption in the memory.

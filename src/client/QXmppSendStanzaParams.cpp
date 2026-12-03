@@ -11,6 +11,7 @@ using namespace QXmpp;
 /*!
     \class QXmppSendStanzaParams
     \inmodule QXmpp
+    \inheaderfile QXmppSendStanzaParams.h
 
     Contains additional parameters for sending stanzas.
 

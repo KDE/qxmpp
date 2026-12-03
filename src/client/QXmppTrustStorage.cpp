@@ -5,6 +5,7 @@
 /*!
     \class QXmppTrustStorage
     \inmodule QXmpp
+    \inheaderfile QXmppTrustStorage.h
 
     \brief The QXmppTrustStorage class stores end-to-end encryption trust data.
 

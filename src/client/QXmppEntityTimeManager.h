@@ -17,6 +17,7 @@ struct QXmppError;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppEntityTimeManager.h
 
     \brief The QXmppEntityTimeManager class provided the functionality to get
     the local time of an entity as defined by \xep{0202}{Entity Time}.

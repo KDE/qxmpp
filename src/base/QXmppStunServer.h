@@ -13,6 +13,7 @@ namespace QXmpp {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppStunServer.h
 
     \brief STUN server address.
 

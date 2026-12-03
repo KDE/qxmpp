@@ -11,6 +11,7 @@ namespace QXmpp {
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppBindError.h
     \brief Indicates a resource binding error.
 
     \since QXmpp 1.7

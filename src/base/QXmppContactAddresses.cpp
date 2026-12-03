@@ -21,6 +21,7 @@ struct QXmppContactAddressesPrivate : QSharedData {
 /*!
     \class QXmppContactAddresses
     \inmodule QXmpp
+    \inheaderfile QXmppContactAddresses.h
 
     Data form used in service discovery information for publishing service contact addresses. See
     \xep{0157}{Contact Addresses for XMPP Services} for details.

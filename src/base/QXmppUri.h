@@ -144,6 +144,7 @@ struct CustomQuery {
 /*!
     \class QXmppUri
     \inmodule QXmpp
+    \inheaderfile QXmppUri.h
     \brief Represents an XMPP URI as defined in \xep{0147}{XMPP URI Scheme Query Components}.
 
     This class represents an XMPP URI as specified by \rfc{5122} -  Internationalized Resource

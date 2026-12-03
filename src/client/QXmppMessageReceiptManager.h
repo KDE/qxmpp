@@ -15,6 +15,7 @@ class Context;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppMessageReceiptManager.h
 
     \brief The QXmppMessageReceiptManager class makes it possible to
     send and receive message delivery receipts as defined in

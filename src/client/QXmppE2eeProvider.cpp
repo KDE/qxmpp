@@ -28,6 +28,7 @@ void EncryptIqRequest::writeContent(QXmlStreamWriter *writer) const
 /*!
     \class QXmpp::E2ee::Providers
     \inmodule QXmpp
+    \inheaderfile QXmppE2eeProvider.h
 
     Registry of the end-to-end encryption providers of a client, one per encryption.
 

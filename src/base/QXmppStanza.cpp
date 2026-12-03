@@ -529,6 +529,7 @@ void StanzaErrorWriter::write(QXmlStreamWriter *writer, const QXmppStanza::Error
 /*!
     \class QXmppE2eeMetadata
     \inmodule QXmpp
+    \inheaderfile QXmppE2eeMetadata.h
 
     \brief The QXmppE2eeMetadata class contains data used for end-to-end
     encryption purposes.

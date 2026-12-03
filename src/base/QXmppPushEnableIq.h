@@ -14,6 +14,7 @@ class QXmppDataForm;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppPushEnableIq.h
 
     \brief This class represents an IQ to enable or disablepush notifications
     on the user server.

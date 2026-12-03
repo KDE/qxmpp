@@ -45,6 +45,7 @@ QXMPP_PRIVATE_DEFINE_RULE_OF_SIX(QXmppEncryptedFileSource)
 /*!
     \class QXmppEncryptedFileSource
     \inmodule QXmpp
+    \inheaderfile QXmppEncryptedFileSource.h
 
     \brief Represents an encrypted file source for file sharing.
 

@@ -14,6 +14,7 @@ class QXmppRosterMemoryStoragePrivate;
 /*!
     \class QXmppRosterMemoryStorage
     \inmodule QXmpp
+    \inheaderfile QXmppRosterMemoryStorage.h
     \brief In-memory default implementation of QXmppRosterStorage.
 
     Used internally by QXmppRosterManager when no external storage has been

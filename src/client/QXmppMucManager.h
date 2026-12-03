@@ -18,6 +18,7 @@ class QXmppMucRoomPrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppMucManager.h
 
     \brief The QXmppMucManager class makes it possible to interact with
     multi-user chat rooms as defined by \xep{0045}{Multi-User Chat}.
@@ -84,6 +85,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppMucManager.h
 
     \brief The QXmppMucRoom class represents a multi-user chat room
     as defined by \xep{0045}{Multi-User Chat}.

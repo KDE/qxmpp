@@ -10,6 +10,7 @@
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppMucIq.h
 
     \brief The QXmppMucItem class represents a chat room "item".
 
@@ -92,6 +93,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppMucIq.h
 
     \brief The QXmppMucAdminIq class represents a chat room administration IQ
     as defined by \xep{0045}{Multi-User Chat}.
@@ -118,6 +120,7 @@ private:
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppMucIq.h
 
     \brief The QXmppMucOwnerIq class represents a chat room configuration IQ as
     defined by \xep{0045}{Multi-User Chat}.

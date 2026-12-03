@@ -19,6 +19,7 @@ class QXmppExternalServicePrivate;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppExternalService.h
 
     \brief The QXmppExternalService class represents an external service as
     defined by \xep{0215}{External Service Discovery}.

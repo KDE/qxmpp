@@ -13,6 +13,7 @@
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppArchiveManager.h
 
     \brief The QXmppArchiveManager class makes it possible to access message
     archives as defined by \xep{0136}{Message Archiving}.

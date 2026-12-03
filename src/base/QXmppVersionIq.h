@@ -9,6 +9,7 @@
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppVersionIq.h
 
     \brief The QXmppVersionIq class represents an IQ for conveying a software
     version as defined by \xep{0092}{Software Version}.

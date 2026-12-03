@@ -39,6 +39,7 @@ QXmppTuneItemPrivate::QXmppTuneItemPrivate()
 /*!
     \class QXmppTuneItem
     \inmodule QXmpp
+    \inheaderfile QXmppUserTuneItem.h
 
     This class represents a PubSub item for \xep{0118}{User Tune}.
 

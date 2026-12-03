@@ -121,6 +121,7 @@ using EmptyResult = std::variant<Success, QXmppError>;
 /*!
     \struct QXmppPepBookmarkManager::BookmarkChange
     \inmodule QXmpp
+    \inheaderfile QXmppPepBookmarkManager.h
 
     Change of an existing bookmark as reported by bookmarksChanged().
 */

@@ -23,6 +23,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppDiscoItem
     \inmodule QXmpp
+    \inheaderfile QXmppDiscoveryIq.h
 
     Related entity that can be queried using \xep{0030}{Service Discovery}.
 
@@ -54,6 +55,7 @@ void QXmppDiscoItem::toXml(QXmlStreamWriter *writer) const
 /*!
     \class QXmppDiscoItems
     \inmodule QXmpp
+    \inheaderfile QXmppDiscoveryIq.h
 
     Items query request or result as defined in \xep{0030}{Service Discovery}.
 
@@ -73,6 +75,7 @@ void QXmppDiscoItems::toXml(QXmlStreamWriter *writer) const
 /*!
     \class QXmppDiscoIdentity
     \inmodule QXmpp
+    \inheaderfile QXmppDiscoveryIq.h
 
     Identity of an XMPP entity as defined in \xep{0030}{Service Discovery}.
 
@@ -107,6 +110,7 @@ void QXmppDiscoIdentity::toXml(QXmlStreamWriter *writer) const
 /*!
     \class QXmppDiscoInfo
     \inmodule QXmpp
+    \inheaderfile QXmppDiscoveryIq.h
 
     Info query request or result as defined in \xep{0030}{Service Discovery}.
 

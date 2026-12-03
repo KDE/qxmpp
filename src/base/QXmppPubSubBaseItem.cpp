@@ -32,6 +32,7 @@ QXmppPubSubBaseItemPrivate::QXmppPubSubBaseItemPrivate(const QString &id, const 
 /*!
     \class QXmppPubSubBaseItem
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubBaseItem.h
 
     The QXmppPubSubBaseItem class represents a publish-subscribe item as defined by
     \xep{0060}{Publish-Subscribe}.

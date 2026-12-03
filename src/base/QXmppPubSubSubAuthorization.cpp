@@ -15,6 +15,7 @@ const auto SUBID = u"pubsub#subid"_s;
 /*!
     \class QXmppPubSubSubAuthorization
     \inmodule QXmpp
+    \inheaderfile QXmppPubSubSubAuthorization.h
 
     This class represents a PubSub subscribe authorization data \a form.
 

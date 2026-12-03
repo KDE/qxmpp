@@ -2526,6 +2526,7 @@ struct QXmppFallbackPrivate : QSharedData {
 /*!
     \class QXmppFallback
     \inmodule QXmpp
+    \inheaderfile QXmppFallback.h
 
     Fallback marker for message stanzas as defined in \xep{0428}{Fallback Indication}.
 
@@ -2545,6 +2546,7 @@ struct QXmppFallbackPrivate : QSharedData {
 /*!
     \struct QXmppFallback::Range
     \inmodule QXmpp
+    \inheaderfile QXmppFallback.h
 
     A character range of a string, see \xep{0426}{Character counting in message bodies} for details.
 */
@@ -2552,6 +2554,7 @@ struct QXmppFallbackPrivate : QSharedData {
 /*!
     \struct QXmppFallback::Reference
     \inmodule QXmpp
+    \inheaderfile QXmppFallback.h
 
     A reference to a text in the message stanza.
 */

@@ -78,6 +78,7 @@ QXmppElementPrivate::~QXmppElementPrivate()
 /*!
     \class QXmppElement
     \inmodule QXmpp
+    \inheaderfile QXmppElement.h
 
     QXmppElement represents a raw XML element with possible children.
 */

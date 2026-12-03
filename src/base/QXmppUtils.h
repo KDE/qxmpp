@@ -22,6 +22,7 @@ class QString;
 
 /*!
     \inmodule QXmpp
+    \inheaderfile QXmppUtils.h
 
     \brief The QXmppUtils class contains static utility functions.
 */

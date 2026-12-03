@@ -21,6 +21,7 @@ using namespace QXmpp::Private;
 /*!
     \class QXmppHash
     \inmodule QXmpp
+    \inheaderfile QXmppHash.h
 
     Contains a hash value and its algorithm.
 
@@ -56,6 +57,7 @@ void QXmppHash::toXml(QXmlStreamWriter *writer) const
 /*!
     \class QXmppHashUsed
     \inmodule QXmpp
+    \inheaderfile QXmppHash.h
 
     Annotates the used hashing algorithm.
 

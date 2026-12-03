@@ -25,6 +25,7 @@ constexpr auto ENCRYPTION_DEFAULT_CIPHER = Aes256CbcPkcs7;
 /*!
     \class QXmppEncryptedFileSharingProvider
     \inmodule QXmpp
+    \inheaderfile QXmppEncryptedFileSharingProvider.h
 
     Encrypts or decrypts files on the fly when uploading or downloading.
 

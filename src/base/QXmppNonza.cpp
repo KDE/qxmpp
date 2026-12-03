@@ -7,6 +7,7 @@
 /*!
     \class QXmppNonza
     \inmodule QXmpp
+    \inheaderfile QXmppNonza.h
 
     Abstract class for content that can be parsed from DOM and serialized to
     XML.
