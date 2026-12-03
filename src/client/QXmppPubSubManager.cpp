@@ -50,7 +50,7 @@ using namespace QXmpp::Private;
     hooks().add<QXmpp::PubSub::EventReceived>(u"urn:xmpp:mix:nodes:info", this, &MyManager::handleEvent);
     \endcode
 
-    The handler gets the &lt;message/&gt; element, the JID of the PubSub service (the own bare JID
+    The handler gets the \c{<message/>} element, the JID of the PubSub service (the own bare JID
     if the 'from' attribute is empty) and the name of the node. It returns
     QXmpp::HookResult::Stop if it handled the event.
 
@@ -80,7 +80,7 @@ using namespace QXmpp::Private;
 
     Handles the PubSub event.
 
-    \a element is the QDomElement of the &lt;message/&gt; stanza.
+    \a element is the QDomElement of the \c{<message/>} stanza.
     \a pubSubService is the JID of the PubSub service (if the message's 'from'
     attribute is empty then the user's bare JID is used here since
     QXmpp 1.13). \a nodeName is the name of the PubSub node on the service.

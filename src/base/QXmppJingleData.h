@@ -343,7 +343,7 @@ public:
     /*!
         This enum is used to describe a reason's type.
 
-        \value AlternativeSession The party prefers to use an existing session with the peer rather than initiate a new session; the Jingle session ID of the alternative session SHOULD be provided as the XML character data of the &lt;sid/&gt; child.
+        \value AlternativeSession The party prefers to use an existing session with the peer rather than initiate a new session; the Jingle session ID of the alternative session SHOULD be provided as the XML character data of the \c{<sid/>} child.
         \value Busy The party is busy and cannot accept a session.
         \value Cancel The initiator wishes to formally cancel the session initiation request.
         \value ConnectivityError The action is related to connectivity problems.

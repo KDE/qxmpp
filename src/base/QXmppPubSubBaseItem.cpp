@@ -126,7 +126,7 @@ bool QXmppPubSubBaseItem::isItem(const QDomElement &element)
 }
 
 /*!
-    Parses the payload \a payloadElement of the item (the child element of the &lt;item/&gt;).
+    Parses the payload \a payloadElement of the item (the child element of the \c{<item/>}).
 
     This method needs to be overriden to perform the payload-specific parsing.
 */
@@ -135,7 +135,7 @@ void QXmppPubSubBaseItem::parsePayload(const QDomElement &)
 }
 
 /*!
-    Serializes the payload of the item (the child element of the &lt;item/&gt;).
+    Serializes the payload of the item (the child element of the \c{<item/>}).
 
     This method needs to be overriden to perform the payload-specific
     serialization.

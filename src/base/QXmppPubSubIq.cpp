@@ -47,7 +47,7 @@ using namespace QXmpp::Private;
     \fn bool QXmppPubSubIq::isPubSubIq(const QDomElement &element)
 
     Returns true, if the element \a element is a valid PubSub IQ stanza. The payload of the
-    &lt;item/&gt; is also checked.
+    \c{<item/>} is also checked.
 */
 
 template<>

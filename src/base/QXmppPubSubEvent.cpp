@@ -42,7 +42,7 @@ using namespace QXmpp::Private;
     the contained items.
 
     You can use QXmppPubSubEvent::isPubSubItem() to check whether an DOM element
-    is a &lt;message/&gt; with a PubSub event notification. If you set a special
+    is a \c{<message/>} with a PubSub event notification. If you set a special
     type as a template parameter, validity of the items will also be checked. To
     check for an event notification with items from \xep{0118}{User Tune} for
     example, you could use the following:
