@@ -5416,6 +5416,11 @@ void tst_QXmppMuc::invitationReceivedUnknownRoom()
                 "</message>");
     tst_QXmppMuc::handleMessage(muc, msg);
 
+    // only rooms can send mediated invitations
+    QCOMPARE(spy.count(), 0);
+    test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
+    injectRoomInfo(test, u"coven@chat.shakespeare.lit"_s, u"<feature var='http://jabber.org/protocol/muc'/>"_s);
+
     QCOMPARE(spy.count(), 1);
     QCOMPARE(spy.at(0).at(0).toString(), u"coven@chat.shakespeare.lit");
     auto invite = spy.at(0).at(1).value<QXmpp::Muc::Invite>();
@@ -5423,6 +5428,20 @@ void tst_QXmppMuc::invitationReceivedUnknownRoom()
     QCOMPARE(invite.reason(), u"Join us!");
     QVERIFY(spy.at(0).at(2).toString().isEmpty());
     QCOMPARE(spy.at(0).at(3).value<QXmppMessage>().from(), u"coven@chat.shakespeare.lit");
+
+    // other users can not fake the inviting user
+    parsePacket(msg,
+                "<message from='mallory@shakespeare.lit' to='hecate@shakespeare.lit'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<invite from='crone1@shakespeare.lit/desktop'/>"
+                "</x>"
+                "</message>");
+    tst_QXmppMuc::handleMessage(muc, msg);
+    test.expect(u"<iq id='qx1' to='mallory@shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
+    test.inject(u"<iq id='qx1' from='mallory@shakespeare.lit' type='result'>"
+                u"<query xmlns='http://jabber.org/protocol/disco#info'><identity category='account' type='registered'/></query>"
+                u"</iq>"_s);
+    QCOMPARE(spy.count(), 1);
 }
 
 void tst_QXmppMuc::declineInvitation()

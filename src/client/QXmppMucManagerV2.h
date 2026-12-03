@@ -136,8 +136,9 @@ public:
         Emitted when a mediated \a invite is received from the room at \a roomJid, protected by
         the given \a password (if any), in \a message.
 
-        The inviting user (Muc::Invite::from()) is only claimed by the room, which could fake it.
-        It should not be used to decide whether the invitation is trusted, e.g. via the roster.
+        It is only emitted if service discovery shows that the sender is a room. The inviting
+        user (Muc::Invite::from()) is only claimed by the room, which could fake it. It should not
+        be used to decide whether the invitation is trusted, e.g. via the roster.
 
         The user is not yet in the room at this point. Call joinRoom() to accept
         or declineInvitation() to decline.

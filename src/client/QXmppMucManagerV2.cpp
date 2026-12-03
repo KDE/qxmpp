@@ -1080,7 +1080,7 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
         // XEP-0045 §7.8.2: Mediated invitations, only from the room itself, not from occupants
         if (const auto &ue = uncheckedMessage.mucUserQuery(); ue && ue->invite() && !ue->invite()->from().isEmpty() &&
             jidResource(uncheckedMessage.from()).isEmpty()) {
-            Q_EMIT invitationReceived(bareFrom, *ue->invite(), ue->password(), uncheckedMessage);
+            d->handleInvitation(uncheckedMessage);
             return true;
         }
     }
@@ -1263,6 +1263,24 @@ QXmppMucManagerV2Private::QXmppMucManagerV2Private(QXmppMucManagerV2 *manager)
 {
     selfPingTimer.setSingleShot(true);
     QObject::connect(&selfPingTimer, &QTimer::timeout, q, [this]() { onSelfPingTick(); });
+}
+
+// The inviting user is only claimed by the room, so any other sender could fake it.
+void QXmppMucManagerV2Private::handleInvitation(const QXmppMessage &message)
+{
+    auto emitInvitation = [this, message, roomJid = jidBare(message.from())]() {
+        const auto userQuery = message.mucUserQuery();
+        Q_EMIT q->invitationReceived(roomJid, *userQuery->invite(), userQuery->password(), message);
+    };
+    if (activeRooms.contains(jidBare(message.from()))) {
+        emitInvitation();
+        return;
+    }
+    disco()->info(jidBare(message.from())).then(q, [emitInvitation](auto &&result) {
+        if (!hasError(result) && getValue(result).features().contains(ns_muc)) {
+            emitInvitation();
+        }
+    });
 }
 
 QXmppDiscoveryManager *QXmppMucManagerV2Private::disco()

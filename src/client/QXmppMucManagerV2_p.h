@@ -51,6 +51,7 @@ struct QXmppMucManagerV2Private {
 
     QXmppMucManagerV2Private(QXmppMucManagerV2 *manager);
 
+    void handleInvitation(const QXmppMessage &message);
     QXmppDiscoveryManager *disco();
 
     // Room lifetime — see the big header comment on activeRooms/inactiveRooms above.

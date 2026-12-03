@@ -110,7 +110,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - Add `QXmppMucRoomConfig::enableArchiving()` for `muc#roomconfig_enablearchiving` (@lnj, !876)
  - MucManagerV2: Add `QXmppMucRoomV2::hasArchive()` telling whether the room provides a MAM archive (@lnj, !876)
  - MucManagerV2: Use the password set via `QXmppMucRoomV2::setRoomConfig()` or received while watching the room configuration for rejoining the room, it was only the one of `joinRoom()` (@lnj, !876)
- - MucManagerV2: Ignore mediated invitations, invitation declines and voice requests sent by occupants instead of the room, and room destructions and anonymity changes (status codes 172 and 173) sent by other occupants, they could fake them (@lnj, !876)
+ - MucManagerV2: Ignore mediated invitations not sent by a room, invitation declines and voice requests sent by occupants instead of the room, and room destructions and anonymity changes (status codes 172 and 173) sent by other occupants, they could fake them (@lnj, !876)
  - DOAP: Bump XEP-0045 (Multi-User Chat) to 1.35.6 (@lnj, !876)
 
 Breaking changes:
