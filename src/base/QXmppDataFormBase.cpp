@@ -18,7 +18,7 @@
     QXmppDataFormBase is an abstract class types that can be serialized to data
     forms.
 
-    QXmppDataFormBase based types can easily be converted to QXmppDataForms, it
+    QXmppDataFormBase based types can easily be converted to QXmppDataForm objects, it
     is as simple as this:
     \code
     MyDataFormBase foo;

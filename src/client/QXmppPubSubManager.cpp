@@ -125,7 +125,7 @@ using namespace QXmpp::Private;
         \li Item pagination: requesting a continuation
         \li Requesting most recent items (max_items=x):
             https://xmpp.org/extensions/xep-0060.html#subscriber-retrieve-requestrecent
-        \li subscribe()/unsubscribe():
+        \li subscribeToNode()/unsubscribeFromNode():
         \li return subscription on success
         \li correctly handle configuration required (and other) cases
     \endlist
@@ -746,7 +746,7 @@ QXmppTask<QXmppPubSubManager::Result> QXmppPubSubManager::unsubscribeFromNode(co
     Requests all features of the own PEP service via service discovery.
 
     This is a convenience method equivalent to calling
-    QXmppPubSubManager::requestFeatures on the current account's bare JID.
+    QXmppPubSubManager::requestFeatures() on the current account's bare JID.
 */
 
 /*!
@@ -755,7 +755,7 @@ QXmppTask<QXmppPubSubManager::Result> QXmppPubSubManager::unsubscribeFromNode(co
     Requests all listed nodes of the own PEP service via service discovery.
 
     This is a convenience method equivalent to calling
-    QXmppPubSubManager::fetchNodes on the current account's bare JID.
+    QXmppPubSubManager::requestNodes() on the current account's bare JID.
 */
 
 /*!

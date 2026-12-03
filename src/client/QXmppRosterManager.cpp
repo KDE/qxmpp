@@ -351,7 +351,7 @@ QXmppTask<void> QXmppRosterManager::clearCache()
     Accepts an existing subscription request or pre-approves future subscription
     requests. Returns true on success.
 
-    You can call this method in reply to the subscriptionRequest() signal or to
+    You can call this method in reply to the subscriptionRequestReceived() signal or to
     create a pre-approved subscription.
 
     \note Pre-approving subscription requests is only allowed, if the server
@@ -679,7 +679,7 @@ QXmppTask<QXmpp::SendResult> QXmppRosterManager::unsubscribeFrom(const QString &
 /*!
     Refuses a subscription request. Returns true on success.
 
-    You can call this method in reply to the subscriptionRequest() signal.
+    You can call this method in reply to the subscriptionRequestReceived() signal.
 
     \a reason and \a bareJid.
 */

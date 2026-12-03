@@ -588,7 +588,8 @@ static QDateTime sentTime(const QXmppMessage &message)
 
     createRoom() creates a new reserved (locked) room. The task resolves once the server confirms
     room creation and the configuration form has been fetched. Configure the room via
-    setRoomConfig() to unlock it, or cancel with cancelRoomCreation().
+    QXmppMucRoomV2::setRoomConfig() to unlock it, or cancel with
+    QXmppMucRoomV2::cancelRoomCreation().
 
     \code
     muc->createRoom(u"newroom@conference.example.org"_s, u"alice"_s).then(this, [](auto result) {
@@ -602,9 +603,10 @@ static QDateTime sentTime(const QXmppMessage &message)
 
     \section1 Moderation and affiliation management
 
-    Use setRole() to change a participant's role (e.g. kick or grant/revoke voice) and
-    setAffiliation() to change a user's persistent affiliation (e.g. ban or grant membership).
-    Use requestAffiliationList() to retrieve the full list of users with a given affiliation.
+    Use QXmppMucRoomV2::setRole() to change a participant's role (e.g. kick or grant/revoke voice)
+    and QXmppMucRoomV2::setAffiliation() to change a user's persistent affiliation (e.g. ban or
+    grant membership). Use QXmppMucRoomV2::requestAffiliationList() to retrieve the full list of
+    users with a given affiliation.
 
     \code
     // Kick a participant
@@ -683,9 +685,10 @@ static QDateTime sentTime(const QXmppMessage &message)
 
     \section1 Room configuration
 
-    Call requestRoomConfig() to retrieve a typed configuration form. Edit the returned
-    QXmppMucRoomConfig and submit it with setRoomConfig(). Pass \c watch = \c true (or call
-    setWatchRoomConfig()) to be notified of configuration changes via the roomConfig() bindable.
+    Call QXmppMucRoomV2::requestRoomConfig() to retrieve a typed configuration form. Edit the
+    returned QXmppMucRoomConfig and submit it with QXmppMucRoomV2::setRoomConfig(). Pass \c watch =
+    \c true (or call QXmppMucRoomV2::setWatchRoomConfig()) to be notified of configuration changes
+    via the QXmppMucRoomV2::roomConfig() bindable.
 
     \code
     r.requestRoomConfig(true).then(this, [r](auto result) mutable {
@@ -698,12 +701,14 @@ static QDateTime sentTime(const QXmppMessage &message)
 
     \section1 Participants and permissions
 
-    participants() returns lightweight handles to all current occupants. selfParticipant() returns
-    your own participant entry, which exposes your current role and affiliation as QBindables.
+    QXmppMucRoomV2::participants() returns lightweight handles to all current occupants.
+    QXmppMucRoomV2::selfParticipant() returns your own participant entry, which exposes your current
+    role and affiliation as QBindables.
 
-    The capability QBindables (canSendMessages(), canSetRoles(), canConfigureRoom(), …) update
-    automatically whenever the MUC service changes your permissions. Observer lifetime and the
-    other pitfalls of bindable state are covered in \l{Reactive Properties}.
+    The capability QBindables (QXmppMucRoomV2::canSendMessages(), QXmppMucRoomV2::canSetRoles(),
+    QXmppMucRoomV2::canConfigureRoom(), …) update automatically whenever the MUC service changes
+    your permissions. Observer lifetime and the other pitfalls of bindable state are covered in
+    \l{Reactive Properties}.
 
     The \c muc_bot and \c muc_create programs in the \c examples directory show the manager in
     use, from joining and echoing messages to discovering services and creating a room.
@@ -2728,9 +2733,9 @@ QBindable<QString> QXmppMucRoomV2::subject() const
 /*!
     Returns the user's nickname in the room as a bindable property.
 
-    Unlike selfParticipant()->nickname(), this is also set while not joined: it holds the
-    requested nickname during joinRoom() and the last used one after leaving. Once joined, it
-    contains the nickname confirmed by the service, which may differ from the requested one.
+    Unlike selfParticipant()->nickname(), this is also set while not joined: it holds the requested
+    nickname during QXmppMucManagerV2::joinRoom() and the last used one after leaving. Once joined,
+    it contains the nickname confirmed by the service, which may differ from the requested one.
 */
 QBindable<QString> QXmppMucRoomV2::nickname() const
 {
@@ -2785,10 +2790,9 @@ QList<QXmppMucParticipant> QXmppMucRoomV2::participants() const
 
     Returns a handle to the local user's own participant entry, if joined.
 
-    Returns \c std::nullopt before joinRoom() has completed or after leaving the room.
-    Use the returned handle's role() and affiliation() QBindables to reactively
-    observe your own permissions — they update automatically when the MUC service
-    grants or revokes permissions.
+    Returns \c std::nullopt before QXmppMucManagerV2::joinRoom() has completed or after leaving the
+    room. Use the returned handle's role() and affiliation() QBindables to reactively observe your
+    own permissions — they update automatically when the MUC service grants or revokes permissions.
 
     \note The participant handle is only valid while the room is joined.
     Do not use it after leaving the room or after a non-resumed reconnect.
@@ -3624,7 +3628,7 @@ QXmppTask<SendResult> QXmppMucRoomV2::answerVoiceRequest(const QXmppMucVoiceRequ
 
     Users that are banned from members-only rooms become members if admins or owners invite
     them. User interfaces should ask for a confirmation before inviting them. Banned users can
-    be retrieved via requestAffiliationList() with Muc::Affiliation::Outcast. In open rooms,
+    be retrieved via requestAffiliationList() with QXmpp::Muc::Affiliation::Outcast. In open rooms,
     banned users are not unbanned and can not enter the room.
 
     The optional \a message is used for the direct invitation like with sendDirectInvitation().
@@ -3711,7 +3715,7 @@ QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::invite(QString jid, QString reas
 
     Users that are banned from members-only rooms become members this way. User interfaces
     should ask for a confirmation before inviting them. Banned users can be retrieved via
-    requestAffiliationList() with Muc::Affiliation::Outcast.
+    requestAffiliationList() with QXmpp::Muc::Affiliation::Outcast.
 
     The task returns the sent message. The ID and origin ID of the message are generated if not
     set in \a message. invite() selects the kind of invitation automatically.
@@ -3744,7 +3748,7 @@ QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::sendDirectInvitation(QString to,
     Sends the mediated \a invite (\xep{0045}{Multi-User Chat} §7.8.2) via this room.
 
     The room must be joined. The room forwards the invitation to the invitee set via
-    Muc::Invite::setTo() and adds the password of password-protected rooms. In members-only
+    QXmpp::Muc::Invite::setTo() and adds the password of password-protected rooms. In members-only
     rooms, services commonly grant membership to the invitee if the inviting user is allowed to
     invite others. Some clients ignore mediated invitations, e.g. because the room could fake
     the inviting user.
@@ -3835,10 +3839,10 @@ QXmppTask<Result<QXmppMucRoomConfig>> QXmppMucRoomV2::requestRoomConfig(bool wat
 
     Submits the room \a config to the server.
 
-    In the \c Creating state (after createRoom()) this unlocks the room and
-    transitions it to the \c Joined state. The task then resolves once the room's service
-    discovery info has been received, like joinRoom(), and joined() is \c true. In the \c Joined
-    state this updates an existing room's configuration.
+    In the \c Creating state (after QXmppMucManagerV2::createRoom()) this unlocks the room and
+    transitions it to the \c Joined state. The task then resolves once the room's service discovery
+    info has been received, like QXmppMucManagerV2::joinRoom(), and joined() is \c true. In the \c
+    Joined state this updates an existing room's configuration.
 
     \since QXmpp 1.16
 */
@@ -3885,7 +3889,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &conf
 
     Cancels room creation and destroys the locked room on the server.
 
-    Only valid in the \c Creating state (i.e. after createRoom() has resolved
+    Only valid in the \c Creating state (i.e. after QXmppMucManagerV2::createRoom() has resolved
     but before setRoomConfig() has been called). Sending the cancel form
     instructs the server to destroy the still-locked room.
 

@@ -1316,11 +1316,11 @@ void QXmppMessage::setMixUserNick(const QString &mixUserNick)
     Returns the encryption method this message is advertised to be encrypted
     with.
 
-    \note QXmppMessage::NoEncryption does not necesserily mean that the message
+    \note QXmpp::NoEncryption does not necesserily mean that the message
     is not encrypted; it may also be that the author of the message does not
     support \xep{0380}{Explicit Message Encryption}.
 
-    \note If this returns QXmppMessage::UnknownEncryption, you can still get
+    \note If this returns QXmpp::UnknownEncryption, you can still get
     the namespace of the encryption with \c encryptionMethodNs() and possibly
     also a name with \c encryptionName().
 

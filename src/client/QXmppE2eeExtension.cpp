@@ -56,7 +56,7 @@
     returns the serialized XML stanza with encrypted contents via QFuture.
 
     If the message cannot be encrypted for whatever reason, you can either
-    serialize the message unencrypted and return that or return a SendError with
+    serialize the message unencrypted and return that or return a QXmpp::SendError with
     an error message.
 */
 
@@ -74,7 +74,7 @@
     serialized XML stanza with encrypted contents via QFuture.
 
     If the IQ cannot be encrypted for whatever reason, you can either serialize
-    the IQ unencrypted and return that or return a SendError with an error
+    the IQ unencrypted and return that or return a QXmpp::SendError with an error
     message.
 */
 

@@ -88,7 +88,7 @@ auto parseIq(std::variant<QDomElement, QXmppError> &&sendResult) -> std::optiona
     client.addNewExtension<QXmppCarbonManagerV2>();
     \endcode
 
-    To distinguish carbon messages, you can use QXmppMessage::isCarbonMessage().
+    To distinguish carbon messages, you can use QXmppMessage::isCarbonForwarded().
 
     \note Enabling via Bind 2 has been added in QXmpp 1.8.
 

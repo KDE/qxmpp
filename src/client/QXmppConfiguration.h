@@ -62,7 +62,7 @@ public:
 
     /*!
         An enumeration for various Non-SASL authentication mechanisms available.
-        The server may or may not allow QXmppConfiguration::Plain mechanism. So
+        The server may or may not allow QXmppConfiguration::NonSASLPlain mechanism. So
         specifying the mechanism is just a hint to the library.
 
         \value NonSASLPlain Plain.

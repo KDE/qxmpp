@@ -120,7 +120,7 @@ QXmppUploadRequestManager::~QXmppUploadRequestManager() = default;
     \a uploadService is the HTTP File Upload service that is used to request
     the upload slot. If this is empty, the first discovered one is used.
 
-    Returns the id of the sent IQ. If sendPacket() isn't successful or no
+    Returns the id of the sent IQ. If QXmppClient::sendPacket() isn't successful or no
     upload service has been discovered yet, an empty string will be returned.
 */
 QString QXmppUploadRequestManager::requestUploadSlot(const QFileInfo &file,
@@ -137,7 +137,7 @@ QString QXmppUploadRequestManager::requestUploadSlot(const QFileInfo &file,
     \a uploadService is the HTTP File Upload service that is used to request
     the upload slot. If this is empty, the first discovered one is used.
 
-    Returns the id of the sent IQ. If sendPacket() isn't successful or no
+    Returns the id of the sent IQ. If QXmppClient::sendPacket() isn't successful or no
     upload service has been discovered yet, an empty string will be returned.
 */
 QString QXmppUploadRequestManager::requestUploadSlot(const QFileInfo &file,
@@ -161,7 +161,7 @@ QString QXmppUploadRequestManager::requestUploadSlot(const QFileInfo &file,
     \a uploadService is the HTTP File Upload service that is used to request
     the upload slot. If this is empty, the first discovered one is used.
 
-    Returns the id of the sent IQ. If sendPacket() isn't successful or no
+    Returns the id of the sent IQ. If QXmppClient::sendPacket() isn't successful or no
     upload service has been discovered yet, an empty string will be returned.
 */
 QString QXmppUploadRequestManager::requestUploadSlot(const QString &fileName,

@@ -49,9 +49,9 @@ struct TurnServer;
 
     Outgoing calls are created using call().
 
-    In both cases you are responsible for taking ownership of the call. Note that QXmppCalls in
-    another state than finished require the QXmppCallManager to be active, though. You must not
-    delete the QXmppCallManager until all QXmppCalls are in finished state.
+    In both cases you are responsible for taking ownership of the call. Note that QXmppCall objects
+    in another state than finished require the QXmppCallManager to be active, though. You must not
+    delete the QXmppCallManager until all QXmppCall objects are in finished state.
 
     \section1 XEP-0320: Use of DTLS-SRTP in Jingle Sessions
 

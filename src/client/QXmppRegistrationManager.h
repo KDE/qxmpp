@@ -121,7 +121,7 @@ class QXmppRegistrationManagerPrivate;
     \endcode
 
     Alternatively, you can also provide a domain-only JID and no password to
-    connectToServer():
+    QXmppClient::connectToServer():
 
     \code
     client->connectToServer("example.org", QString());

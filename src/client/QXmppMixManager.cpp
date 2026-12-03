@@ -224,11 +224,11 @@ static void serializeMixData(const MixData &d, QXmlStreamWriter &writer)
     QXmpp::Messages::SelectEncryption, the message is encrypted for all participants of the channel.
     For that, the manager retrieves the participants before the first encrypted message to a channel
     of a session and keeps them up to date via the events of the participants node. Thus, the
-    participants node must be subscribed to (the default of joinChannel()). The channel must be in
-    the roster as specified in \xep{0405}{Mediated Information eXchange (MIX): Participant Server
-    Requirements}, which requires the QXmppRosterManager. Messages to channels hiding the JIDs of
-    their participants cannot be encrypted. If the JIDs to encrypt for are set via
-    QXmppSendStanzaParams::setEncryptionJids(), they are used instead.
+    participants node must be subscribed to (the default of QXmppMixManager::joinChannel()). The
+    channel must be in the roster as specified in \xep{0405}{Mediated Information eXchange (MIX):
+    Participant Server Requirements}, which requires the QXmppRosterManager. Messages to channels
+    hiding the JIDs of their participants cannot be encrypted. If the JIDs to encrypt for are set
+    via QXmppSendStanzaParams::setEncryptionJids(), they are used instead.
 
     The real JID of the sender of a received channel message is taken from the stamp of the
     channel, but only for channels in the roster. If a MUC room with the same JID is joined via

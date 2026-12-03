@@ -57,7 +57,7 @@ private:
 
     \brief The QXmppUploadRequestManager implements the core of \xep{0363}{HTTP File Upload}.
 
-    It handles the discovery of QXmppUploadServices and can send upload
+    It handles the discovery of QXmppUploadService objects and can send upload
     requests and outputs the upload slots. It doesn't do the actual upload via.
     HTTP.
 
@@ -71,7 +71,7 @@ private:
 
     Apart from that, you also need to discover HTTP File Upload service(s) by
     requesting the Service Discovery info for each Service Discovery item of
-    the server. The QXmppUploadManager will then automatically recognize upload
+    the server. The QXmppUploadRequestManager will then automatically recognize upload
     services and add them to the list of discovered services
     \c uploadServices().
 

@@ -36,7 +36,7 @@ QXmppColorGeneration::Rgb QXmppColorGeneration::generateRgb(QStringView str)
     Generates an RGB color triple for the string \a str with the HSLuv \a saturation and
     \a lightness (0 to 100).
 
-    \xep{0392} leaves them to the implementation. The lightness should be adapted to the
+    \xepn{0392} leaves them to the implementation. The lightness should be adapted to the
     background, e.g. lower on light backgrounds and higher on dark ones.
 
     \since QXmpp 1.18

@@ -75,7 +75,7 @@ private:
     \inmodule QXmpp
     \inheaderfile QXmppBookmarkSet.h
 
-    \brief The QXmppbookmarkSets class represents a set of bookmarks, as defined
+    \brief The QXmppBookmarkSet class represents a set of bookmarks, as defined
     by \xep{0048}{Bookmarks}.
 */
 class QXMPP_EXPORT QXmppBookmarkSet

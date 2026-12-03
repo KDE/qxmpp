@@ -230,7 +230,7 @@ QXmppHttpUpload::~QXmppHttpUpload() = default;
     \typedef QXmppHttpUpload::Result
 
     Represents the result of an upload. It can either be a url to the
-    uploaded file, a QXmppHttpUpload::Cancelled unit struct, or an error as
+    uploaded file, a QXmpp::Cancelled unit struct, or an error as
     QXmppError.
 */
 
