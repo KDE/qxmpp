@@ -19,6 +19,8 @@ namespace QXmpp::Disco {
     \inmodule QXmpp
 
     Contains types for \xep{0030}{Service Discovery}.
+
+    \since QXmpp 1.16
 */
 
 /*!

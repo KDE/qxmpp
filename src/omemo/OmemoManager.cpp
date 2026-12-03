@@ -1149,6 +1149,15 @@ using namespace QXmpp::Omemo;
 namespace QXmpp {
 
 /*!
+    \namespace QXmpp::Omemo
+    \inmodule QXmpp
+
+    Contains types for \xep{0384}{OMEMO Encryption} used by QXmpp::OmemoManager.
+
+    \since QXmpp 1.18
+*/
+
+/*!
     \class QXmpp::OmemoManager
     \inmodule QXmpp
 
