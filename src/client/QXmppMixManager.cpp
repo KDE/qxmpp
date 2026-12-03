@@ -290,7 +290,7 @@ static void serializeMixData(const MixData &d, QXmlStreamWriter &writer)
     message.setBody(messageBody);
     }
 
-    LegacyE2ee::sendSensitive(client(), std::move(message));
+    client->sendMessage(std::move(message));
     \endcode
 
     In order to invite someone to a MIX channel that does not yet allow the invitee to participate,
