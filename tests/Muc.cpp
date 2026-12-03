@@ -2662,6 +2662,19 @@ void tst_QXmppMuc::roomDestroyedWithoutStatusCode()
     QSignalSpy removedSpy(muc, &QXmppMucManagerV2::removedFromRoom);
     QSignalSpy participantLeftSpy(muc, &QXmppMucManagerV2::participantLeft);
 
+    // other occupants can not fake the destruction of the room
+    QXmppPresence fakePresence;
+    parsePacket(fakePresence,
+                "<presence from='coven@chat.shakespeare.lit/firstwitch' type='unavailable'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item affiliation='none' role='none'/>"
+                "<destroy jid='darkcave@chat.shakespeare.lit'/>"
+                "</x>"
+                "</presence>");
+    test.injectPresence(fakePresence);
+    QCOMPARE(removedSpy.size(), 0);
+    QVERIFY(room.joined().value());
+
     // as sent by ejabberd and in the example of XEP-0045 §10.9
     QXmppPresence destroyPresence;
     parsePacket(destroyPresence,
@@ -4147,6 +4160,31 @@ void tst_QXmppMuc::roomFeatureStatus172_173()
     auto room = expectFutureVariant<QXmppMucRoomV2>(joinTask);
 
     // Initially semi-anonymous
+    QVERIFY(!room.isNonAnonymous().value());
+
+    // not from other occupants
+    QXmppPresence fake172;
+    parsePacket(fake172,
+                "<presence from='coven@chat.shakespeare.lit/firstwitch'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item affiliation='member' role='participant'/>"
+                "<status code='172'/>"
+                "</x>"
+                "</presence>");
+    test.injectPresence(fake172);
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit/firstwitch' type='groupchat'>"
+                       u"<x xmlns='http://jabber.org/protocol/muc#user'><status code='172'/></x>"
+                       u"</message>"_s);
+    QVERIFY(!room.isNonAnonymous().value());
+
+    // status notification of the room (XEP-0045 §10.2.1)
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'>"
+                       u"<x xmlns='http://jabber.org/protocol/muc#user'><status code='172'/></x>"
+                       u"</message>"_s);
+    QVERIFY(room.isNonAnonymous().value());
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'>"
+                       u"<x xmlns='http://jabber.org/protocol/muc#user'><status code='173'/></x>"
+                       u"</message>"_s);
     QVERIFY(!room.isNonAnonymous().value());
 
     // Status 172: room is now non-anonymous

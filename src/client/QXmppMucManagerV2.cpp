@@ -369,6 +369,17 @@ struct MucRoomData {
         affiliationsGeneration++;
     }
 
+    // Status codes 172 and 173 (XEP-0045 §10.2.1)
+    template<typename StatusCodes>
+    void updateAnonymity(const StatusCodes &statusCodes)
+    {
+        if (statusCodes.contains(172)) {
+            isNonAnonymous = true;
+        } else if (statusCodes.contains(173)) {
+            isNonAnonymous = false;
+        }
+    }
+
     // The password for rejoining and direct invitations, also after changes of the configuration
     void updatePassword(const QXmppMucRoomConfig &config)
     {
@@ -1173,10 +1184,14 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
                 d->fetchRoomConfigSubscribed(bareFrom);
             }
         }
+        const auto fromRoom = jidResource(message.from()).isEmpty();
+        if (userQuery && fromRoom) {
+            data.updateAnonymity(userQuery->statusCodes());
+        }
         // Status notifications of the room itself (XEP-0045 §10.2.1) without text are handled
         // here, like subject changes. All other messages are delivered by the client.
         const auto isStatusNotification = userQuery && !userQuery->statusCodes().isEmpty() &&
-            message.body().isEmpty() && jidResource(message.from()).isEmpty();
+            message.body().isEmpty() && fromRoom;
         return isSubjectChange || isStatusNotification;
     }
     default:
@@ -1277,10 +1292,10 @@ void QXmppMucManagerV2Private::handlePresence(const QXmppPresence &p)
 // Self-unavailable without 303: we left the room.
 // A room destruction is only sent to each occupant itself (XEP-0045 §10.9), and some services
 // (e.g. ejabberd) omit status code 110 there.
-static bool isSelfUnavailable(const QXmppPresence &presence)
+static bool isSelfUnavailable(const QXmppPresence &presence, const MucRoomData &data)
 {
     return presence.type() == QXmppPresence::Unavailable && !presence.mucStatusCodes().contains(303) &&
-        (presence.mucStatusCodes().contains(110) || presence.mucDestroy());
+        (presence.mucStatusCodes().contains(110) || (presence.mucDestroy() && jidResource(presence.from()) == data.nickname));
 }
 
 void QXmppMucManagerV2Private::handleSelfUnavailable(const QString &roomJid, MucRoomData &data, const QXmppPresence &presence)
@@ -1394,7 +1409,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                     }
                 }
             }
-        } else if (isSelfUnavailable(presence)) {
+        } else if (isSelfUnavailable(presence, data)) {
             // e.g. leave() before the own presence
             handleSelfUnavailable(roomJid, data, presence);
             return;
@@ -1443,7 +1458,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                     }
                 }
             }
-        } else if (isSelfUnavailable(presence)) {
+        } else if (isSelfUnavailable(presence, data)) {
             handleSelfUnavailable(roomJid, data, presence);
         } else if (presence.type() == QXmppPresence::Unavailable) {
             // Another participant left the room
@@ -1479,12 +1494,9 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                 promise.finish(QXmppError { error.text(), std::move(error) });
             }
         }
-        // Status 172/173: privacy-related anonymity change (XEP-0045 §10.2)
-        const auto &codes = presence.mucStatusCodes();
-        if (codes.contains(172)) {
-            data.isNonAnonymous = true;
-        } else if (codes.contains(173)) {
-            data.isNonAnonymous = false;
+        // anonymity changes (XEP-0045 §10.2.1), not from other occupants
+        if (nickname == data.nickname) {
+            data.updateAnonymity(presence.mucStatusCodes());
         }
         break;
     }
