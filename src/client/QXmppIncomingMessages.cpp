@@ -67,10 +67,7 @@ static void fail(Context &context, DecryptionState state, QString errorText = {}
     auto &d = MessageContextAccess::d(context);
     d.decryptionState = state;
     if (!encryption.isEmpty()) {
-        // keeps the encryption of messages that could not be decrypted
-        QXmppE2eeMetadata metadata;
-        metadata.setEncryptionNamespace(encryption.toString());
-        d.e2eeMetadata = std::move(metadata);
+        d.encryptionNamespace = encryption.toString();
     }
     if (!errorText.isEmpty()) {
         d.decryptionError = QXmppError { std::move(errorText), {} };
@@ -82,6 +79,7 @@ static void applyDecrypted(Context &context, E2ee::Decrypted &&decrypted, const 
 {
     auto &d = MessageContextAccess::d(context);
     auto &message = d.message;
+    d.encryptionNamespace = decrypted.metadata().encryptionNamespace();
 
     // The affixes of XEP-0420 bind the content to the sender and the recipient. In MUCs, the
     // sender is the real JID resolved by ResolveSender and the recipient is the room. Otherwise
@@ -283,12 +281,8 @@ QXmppTask<Context> IncomingMessages::decrypt(Context context, QStringView encryp
     } else if (std::holds_alternative<E2ee::AlreadyDecrypted>(result)) {
         fail(context, DecryptionState::AlreadyDecrypted, {}, encryption);
     } else {
-        auto &d = MessageContextAccess::d(context);
-        d.decryptionState = DecryptionState::Failed;
-        d.decryptionError = std::get<QXmppError>(std::move(result));
-        QXmppE2eeMetadata metadata;
-        metadata.setEncryptionNamespace(encryption.toString());
-        d.e2eeMetadata = std::move(metadata);
+        fail(context, DecryptionState::Failed, {}, encryption);
+        MessageContextAccess::d(context).decryptionError = std::get<QXmppError>(std::move(result));
     }
     co_return context;
 }

@@ -49,6 +49,7 @@ public:
 
     // Set by the pipeline.
     DecryptionState decryptionState() const;
+    const QString &encryptionNamespace() const;
     const std::optional<QXmppE2eeMetadata> &e2eeMetadata() const;
     const std::optional<QXmppError> &decryptionError() const;
 

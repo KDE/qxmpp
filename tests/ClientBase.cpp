@@ -6142,6 +6142,7 @@ private:
     Q_SLOT void messagesResolveSenderAsync();
     Q_SLOT void messagesDecrypt();
     Q_SLOT void messagesDecryptSenderMismatch();
+    Q_SLOT void messagesDecryptFailed();
     Q_SLOT void messagesDecryptWithoutFrom();
     Q_SLOT void messagesNoEnvelope();
     Q_SLOT void messagesDecryptRecipientMismatch();
@@ -6300,12 +6301,13 @@ void tst_QXmppMessages::messagesDecrypt()
 
     std::vector<std::tuple<QString, DecryptionState, QString>> delivered;
     QXmppMessage decryptedMessage;
-    QString decryptedEncryption;
+    QString decryptedEncryption, contextEncryption;
     client.hooks(&owner).add<Received>([&](Context &context) {
         delivered.emplace_back(context.message().id(), context.decryptionState(), context.message().body());
         if (context.decryptionState() == DecryptionState::Decrypted) {
             decryptedMessage = context.message();
             decryptedEncryption = context.e2eeMetadata()->encryptionNamespace();
+            contextEncryption = context.encryptionNamespace();
         }
         return HookResult::Continue;
     });
@@ -6335,6 +6337,7 @@ void tst_QXmppMessages::messagesDecrypt()
     QCOMPARE(decryptedMessage.e2eeMetadata()->contentEncryption(), E2ee::ContentEncryption::Sce);
     QCOMPARE(decryptedMessage.e2eeFallbackBody(), u"fallback"_s);
     QCOMPARE(decryptedEncryption, TestEncryption);
+    QCOMPARE(contextEncryption, TestEncryption);
     QCOMPARE(decryptedMessage.e2eeMetadata()->encryption(), QXmpp::UnknownEncryption);
 }
 
@@ -6347,9 +6350,11 @@ void tst_QXmppMessages::messagesDecryptSenderMismatch()
     QSignalSpy spy(&client, &QXmppClient::messageReceived);
 
     std::optional<DecryptionState> state;
+    QString encryption;
     bool hasError = false, hasMetadata = false;
     client.hooks(&owner).add<Received>([&](Context &context) {
         state = context.decryptionState();
+        encryption = context.encryptionNamespace();
         hasError = context.decryptionError().has_value();
         hasMetadata = context.e2eeMetadata().has_value();
         return HookResult::Continue;
@@ -6359,12 +6364,40 @@ void tst_QXmppMessages::messagesDecryptSenderMismatch()
     e2ee->promises.at(0).finish(decrypted(u"secret"_s, u"mallory@example.org"_jid, u"me@example.org"_jid));
 
     QCOMPARE(state, DecryptionState::Failed);
+    QCOMPARE(encryption, TestEncryption);
     QVERIFY(hasError);
     QVERIFY(!hasMetadata);
     QCOMPARE(spy.size(), 1);
     const auto message = spy.at(0).at(0).value<QXmppMessage>();
     QVERIFY(message.body().isEmpty());
     QCOMPARE(message.e2eeFallbackBody(), u"fallback"_s);
+}
+
+// The metadata is only provided for decrypted messages, the encryption also otherwise.
+void tst_QXmppMessages::messagesDecryptFailed()
+{
+    TestClient client;
+    auto *e2ee = client.addNewExtension<TestE2eeManager>();
+    QObject owner;
+
+    std::optional<DecryptionState> state;
+    QString encryption;
+    bool hasError = false, hasMetadata = false;
+    client.hooks(&owner).add<Received>([&](Context &context) {
+        state = context.decryptionState();
+        encryption = context.encryptionNamespace();
+        hasError = context.decryptionError().has_value();
+        hasMetadata = context.e2eeMetadata().has_value();
+        return HookResult::Continue;
+    });
+
+    client.injectMessage(encryptedMessage(u"alice@example.org/phone"_s, u"1"_s));
+    e2ee->promises.at(0).finish(QXmppError { u"No session"_s, {} });
+
+    QCOMPARE(state, DecryptionState::Failed);
+    QCOMPARE(encryption, TestEncryption);
+    QVERIFY(hasError);
+    QVERIFY(!hasMetadata);
 }
 
 // A message without 'from' is sent by the own account.
@@ -6393,14 +6426,20 @@ void tst_QXmppMessages::messagesNoEnvelope()
     QObject owner;
 
     std::optional<DecryptionState> state;
+    QString encryption;
+    bool hasMetadata = false;
     client.hooks(&owner).add<Received>([&](Context &context) {
         state = context.decryptionState();
+        encryption = context.encryptionNamespace();
+        hasMetadata = context.e2eeMetadata().has_value();
         return HookResult::Continue;
     });
 
     client.injectMessage(encryptedMessage(u"alice@example.org/phone"_s, u"1"_s));
     e2ee->promises.at(0).finish(E2ee::NoEnvelope {});
     QCOMPARE(state, DecryptionState::NoEnvelope);
+    QCOMPARE(encryption, TestEncryption);
+    QVERIFY(!hasMetadata);
 
     // the sending device does not encrypt for itself
     client.injectMessage(encryptedMessage(u"me@example.org/res"_s, u"2"_s));
@@ -6479,14 +6518,17 @@ void tst_QXmppMessages::messagesUnsupported()
     QSignalSpy spy(&client, &QXmppClient::messageReceived);
 
     std::optional<DecryptionState> state;
+    QString encryption;
     client.hooks(&owner).add<Received>([&](Context &context) {
         state = context.decryptionState();
+        encryption = context.encryptionNamespace();
         return HookResult::Continue;
     });
 
     // without provider, the message is parsed completely like before
     client.injectMessage(encryptedMessage(u"alice@example.org/phone"_s, u"1"_s));
     QCOMPARE(state, DecryptionState::Unsupported);
+    QCOMPARE(encryption, TestEncryption);
     QCOMPARE(spy.size(), 1);
     QCOMPARE(spy.at(0).at(0).value<QXmppMessage>().body(), u"fallback"_s);
 }

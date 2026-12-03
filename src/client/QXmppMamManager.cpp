@@ -736,6 +736,9 @@ QXmppTask<std::optional<Context>> QXmppMamManagerPrivate::decryptLegacy(QXmppE2e
     if (auto *decrypted = std::get_if<QXmppMessage>(&result)) {
         d.message = std::move(*decrypted);
         d.e2eeMetadata = d.message.e2eeMetadata();
+        if (d.e2eeMetadata) {
+            d.encryptionNamespace = d.e2eeMetadata->encryptionNamespace();
+        }
         d.decryptionState = DecryptionState::Decrypted;
     } else if (auto *error = std::get_if<QXmppError>(&result)) {
         q->warning(u"Error decrypting message."_s);

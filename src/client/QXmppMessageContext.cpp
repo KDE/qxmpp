@@ -442,7 +442,17 @@ DecryptionState Context::decryptionState() const
 }
 
 /*!
-    Returns the metadata of the end-to-end encryption if the message was decrypted.
+    Returns the namespace of the end-to-end encryption of the message, also if it has not been
+    decrypted (e.g. DecryptionState::Failed), or an empty string if it is not encrypted.
+*/
+const QString &Context::encryptionNamespace() const
+{
+    return d->encryptionNamespace;
+}
+
+/*!
+    Returns the metadata of the end-to-end encryption if the message was decrypted
+    (DecryptionState::Decrypted).
 */
 const std::optional<QXmppE2eeMetadata> &Context::e2eeMetadata() const
 {

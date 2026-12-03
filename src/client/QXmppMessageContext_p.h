@@ -20,6 +20,7 @@ public:
     Jid senderJid;
     Jid conversationJid;
     DecryptionState decryptionState = DecryptionState::NotEncrypted;
+    QString encryptionNamespace;
     std::optional<QXmppE2eeMetadata> e2eeMetadata;
     std::optional<QXmppError> decryptionError;
     std::unordered_map<std::type_index, std::any> attachments;
