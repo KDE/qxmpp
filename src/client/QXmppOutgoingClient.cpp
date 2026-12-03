@@ -1511,10 +1511,12 @@ bool OutgoingIqManager::handleStanza(const QDomElement &stanza)
     // attribute or have it set to the user's bare JID.
     // If 'from' is empty, the IQ has been sent by the server. In this case we don't need to
     // do the check as we trust the server anyways.
+    // The ID is only in use for one request, so the response is dropped. Otherwise it would be
+    // processed like an unrequested IQ, e.g. by handlers checking only the ID.
     if (auto from = stanza.attribute(u"from"_s); !from.isEmpty() && !jidsEqual(from, itr->second.jid)) {
         warning(u"Ignored received IQ response to request '%1' because of wrong sender '%2' instead of expected sender '%3'"_s
                     .arg(id, from, itr->second.jid));
-        return false;
+        return true;
     }
 
     // Extract the promise and erase from the map before calling finish() to prevent
