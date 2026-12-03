@@ -31,6 +31,7 @@ namespace QXmpp::Iq {
     \struct QXmpp::Iq::SelectEncryption
     \inmodule QXmpp
     \inheaderfile QXmppIqHandling.h
+    \ingroup qxmpp-hook-list
 
     Asynchronous hook selecting the end-to-end encryption of an outgoing IQ.
 
@@ -57,6 +58,8 @@ namespace QXmpp::Iq {
     set: sending fails then with QXmpp::SendError::EncryptionError.
 
     If there is no handler, QXmppClient::sendSensitiveIq() uses the encryption extension directly.
+
+    \include hook-usage.qdocinc QXmpp::Iq::SelectEncryption
 
     \since QXmpp 1.18
 */

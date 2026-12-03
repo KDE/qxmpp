@@ -244,9 +244,12 @@ void QXmppDiscoveryManager::setInfoForms(const QList<QXmppDataForm> &dataForms)
     \struct QXmpp::Disco::CollectInfo
     \inmodule QXmpp
     \inheaderfile QXmppDiscoveryManager.h
+    \ingroup qxmpp-hook-list
 
     Hook for adding features and identities to the service discovery information of the client,
     see QXmppDiscoveryManager::buildClientInfo().
+
+    \include hook-usage.qdocinc QXmpp::Disco::CollectInfo
 
     \since QXmpp 1.18
 */

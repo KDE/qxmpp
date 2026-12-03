@@ -315,6 +315,7 @@ public:
     \struct QXmpp::Mam::MessageReceived
     \inmodule QXmpp
     \inheaderfile QXmppMamManager.h
+    \ingroup qxmpp-hook-list
 
     Hook run for each message of a query of QXmppMamManager::retrieve() as soon as it has been
     processed by the message pipeline (see QXmpp::Messages), i.e. before the query has finished.
@@ -328,6 +329,8 @@ public:
     query. If the query fails, the hook is still run for the messages received before.
 
     The QXmpp::Messages::Received hook is not run for archived messages.
+
+    \include hook-usage.qdocinc QXmpp::Mam::MessageReceived
 
     \since QXmpp 1.18
 */

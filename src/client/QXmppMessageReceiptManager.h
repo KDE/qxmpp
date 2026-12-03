@@ -17,6 +17,8 @@
     send and receive message delivery receipts as defined in
     \xep{0184}{Message Delivery Receipts}.
 
+    \include hook-usage.qdocinc QXmppMessageReceiptManager
+
     \ingroup qxmpp-managers
 */
 class QXMPP_EXPORT QXmppMessageReceiptManager : public QXmppClientExtension

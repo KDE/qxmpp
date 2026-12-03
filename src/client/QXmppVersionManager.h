@@ -21,6 +21,8 @@ class QXmppVersionManagerPrivate;
     \c QXmppClient::findExtension<QXmppVersionManager>() should be used to get
     the instantiated object of this class.
 
+    \include hook-usage.qdocinc QXmppVersionManager
+
     \ingroup qxmpp-managers
 */
 class QXMPP_EXPORT QXmppVersionManager : public QXmppClientExtension

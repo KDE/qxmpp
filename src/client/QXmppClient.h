@@ -167,6 +167,8 @@ IqResponseResult<Payload> parseIqResult(std::variant<QDomElement, QXmppError> &&
     After that you can login and use QXmppCredentials to serialize the token data and store it
     permanently. Note that the token may change over time, though.
 
+    \include hook-usage.qdocinc QXmppClient
+
     \ingroup qxmpp-core
 */
 class QXMPP_EXPORT QXmppClient : public QXmppLoggable

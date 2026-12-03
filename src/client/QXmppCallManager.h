@@ -68,6 +68,8 @@ struct TurnServer;
 
     \warning THIS API IS NOT FINALIZED YET
 
+    \include hook-usage.qdocinc QXmppCallManager
+
     \ingroup qxmpp-managers
 */
 class QXMPP_EXPORT QXmppCallManager : public QXmppClientExtension

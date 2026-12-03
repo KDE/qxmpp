@@ -81,6 +81,7 @@ bool QXmppClientExtension::handleStanza(const QDomElement &, const std::optional
     \struct QXmpp::Connection::StanzaReceived
     \inmodule QXmpp
     \inheaderfile QXmppClientExtension.h
+    \ingroup qxmpp-hook-list
 
     Hook run for each incoming stanza that is not handled by the stream itself, e.g. IQs,
     presences and messages. Decrypted IQ requests are passed with their \c e2eeMetadata, it is
@@ -95,6 +96,8 @@ bool QXmppClientExtension::handleStanza(const QDomElement &, const std::optional
     Implementations of the deprecated QXmppClientExtension::handleStanza() are called after
     the handlers.
 
+    \include hook-usage.qdocinc QXmpp::Connection::StanzaReceived
+
     \since QXmpp 1.18
 */
 
@@ -102,6 +105,7 @@ bool QXmppClientExtension::handleStanza(const QDomElement &, const std::optional
     \struct QXmpp::Connection::SessionStarted
     \inmodule QXmpp
     \inheaderfile QXmppClientExtension.h
+    \ingroup qxmpp-hook-list
 
     Hook run when a new session has been established, before QXmppClient::connected() is
     emitted.
@@ -109,6 +113,8 @@ bool QXmppClientExtension::handleStanza(const QDomElement &, const std::optional
     A session spans all streams that continue it via \xep{0198}{Stream Management}
     resumption, so the hook is not run when a stream has been resumed. Handlers can request the
     state of the account here, e.g. the roster, or join rooms again.
+
+    \include hook-usage.qdocinc QXmpp::Connection::SessionStarted
 
     \sa QXmpp::Connection::SessionEnded
     \since QXmpp 1.18
@@ -118,6 +124,7 @@ bool QXmppClientExtension::handleStanza(const QDomElement &, const std::optional
     \struct QXmpp::Connection::SessionEnded
     \inmodule QXmpp
     \inheaderfile QXmppClientExtension.h
+    \ingroup qxmpp-hook-list
 
     Hook run once when the session has ended and its state on the server (e.g. presence
     subscriptions of the session, joined rooms or pending IQ requests) is lost.
@@ -130,6 +137,8 @@ bool QXmppClientExtension::handleStanza(const QDomElement &, const std::optional
     Handlers should reset all state that only belongs to the session here, instead of checking
     QXmppClient::streamManagementState() on QXmppClient::connected() and
     QXmppClient::disconnected().
+
+    \include hook-usage.qdocinc QXmpp::Connection::SessionEnded
 
     \sa QXmpp::Connection::SessionStarted
     \since QXmpp 1.18

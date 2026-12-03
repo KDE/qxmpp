@@ -1242,6 +1242,8 @@ namespace QXmpp {
     QXmpp::Messages::Sent::contentEncryption() is QXmpp::E2ee::ContentEncryption::BodyOnly if any
     device got OMEMO 0. The version of each device is reported in QXmpp::Omemo::EncryptionInfo.
 
+    \include hook-usage.qdocinc QXmpp::OmemoManager
+
     \since QXmpp 1.18
 */
 

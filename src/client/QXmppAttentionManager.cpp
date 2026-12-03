@@ -43,6 +43,8 @@ using namespace QXmpp::Private;
     client->addExtension(attentionManager);
     \endcode
 
+    \include hook-usage.qdocinc QXmppAttentionManager
+
     \since QXmpp 1.4
 */
 

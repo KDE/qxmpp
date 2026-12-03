@@ -281,6 +281,8 @@ private:
     client->addExtension(manager);
     \endcode
 
+    \include hook-usage.qdocinc QXmppTransferManager
+
     \ingroup qxmpp-managers
 */
 class QXMPP_EXPORT QXmppTransferManager : public QXmppClientExtension

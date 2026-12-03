@@ -21,6 +21,8 @@ class QXmppMessage;
 
     \warning This manager does not decrypt e2ee messages. You can use QXmppCarbonManagerV2.
 
+    \include hook-usage.qdocinc QXmppCarbonManager
+
     \ingroup qxmpp-managers
 
     \since QXmpp 1.0

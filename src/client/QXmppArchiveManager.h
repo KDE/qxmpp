@@ -29,6 +29,8 @@
     \note Few servers support message archiving. Check if the server in use supports
     this XEP.
 
+    \include hook-usage.qdocinc QXmppArchiveManager
+
     \ingroup qxmpp-managers
 */
 

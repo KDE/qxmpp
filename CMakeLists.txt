@@ -189,6 +189,28 @@ if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
 
+# Keeps the generated documentation of the hooks (docs/hooks.qdoc and docs/hook-usage.qdocinc)
+# up to date while developing. Off in the CI, where the hook-docs test checks that it is up to
+# date, and in source tarballs.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+set(UPDATE_HOOK_DOCS_DEFAULT OFF)
+if(Python3_Interpreter_FOUND AND EXISTS ${PROJECT_SOURCE_DIR}/.git AND NOT DEFINED ENV{CI})
+    set(UPDATE_HOOK_DOCS_DEFAULT ON)
+endif()
+option(UPDATE_HOOK_DOCS "Update the documentation of the hooks when building (requires Python 3)." ${UPDATE_HOOK_DOCS_DEFAULT})
+if(UPDATE_HOOK_DOCS)
+    file(GLOB_RECURSE HOOK_SOURCES CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/src/*.h ${PROJECT_SOURCE_DIR}/src/*.cpp)
+    add_custom_command(
+        OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/hook-docs.stamp
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/utils/generate-hook-docs.py
+        COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_CURRENT_BINARY_DIR}/hook-docs.stamp
+        DEPENDS ${PROJECT_SOURCE_DIR}/utils/generate-hook-docs.py ${HOOK_SOURCES}
+        COMMENT "Updating the documentation of the hooks"
+        VERBATIM
+    )
+    add_custom_target(update_hook_docs ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/hook-docs.stamp)
+endif()
+
 if(BUILD_DOCUMENTATION OR BUILD_DOCBOOK)
     add_subdirectory(docs)
 endif()

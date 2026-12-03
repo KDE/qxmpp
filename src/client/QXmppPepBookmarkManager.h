@@ -107,6 +107,8 @@ struct QXmppPepBookmarkManagerPrivate;
     });
 \endcode
 
+    \include hook-usage.qdocinc QXmppPepBookmarkManager
+
     \ingroup qxmpp-managers
     \since QXmpp 1.16
 */

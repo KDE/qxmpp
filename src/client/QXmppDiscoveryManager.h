@@ -131,6 +131,8 @@ private:
 
     Since QXmpp 1.12 info and items queries are cached per session by default.
 
+    \include hook-usage.qdocinc QXmppDiscoveryManager
+
     \ingroup qxmpp-managers
 */
 class QXMPP_EXPORT QXmppDiscoveryManager : public QXmppClientExtension

@@ -22,6 +22,8 @@ struct QXmppError;
     \brief The QXmppEntityTimeManager class provided the functionality to get
     the local time of an entity as defined by \xep{0202}{Entity Time}.
 
+    \include hook-usage.qdocinc QXmppEntityTimeManager
+
     \ingroup qxmpp-managers
 */
 class QXMPP_EXPORT QXmppEntityTimeManager : public QXmppClientExtension

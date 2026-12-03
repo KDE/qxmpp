@@ -36,6 +36,8 @@ static QXmppPubSubManager *pubSub(QXmppClient *client)
     auto *tuneManager = client.addNewExtension<QXmppUserTuneManager>();
     \endcode
 
+    \include hook-usage.qdocinc QXmppUserTuneManager
+
     \since QXmpp 1.5
 
     \ingroup qxmpp-managers

@@ -42,6 +42,7 @@ using namespace QXmpp::Private;
     \struct QXmpp::PubSub::EventReceived
     \inmodule QXmpp
     \inheaderfile QXmppPubSubManager.h
+    \ingroup qxmpp-hook-list
 
     Hook for handling incoming \xep{0060}{Publish-Subscribe} event notifications.
 
@@ -57,6 +58,8 @@ using namespace QXmpp::Private;
     Events from full JIDs are ignored, PubSub services and PEP nodes have bare JIDs. Handlers still
     need to check whether the service is the expected one, anyone can send events from their own
     JID.
+
+    \include hook-usage.qdocinc QXmpp::PubSub::EventReceived
 
     \since QXmpp 1.18
 */
@@ -126,6 +129,8 @@ using namespace QXmpp::Private;
         \li return subscription on success
         \li correctly handle configuration required (and other) cases
     \endlist
+
+    \include hook-usage.qdocinc QXmppPubSubManager
 
     \ingroup qxmpp-managers
 

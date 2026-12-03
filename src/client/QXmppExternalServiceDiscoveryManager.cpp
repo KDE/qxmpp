@@ -36,6 +36,8 @@ using namespace QXmpp::Private;
     Checking whether the server supports external service discovery using watchServerSupport()
     requires the QXmppDiscoveryManager to be registered with the client.
 
+    \include hook-usage.qdocinc QXmppExternalServiceDiscoveryManager
+
     \ingroup qxmpp-managers
 
     \since QXmpp 1.6

@@ -203,6 +203,8 @@ public:
     \brief The QXmppCallInviteManager class makes it possible to retrieve
     Call Invite elements as defined by \xep{0482}{Call Invites}.
 
+    \include hook-usage.qdocinc QXmppCallInviteManager
+
     \ingroup qxmpp-managers
 
     \since QXmpp 1.6
