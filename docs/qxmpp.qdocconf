@@ -80,18 +80,34 @@ warninglimit            = 10
 # Custom commands for XEP cross-links (replaces Doxygen \xep{} ALIAS).
 # \xep{NNNN}{Title} produces a single link rendered as "XEP-NNNN: Title".
 # \xepn{NNNN} is the bare form used where the surrounding prose already
-# names the XEP, rendered as "XEP-NNNN".
-macro.xep.HTML          = "<a href=\"https://xmpp.org/extensions/xep-\1.html\">XEP-\1: \2</a>"
-macro.xep.DocBook       = "<link xlink:href=\"https://xmpp.org/extensions/xep-\1.html\">XEP-\1: \2</link>"
-macro.xepn.HTML         = "<a href=\"https://xmpp.org/extensions/xep-\1.html\">XEP-\1</a>"
-macro.xepn.DocBook      = "<link xlink:href=\"https://xmpp.org/extensions/xep-\1.html\">XEP-\1</link>"
+# names the XEP, rendered as "XEP-NNNN". XEP links open in a new tab.
+#
+# The commands are format independent and start with an empty \e{} before the
+# format specific link: raw HTML at the start of a paragraph or of a \value
+# description does not start the paragraph, so the text after the link would
+# be moved out of it (and out of the table of \value).
+macro.xep                = "\\e{}\\xeplink{\1}{\2}"
+macro.xeplink.HTML       = "<a href=\"https://xmpp.org/extensions/xep-\1.html\" target=\"_blank\" rel=\"noopener\">XEP-\1: \2</a>"
+macro.xeplink.DocBook    = "<link xlink:href=\"https://xmpp.org/extensions/xep-\1.html\">XEP-\1: \2</link>"
+macro.xepn               = "\\e{}\\xepnlink{\1}"
+macro.xepnlink.HTML      = "<a href=\"https://xmpp.org/extensions/xep-\1.html\" target=\"_blank\" rel=\"noopener\">XEP-\1</a>"
+macro.xepnlink.DocBook   = "<link xlink:href=\"https://xmpp.org/extensions/xep-\1.html\">XEP-\1</link>"
 
 # Custom commands for RFC cross-links. \rfc{NNNN} is rendered as "RFC NNNN",
-# \rfcsection{NNNN}{X.Y} as "RFC NNNN, section X.Y" linking to the section.
-macro.rfc.HTML           = "<a href=\"https://www.rfc-editor.org/rfc/rfc\1\">RFC \1</a>"
-macro.rfc.DocBook        = "<link xlink:href=\"https://www.rfc-editor.org/rfc/rfc\1\">RFC \1</link>"
-macro.rfcsection.HTML    = "<a href=\"https://www.rfc-editor.org/rfc/rfc\1#section-\2\">RFC \1, section \2</a>"
-macro.rfcsection.DocBook = "<link xlink:href=\"https://www.rfc-editor.org/rfc/rfc\1#section-\2\">RFC \1, section \2</link>"
+# \rfct{NNNN}{Title} as "RFC NNNN: Title", \rfcsection{NNNN}{X.Y} as
+# "RFC NNNN, section X.Y" linking to the section. \rfcXmppCore and \rfcXmppIm
+# link to the XMPP RFCs.
+macro.rfc                    = "\\e{}\\rfclink{\1}"
+macro.rfclink.HTML           = "<a href=\"https://www.rfc-editor.org/rfc/rfc\1\">RFC \1</a>"
+macro.rfclink.DocBook        = "<link xlink:href=\"https://www.rfc-editor.org/rfc/rfc\1\">RFC \1</link>"
+macro.rfct                   = "\\e{}\\rfctlink{\1}{\2}"
+macro.rfctlink.HTML          = "<a href=\"https://www.rfc-editor.org/rfc/rfc\1\">RFC \1: \2</a>"
+macro.rfctlink.DocBook       = "<link xlink:href=\"https://www.rfc-editor.org/rfc/rfc\1\">RFC \1: \2</link>"
+macro.rfcsection             = "\\e{}\\rfcsectionlink{\1}{\2}"
+macro.rfcsectionlink.HTML    = "<a href=\"https://www.rfc-editor.org/rfc/rfc\1#section-\2\">RFC \1, section \2</a>"
+macro.rfcsectionlink.DocBook = "<link xlink:href=\"https://www.rfc-editor.org/rfc/rfc\1#section-\2\">RFC \1, section \2</link>"
+macro.rfcXmppCore            = "\\rfct{6120}{XMPP-Core}"
+macro.rfcXmppIm              = "\\rfct{6121}{XMPP-IM}"
 
 navigation.homepage     = QXmpp
 navigation.landingpage  = QXmpp
