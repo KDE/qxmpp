@@ -608,6 +608,9 @@ void tst_QXmppClient::sasl2FastFallbackKeepsListener()
     config.setPassword(u"1234"_s);
     config.setDomain(u"example.org"_s);
     config.setDisabledSaslMechanisms({});
+    // the test socket is not encrypted
+    config.setStreamSecurityMode(QXmppConfiguration::TLSDisabled);
+    config.setAllowInsecureAuthentication(true);
     config.setSasl2UserAgent(QXmppSasl2UserAgent {
         QUuid::fromString(u"d4565fa7-4d72-4749-b3d3-740edbf87770"_s),
         u"QXmpp"_s,
@@ -680,6 +683,9 @@ void tst_QXmppClient::sasl2ResumptionIgnoresStreamFeatures()
     config.setPassword(u"1234"_s);
     config.setDomain(u"example.org"_s);
     config.setDisabledSaslMechanisms({});
+    // the test socket is not encrypted
+    config.setStreamSecurityMode(QXmppConfiguration::TLSDisabled);
+    config.setAllowInsecureAuthentication(true);
 
     // previous session, then a new connection
     auto &sm = client.stream()->c2sStreamManager();

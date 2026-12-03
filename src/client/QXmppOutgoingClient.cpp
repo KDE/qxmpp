@@ -484,14 +484,21 @@ void QXmppOutgoingClient::startSasl2Auth(const Sasl2::StreamFeature &sasl2Featur
     if (d->fastTokenManager.fastFailed()) {
         effectiveFeature.fast.reset();
     }
+    // Tokens are secrets, they are neither sent nor requested on streams that are not encrypted.
+    const auto encrypted = d->socket.internalSocket()->isEncrypted();
+    auto tokenFeature = sasl2Feature;
+    if (!encrypted && !d->config.allowInsecureAuthentication()) {
+        effectiveFeature.fast.reset();
+        tokenFeature.fast.reset();
+    }
 
     // other extensions
-    d->fastTokenManager.onSasl2Authenticate(sasl2Request, sasl2Feature);
+    d->fastTokenManager.onSasl2Authenticate(sasl2Request, tokenFeature);
     d->c2sStreamManager.onSasl2Authenticate(sasl2Request, sasl2Feature);
 
     // start authentication
     auto &sasl2Manager = d->setListener<Sasl2Manager>(&d->socket);
-    sasl2Manager.authenticate(std::move(sasl2Request), d->config, effectiveFeature, this).then(this, [this, sasl2Feature](auto result) {
+    sasl2Manager.authenticate(std::move(sasl2Request), d->config, effectiveFeature, encrypted, this).then(this, [this, sasl2Feature](auto result) {
         if (auto success = std::get_if<Sasl2::Success>(&result)) {
             debug(u"Authenticated"_s);
             d->isAuthenticated = true;
@@ -518,7 +525,7 @@ void QXmppOutgoingClient::startSasl2Auth(const Sasl2::StreamFeature &sasl2Featur
 
             // If FAST token authentication failed, retry with password-based auth (XEP-0484)
             if (std::get<Sasl2Manager>(d->listener).fastUsed() &&
-                Sasl2Manager::hasAvailableMechanism(d->config, sasl2Feature.mechanisms)) {
+                Sasl2Manager::hasAvailableMechanism(d->config, sasl2Feature.mechanisms, d->socket.internalSocket()->isEncrypted())) {
                 info(u"FAST token authentication failed, retrying with password"_s);
                 d->fastTokenManager.onSasl2Failure();
                 startSasl2Auth(sasl2Feature);
@@ -536,6 +543,13 @@ void QXmppOutgoingClient::startNonSaslAuth()
     d->setListener<NonSaslAuthManager>(&d->socket).queryOptions(d->config.domain(), d->config.user()).then(this, [this](auto result) {
         if (auto *options = std::get_if<NonSaslAuthOptions>(&result)) {
             bool plainText = false;
+
+            // The password is only sent in the clear on encrypted streams, unless allowed
+            // explicitly.
+            if (options->plain && !d->socket.internalSocket()->isEncrypted() &&
+                !d->config.allowInsecureAuthentication()) {
+                options->plain = false;
+            }
 
             if (options->plain && options->digest) {
                 plainText = (d->config.nonSASLAuthMechanism() != QXmppConfiguration::NonSASLDigest);
@@ -914,7 +928,7 @@ void QXmppOutgoingClient::handleStreamFeatures(const QXmppStreamFeatures &featur
     }
     // SASL
     if (saslAvailable && configuration().useSASLAuthentication()) {
-        d->setListener<SaslManager>(&d->socket).authenticate(d->config, features.authMechanisms(), this).then(this, [this](auto result) {
+        d->setListener<SaslManager>(&d->socket).authenticate(d->config, features.authMechanisms(), d->socket.internalSocket()->isEncrypted(), this).then(this, [this](auto result) {
             if (std::holds_alternative<Success>(result)) {
                 debug(u"Authenticated"_s);
                 d->isAuthenticated = true;

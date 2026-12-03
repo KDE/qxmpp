@@ -27,14 +27,40 @@ using std::ranges::max;
 
 namespace QXmpp::Private {
 
-static auto chooseMechanism(const QXmppConfiguration &config, const QList<QString> &availableMechanisms)
-    -> std::tuple<std::optional<SaslMechanism>, QStringList>
+// Whether the mechanism can be used on a stream that is not encrypted: it must not send a secret
+// that an attacker could reuse, e.g. a password in the clear or a token.
+static bool isUsableWithoutEncryption(const SaslMechanism &mechanism)
+{
+    return std::holds_alternative<SaslScramMechanism>(mechanism) ||
+        std::holds_alternative<SaslDigestMd5Mechanism>(mechanism) ||
+        std::holds_alternative<SaslAnonymousMechanism>(mechanism);
+}
+
+// Secrets are only sent on encrypted streams, unless allowed explicitly. Otherwise an attacker
+// could remove STARTTLS from the stream features.
+static bool canUseMechanism(const QXmppConfiguration &config, bool encrypted, const SaslMechanism &mechanism)
+{
+    return encrypted || config.allowInsecureAuthentication() || isUsableWithoutEncryption(mechanism);
+}
+
+// Returns the chosen mechanism, the available mechanisms that are disabled and those that are not
+// used because the stream is not encrypted.
+static auto chooseMechanism(const QXmppConfiguration &config, const QList<QString> &availableMechanisms, bool encrypted)
+    -> std::tuple<std::optional<SaslMechanism>, QStringList, QStringList>
 {
     const auto disabled = config.disabledSaslMechanisms();
     QStringList disabledAvailable;
     auto isEnabled = [&](const QString &mechanism) {
         if (disabled.contains(mechanism)) {
             disabledAvailable.push_back(mechanism);
+            return false;
+        }
+        return true;
+    };
+    QStringList insecure;
+    auto isUsable = [&](const SaslMechanism &mechanism) {
+        if (!canUseMechanism(config, encrypted, mechanism)) {
+            insecure.push_back(mechanism.toString());
             return false;
         }
         return true;
@@ -46,13 +72,14 @@ static auto chooseMechanism(const QXmppConfiguration &config, const QList<QStrin
         views::transform(&SaslMechanism::fromString) |
         views::filter([](const auto &o) { return o.has_value(); }) |
         views::transform([](const auto &v) { return *v; }) |
-        views::filter(std::bind(&QXmppSaslClient::isMechanismAvailable, _1, config.credentialData()));
+        views::filter(std::bind(&QXmppSaslClient::isMechanismAvailable, _1, config.credentialData())) |
+        views::filter(isUsable);
 
     std::vector<SaslMechanism> mechanisms(mechanismsView.begin(), mechanismsView.end());
 
     // no mechanisms supported
     if (mechanisms.empty()) {
-        return { std::nullopt, disabledAvailable };
+        return { std::nullopt, disabledAvailable, insecure };
     }
 
     // try to use configured mechanism
@@ -61,13 +88,13 @@ static auto chooseMechanism(const QXmppConfiguration &config, const QList<QStrin
         // parse
         if (auto preferred = SaslMechanism::fromString(preferredString)) {
             if (contains(mechanisms, *preferred)) {
-                return { *preferred, {} };
+                return { *preferred, {}, {} };
             }
         }
     }
 
     // max can be used: mechanisms is not empty (checked above)
-    return { max(mechanisms), disabledAvailable };
+    return { max(mechanisms), disabledAvailable, insecure };
 }
 
 struct InitSaslAuthResult {
@@ -81,17 +108,24 @@ static InitSaslAuthResult error(QString text, AuthenticationError err)
     return { {}, SaslManager::AuthError { text, err }, {} };
 }
 
-static InitSaslAuthResult initSaslAuthentication(const QXmppConfiguration &config, const QList<QString> &availableMechanisms, QXmppLoggable *parent)
+static InitSaslAuthResult initSaslAuthentication(const QXmppConfiguration &config, const QList<QString> &availableMechanisms, bool encrypted, QXmppLoggable *parent)
 {
     auto info = [&](const auto &message) {
         Q_EMIT parent->logMessage(QXmppLogger::InformationMessage, message);
     };
 
-    auto [mechanism, disabled] = chooseMechanism(config, availableMechanisms);
+    auto [mechanism, disabled, insecure] = chooseMechanism(config, availableMechanisms, encrypted);
     if (!mechanism) {
-        auto text = disabled.empty()
+        QStringList reasons;
+        if (!disabled.empty()) {
+            reasons.push_back(u"%1 is disabled"_s.arg(disabled.join(u", ")));
+        }
+        if (!insecure.empty()) {
+            reasons.push_back(u"%1 is not used on unencrypted streams"_s.arg(insecure.join(u", ")));
+        }
+        auto text = reasons.empty()
             ? u"No supported SASL mechanism available"_s
-            : u"No supported SASL mechanism available (%1 is disabled)"_s.arg(disabled.join(u", "));
+            : u"No supported SASL mechanism available (%1)"_s.arg(reasons.join(u"; "));
 
         return error(std::move(text), { AuthenticationError::MechanismMismatch, {}, {} });
     }
@@ -149,11 +183,11 @@ static AuthenticationError::Type mapSaslCondition(std::optional<Sasl::ErrorCondi
     return Auth::NotAuthorized;
 }
 
-QXmppTask<SaslManager::AuthResult> SaslManager::authenticate(const QXmppConfiguration &config, const QList<QString> &availableMechanisms, QXmppLoggable *parent)
+QXmppTask<SaslManager::AuthResult> SaslManager::authenticate(const QXmppConfiguration &config, const QList<QString> &availableMechanisms, bool encrypted, QXmppLoggable *parent)
 {
     Q_ASSERT(!m_promise.has_value());
 
-    auto result = initSaslAuthentication(config, availableMechanisms, parent);
+    auto result = initSaslAuthentication(config, availableMechanisms, encrypted, parent);
     if (result.error) {
         return makeReadyTask<AuthResult>(std::move(*result.error));
     }
@@ -211,13 +245,12 @@ HandleElementResult SaslManager::handleElement(const QDomElement &el)
     return Rejected;
 }
 
-bool Sasl2Manager::hasAvailableMechanism(const QXmppConfiguration &config, const QList<QString> &mechanisms)
+bool Sasl2Manager::hasAvailableMechanism(const QXmppConfiguration &config, const QList<QString> &mechanisms, bool encrypted)
 {
-    auto [mechanism, disabled] = chooseMechanism(config, mechanisms);
-    return mechanism.has_value();
+    return std::get<0>(chooseMechanism(config, mechanisms, encrypted)).has_value();
 }
 
-QXmppTask<Sasl2Manager::AuthResult> Sasl2Manager::authenticate(Sasl2::Authenticate &&auth, const QXmppConfiguration &config, const Sasl2::StreamFeature &feature, QXmppLoggable *loggable)
+QXmppTask<Sasl2Manager::AuthResult> Sasl2Manager::authenticate(Sasl2::Authenticate &&auth, const QXmppConfiguration &config, const Sasl2::StreamFeature &feature, bool encrypted, QXmppLoggable *loggable)
 {
     Q_ASSERT(!m_state.has_value());
 
@@ -230,7 +263,7 @@ QXmppTask<Sasl2Manager::AuthResult> Sasl2Manager::authenticate(Sasl2::Authentica
         copy(feature.fast->mechanisms, std::back_inserter(mechanisms));
     }
 
-    auto result = initSaslAuthentication(config, mechanisms, loggable);
+    auto result = initSaslAuthentication(config, mechanisms, encrypted, loggable);
     if (result.error) {
         return makeReadyTask<AuthResult>(std::move(*result.error));
     }

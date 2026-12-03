@@ -543,7 +543,12 @@ void tst_QXmppRegistrationManager::sendStreamFeaturesToManager(bool registration
 
 void tst_QXmppRegistrationManager::setManagerConfig(const QString &username, const QString &server, const QString &password)
 {
-    client.connectToServer(username + u'@' + server, password);
+    QXmppConfiguration config;
+    config.setJid(username + u'@' + server);
+    config.setPassword(password);
+    // the fake stream features contain no STARTTLS
+    config.setStreamSecurityMode(QXmppConfiguration::TLSDisabled);
+    client.connectToServer(config);
     client.disconnectFromServer();
 }
 

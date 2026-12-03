@@ -1505,8 +1505,8 @@ bool QXmppSaslClientHt::verifySuccess(const std::optional<QByteArray> &additiona
     if (!m_done || !m_token) {
         return false;
     }
-    // Not all servers send the HMAC of the responder. The token is only used on encrypted streams
-    // whose server has been authenticated by TLS.
+    // Not all servers send the HMAC of the responder. Tokens are only used on encrypted streams
+    // (authenticating the server via TLS), unless insecure authentication has been allowed.
     if (!additionalData) {
         return true;
     }

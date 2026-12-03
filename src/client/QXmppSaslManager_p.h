@@ -31,7 +31,7 @@ public:
 
     explicit SaslManager(SendDataInterface *socket) : m_socket(socket) { }
 
-    QXmppTask<AuthResult> authenticate(const QXmppConfiguration &config, const QList<QString> &availableMechanisms, QXmppLoggable *parent);
+    QXmppTask<AuthResult> authenticate(const QXmppConfiguration &config, const QList<QString> &availableMechanisms, bool encrypted, QXmppLoggable *parent);
     HandleElementResult handleElement(const QDomElement &el);
 
 private:
@@ -50,9 +50,9 @@ public:
 
     explicit Sasl2Manager(SendDataInterface *socket) : m_socket(socket) { }
 
-    static bool hasAvailableMechanism(const QXmppConfiguration &config, const QList<QString> &mechanisms);
+    static bool hasAvailableMechanism(const QXmppConfiguration &config, const QList<QString> &mechanisms, bool encrypted);
 
-    QXmppTask<AuthResult> authenticate(Sasl2::Authenticate &&authenticate, const QXmppConfiguration &config, const Sasl2::StreamFeature &feature, QXmppLoggable *loggable);
+    QXmppTask<AuthResult> authenticate(Sasl2::Authenticate &&authenticate, const QXmppConfiguration &config, const Sasl2::StreamFeature &feature, bool encrypted, QXmppLoggable *loggable);
     HandleElementResult handleElement(const QDomElement &);
     bool fastUsed() const { return m_fastUsed; }
 

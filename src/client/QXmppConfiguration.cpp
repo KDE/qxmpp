@@ -115,10 +115,11 @@ public:
     bool useSasl2Authentication = true;
     bool useFastTokenAuthentication = true;
     bool useSASLAuthentication = true;
-    bool useNonSASLAuthentication = true;
+    bool useNonSASLAuthentication = false;
     bool ignoreSslErrors = false;
+    bool allowInsecureAuthentication = false;
 
-    QXmppConfiguration::StreamSecurityMode streamSecurityMode = QXmppConfiguration::TLSEnabled;
+    QXmppConfiguration::StreamSecurityMode streamSecurityMode = QXmppConfiguration::TLSRequired;
     QXmppConfiguration::NonSASLAuthMechanism nonSASLAuthMechanism = QXmppConfiguration::NonSASLDigest;
     QString saslAuthMechanism;
     QList<QString> disabledSaslMechanisms = { u"PLAIN"_s };
@@ -551,6 +552,37 @@ void QXmppConfiguration::setIgnoreSslErrors(bool value)
     d->ignoreSslErrors = value;
 }
 
+/*!
+    Returns whether authentication methods that send credentials an attacker could reuse may be
+    used on streams that are not encrypted.
+
+    \sa setAllowInsecureAuthentication()
+    \since QXmpp 1.18
+*/
+bool QXmppConfiguration::allowInsecureAuthentication() const
+{
+    return d->allowInsecureAuthentication;
+}
+
+/*!
+    Sets whether authentication methods that send credentials an attacker could reuse may be used
+    on streams that are not encrypted, e.g. the password in the clear (SASL PLAIN, Non-SASL
+    plaintext authentication) or tokens (FAST, OAuth).
+
+    This is independent of the streamSecurityMode(), also with TLSDisabled those methods are only
+    used if this is enabled. Mechanisms that do not reveal the credentials (e.g. SCRAM) are always
+    available. This does not enable mechanisms of disabledSaslMechanisms() (by default PLAIN), they
+    are never used. The default value is false.
+
+    \a allow.
+
+    \since QXmpp 1.18
+*/
+void QXmppConfiguration::setAllowInsecureAuthentication(bool allow)
+{
+    d->allowInsecureAuthentication = allow;
+}
+
 /*! Returns whether to make use of SASL authentication. */
 bool QXmppConfiguration::useSASLAuthentication() const
 {
@@ -567,14 +599,21 @@ void QXmppConfiguration::setUseSASLAuthentication(bool useSASL)
     d->useSASLAuthentication = useSASL;
 }
 
-/*! Returns whether to make use of non-SASL authentication. */
+/*!
+    Returns whether to make use of non-SASL authentication (\xep{0078}{Non-SASL Authentication}).
+    The default value is false.
+*/
 bool QXmppConfiguration::useNonSASLAuthentication() const
 {
     return d->useNonSASLAuthentication;
 }
 
 /*!
-    Sets whether to make use of non-SASL authentication.
+    Sets whether to make use of non-SASL authentication (\xep{0078}{Non-SASL Authentication}).
+    The default value is false.
+
+    The password is only sent in the clear if the stream is encrypted or
+    setAllowInsecureAuthentication() is enabled.
 
     \a useNonSASL.
 */
@@ -585,7 +624,7 @@ void QXmppConfiguration::setUseNonSASLAuthentication(bool useNonSASL)
 
 /*!
     Returns the specified security mode for the stream. The default value is
-    QXmppConfiguration::TLSEnabled.
+    QXmppConfiguration::TLSRequired.
 */
 QXmppConfiguration::StreamSecurityMode QXmppConfiguration::streamSecurityMode() const
 {
@@ -594,7 +633,7 @@ QXmppConfiguration::StreamSecurityMode QXmppConfiguration::streamSecurityMode() 
 
 /*!
     Specifies the specified security mode for the stream. The default value is
-    QXmppConfiguration::TLSEnabled.
+    QXmppConfiguration::TLSRequired.
 
     \a mode.
 */
@@ -642,6 +681,8 @@ void QXmppConfiguration::setSaslAuthMechanism(const QString &mechanism)
     Returns the list of disabled SASL mechanisms.
 
     Those mechanisms are not used by the client, even if no other mechanism is available.
+    Mechanisms that are not disabled are only used on unencrypted streams if they do not reveal the
+    credentials or allowInsecureAuthentication() is enabled.
 
     \since QXmpp 1.7
 */
@@ -654,6 +695,8 @@ QList<QString> QXmppConfiguration::disabledSaslMechanisms() const
     Adds to the list of disabled SASL mechanisms.
 
     Those mechanisms are not used by the client, even if no other mechanism is available.
+    Mechanisms that are not disabled are only used on unencrypted streams if they do not reveal the
+    credentials or allowInsecureAuthentication() is enabled.
 
     \since QXmpp 1.7
 
@@ -670,6 +713,8 @@ void QXmppConfiguration::addDisabledSaslMechanism(const QString &m)
     Sets the list of disabled SASL mechanisms.
 
     Those mechanisms are not used by the client, even if no other mechanism is available.
+    Mechanisms that are not disabled are only used on unencrypted streams if they do not reveal the
+    credentials or allowInsecureAuthentication() is enabled.
 
     \since QXmpp 1.7
 

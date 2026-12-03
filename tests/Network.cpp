@@ -99,6 +99,8 @@ void tst_QXmppServer::testConnect()
     config.setPassword(password);
     config.setSaslAuthMechanism(mechanism);
     config.setDisabledSaslMechanisms({});
+    // the server has no certificate
+    config.setStreamSecurityMode(QXmppConfiguration::TLSDisabled);
     client.connectToServer(config);
     loop.exec();
     QCOMPARE(client.isConnected(), connected);

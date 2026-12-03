@@ -111,6 +111,7 @@ private:
     Q_SLOT void saslManagerScramServerSignature_data();
     Q_SLOT void saslManagerScramServerSignature();
     Q_SLOT void sasl2ManagerScramServerSignature();
+    Q_SLOT void saslManagerPlainOnlyEncrypted();
     Q_SLOT void sasl2ManagerPlain();
     Q_SLOT void sasl2ManagerFailure();
     Q_SLOT void sasl2ManagerUnsupportedTasks();
@@ -799,7 +800,7 @@ void tst_QXmppSasl::saslManagerNoMechanisms()
 
     QVERIFY(QXmppSaslClient::isMechanismAvailable({ SaslScramMechanism(SaslScramMechanism::Sha1) }, config.credentialData()));
 
-    auto task = test.manager.authenticate(config, { "SCRAM-SHA-1" }, test.loggable.get());
+    auto task = test.manager.authenticate(config, { "SCRAM-SHA-1" }, true, test.loggable.get());
 
     auto [text, error] = expectFutureVariant<SaslManager::AuthError>(task);
     QCOMPARE(error.type, QXmpp::AuthenticationError::MechanismMismatch);
@@ -841,7 +842,7 @@ void tst_QXmppSasl::saslManagerScramServerSignature()
     config.setUser("user");
     config.setPassword("pencil");
 
-    auto task = test.manager.authenticate(config, { "SCRAM-SHA-1" }, test.loggable.get());
+    auto task = test.manager.authenticate(config, { "SCRAM-SHA-1" }, false, test.loggable.get());
     for (const auto &element : std::as_const(serverElements)) {
         QVERIFY(!task.isFinished());
         test.manager.handleElement(xmlToDom(element));
@@ -868,7 +869,7 @@ void tst_QXmppSasl::sasl2ManagerScramServerSignature()
         config.setUser("user");
         config.setPassword("pencil");
 
-        auto task = test.manager.authenticate(Sasl2::Authenticate(), config, Sasl2::StreamFeature { { "SCRAM-SHA-1" }, {}, {}, false }, test.loggable.get());
+        auto task = test.manager.authenticate(Sasl2::Authenticate(), config, Sasl2::StreamFeature { { "SCRAM-SHA-1" }, {}, {}, false }, true, test.loggable.get());
         test.manager.handleElement(xmlToDom(QByteArray("<challenge xmlns='urn:xmpp:sasl:2'>cj1meWtvK2QybGJiRmdPTlJ2OXFreGRhd0wzcmZjTkhZSlkxWlZ2V1ZzN2oscz1RU1hDUitRNnNlazhiZjkyLGk9NDA5Ng==</challenge>")));
         QVERIFY(!task.isFinished());
 
@@ -883,6 +884,65 @@ void tst_QXmppSasl::sasl2ManagerScramServerSignature()
         } else {
             expectFutureVariant<Sasl2Manager::AuthError>(task);
         }
+    }
+}
+
+void tst_QXmppSasl::saslManagerPlainOnlyEncrypted()
+{
+    QXmppConfiguration config;
+    config.setUser("marc");
+    config.setPassword("1234");
+    config.setDisabledSaslMechanisms({});
+
+    // not on streams that are not encrypted
+    {
+        SaslManagerTest test;
+        auto task = test.manager.authenticate(config, { "PLAIN" }, false, test.loggable.get());
+        auto [text, error] = expectFutureVariant<SaslManager::AuthError>(task);
+        QCOMPARE(error.type, QXmpp::AuthenticationError::MechanismMismatch);
+        QCOMPARE(text, u"No supported SASL mechanism available (PLAIN is not used on unencrypted streams)"_s);
+        QVERIFY(test.socket.sent.empty());
+    }
+    // both reasons are reported
+    {
+        SaslManagerTest test;
+        auto disabledConfig = config;
+        disabledConfig.setDisabledSaslMechanisms({ u"DIGEST-MD5"_s });
+        auto task = test.manager.authenticate(disabledConfig, { "PLAIN", "DIGEST-MD5" }, false, test.loggable.get());
+        auto [text, error] = expectFutureVariant<SaslManager::AuthError>(task);
+        QCOMPARE(text, u"No supported SASL mechanism available (DIGEST-MD5 is disabled; PLAIN is not used on unencrypted streams)"_s);
+    }
+    // SCRAM is used instead
+    {
+        SaslManagerTest test;
+        auto task = test.manager.authenticate(config, { "PLAIN", "SCRAM-SHA-1" }, false, test.loggable.get());
+        QVERIFY(!task.isFinished());
+        QCOMPARE(test.socket.sent.size(), 1);
+        QVERIFY(test.socket.sent.at(0).contains("mechanism=\"SCRAM-SHA-1\""));
+    }
+    // on encrypted streams
+    {
+        SaslManagerTest test;
+        auto task = test.manager.authenticate(config, { "PLAIN" }, true, test.loggable.get());
+        QVERIFY(!task.isFinished());
+        QCOMPARE(test.socket.sent.size(), 1);
+        QVERIFY(test.socket.sent.at(0).contains("mechanism=\"PLAIN\""));
+    }
+    // not with TLS disabled
+    {
+        SaslManagerTest test;
+        config.setStreamSecurityMode(QXmppConfiguration::TLSDisabled);
+        auto task = test.manager.authenticate(config, { "PLAIN" }, false, test.loggable.get());
+        QVERIFY(task.isFinished());
+        QVERIFY(test.socket.sent.empty());
+    }
+    // only if allowed explicitly
+    {
+        SaslManagerTest test;
+        config.setAllowInsecureAuthentication(true);
+        auto task = test.manager.authenticate(config, { "PLAIN" }, false, test.loggable.get());
+        QVERIFY(!task.isFinished());
+        QCOMPARE(test.socket.sent.size(), 1);
     }
 }
 
@@ -907,6 +967,7 @@ void tst_QXmppSasl::sasl2ManagerPlain()
         Sasl2::Authenticate(),
         config,
         Sasl2::StreamFeature { { "PLAIN", "SCRAM-SHA-1" }, {}, {}, false },
+        true,
         test.loggable.get());
 
     QVERIFY(!task.isFinished());
@@ -936,6 +997,7 @@ void tst_QXmppSasl::sasl2ManagerFailure()
         Sasl2::Authenticate(),
         config,
         Sasl2::StreamFeature { { "SCRAM-SHA-1" }, {}, {}, false },
+        true,
         test.loggable.get());
 
     QVERIFY(!task.isFinished());
@@ -968,6 +1030,7 @@ void tst_QXmppSasl::sasl2ManagerUnsupportedTasks()
         Sasl2::Authenticate(),
         config,
         Sasl2::StreamFeature { { "SCRAM-SHA-1" }, {}, {}, false },
+        true,
         test.loggable.get());
 
     auto handled = test.manager.handleElement(xmlToDom(
@@ -1024,7 +1087,7 @@ void tst_QXmppSasl::sasl2Fast()
     fast.onSasl2Authenticate(auth, sasl2Feature);
 
     // first: authenticate without fast, but request token
-    auto task = test.manager.authenticate(std::move(auth), config, sasl2Feature, test.loggable.get());
+    auto task = test.manager.authenticate(std::move(auth), config, sasl2Feature, true, test.loggable.get());
 
     QVERIFY(!task.isFinished());
     QCOMPARE(sent.size(), 1);
@@ -1051,7 +1114,7 @@ void tst_QXmppSasl::sasl2Fast()
     // Now authenticate with FAST token
     auth = Sasl2::Authenticate();
     fast.onSasl2Authenticate(auth, sasl2Feature);
-    task = test.manager.authenticate(std::move(auth), config, sasl2Feature, test.loggable.get());
+    task = test.manager.authenticate(std::move(auth), config, sasl2Feature, true, test.loggable.get());
     QVERIFY(!task.isFinished());
     QCOMPARE(sent.size(), 2);
     authenticateXml =
@@ -1107,7 +1170,7 @@ void tst_QXmppSasl::sasl2FastTokenRejected()
     QVERIFY(!fast.fastFailed());
     fast.onSasl2Authenticate(auth, sasl2Feature);
 
-    auto task = test.manager.authenticate(std::move(auth), config, sasl2Feature, test.loggable.get());
+    auto task = test.manager.authenticate(std::move(auth), config, sasl2Feature, true, test.loggable.get());
 
     QVERIFY(!task.isFinished());
     QCOMPARE(sent.size(), 1);
@@ -1146,7 +1209,7 @@ void tst_QXmppSasl::sasl2FastTokenRejected()
     fast.onSasl2Authenticate(auth, sasl2Feature);
     QVERIFY(!fast.fastFailed());
 
-    task = test2.manager.authenticate(std::move(auth), config, effectiveFeature, test2.loggable.get());
+    task = test2.manager.authenticate(std::move(auth), config, effectiveFeature, true, test2.loggable.get());
 
     QVERIFY(!task.isFinished());
     QCOMPARE(sent2.size(), 1);
@@ -1203,7 +1266,7 @@ void tst_QXmppSasl::sasl2FastTokenRejectedNoPassword()
     FastTokenManager fast(config);
     fast.onSasl2Authenticate(auth, sasl2Feature);
 
-    auto task = test.manager.authenticate(std::move(auth), config, sasl2Feature, test.loggable.get());
+    auto task = test.manager.authenticate(std::move(auth), config, sasl2Feature, true, test.loggable.get());
     QVERIFY(test.manager.fastUsed());
 
     // Server rejects the token
@@ -1217,7 +1280,7 @@ void tst_QXmppSasl::sasl2FastTokenRejectedNoPassword()
     QCOMPARE(err.type, QXmpp::AuthenticationError::NotAuthorized);
 
     // No password-based fallback available
-    QVERIFY(!Sasl2Manager::hasAvailableMechanism(config, sasl2Feature.mechanisms));
+    QVERIFY(!Sasl2Manager::hasAvailableMechanism(config, sasl2Feature.mechanisms, true));
 
     // Token should still be present
     QVERIFY(config.credentialData().htToken.has_value());

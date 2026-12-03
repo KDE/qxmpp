@@ -643,6 +643,8 @@ void tst_QXmppTransferManager::testSendFile()
     config.setPort(testPort);
     config.setUser("sender");
     config.setPassword("testpwd");
+    // the test server does not support TLS
+    config.setStreamSecurityMode(QXmppConfiguration::TLSDisabled);
     sender.connectToServer(config);
     sender.waitForConnect();
     QCOMPARE(sender.isConnected(), true);

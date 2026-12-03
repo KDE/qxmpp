@@ -43,9 +43,13 @@ public:
         The server may or may not have TLS feature. Server may force the encryption.
         Depending upon all this user can specify following options.
 
-        \value TLSEnabled Encryption is used if available (default).
-        \value TLSDisabled No encryption even if the server offers it.
-        \value TLSRequired Encryption must be available, otherwise the connection will not be established.
+        \value TLSEnabled Encryption is used if available. An attacker on the network can prevent
+        encryption, so credentials that could be reused by the attacker are only sent if the stream
+        is encrypted (see setAllowInsecureAuthentication()).
+        \value TLSDisabled No encryption even if the server offers it. Credentials that could be
+        reused are only sent if setAllowInsecureAuthentication() is enabled.
+        \value TLSRequired Encryption must be available, otherwise the connection will not be
+        established (default).
         \value LegacySSL Use direct TLS connection only and connect to configured host and port or domain and 5223 or 5222. No SRV records are looked up.
     */
     enum StreamSecurityMode {
@@ -135,6 +139,9 @@ public:
 
     bool ignoreSslErrors() const;
     void setIgnoreSslErrors(bool);
+
+    bool allowInsecureAuthentication() const;
+    void setAllowInsecureAuthentication(bool);
 
     QXmppConfiguration::StreamSecurityMode streamSecurityMode() const;
     void setStreamSecurityMode(QXmppConfiguration::StreamSecurityMode mode);
