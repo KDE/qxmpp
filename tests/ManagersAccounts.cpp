@@ -1635,6 +1635,13 @@ void tst_QXmppBlockingManager::pushBlocked()
     blocklist = std::get<QXmppBlocklist>(m->fetchBlocklist().result()).entries();
     auto expected = QList<QString> { "iago@shakespeare.lit", "romeo@montague.net" };
     QCOMPARE(blocklist, expected);
+
+    // unblock without items unblocks all JIDs
+    dom = xmlToDom("<iq to='juliet@capulet.com/balcony' type='set' id='push5'><unblock xmlns='urn:xmpp:blocking'/></iq>");
+    QVERIFY(TestClient::handleStanza(m, dom, {}));
+    QCOMPARE(unblockedSpy.size(), 2);
+    QCOMPARE(unblockedSpy[1][0].value<QList<QString>>(), expected);
+    QVERIFY(std::get<QXmppBlocklist>(m->fetchBlocklist().result()).entries().isEmpty());
 }
 
 void tst_QXmppBlockingManager::blockedState()

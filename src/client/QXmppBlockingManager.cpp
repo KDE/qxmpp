@@ -205,7 +205,8 @@ struct QXmppBlockingManagerPrivate {
 /*!
     \fn void QXmppBlockingManager::unblocked(const QList<QString> &jids)
 
-    Emitted when a blocklist update with new unblocked JIDs \a jids has been received.
+    Emitted when a blocklist update with new unblocked JIDs \a jids has been received. If all JIDs
+    have been unblocked, \a jids contains all previously blocked JIDs.
 
     This is also emitted when you call unblock().
 */
@@ -386,6 +387,9 @@ std::variant<Success, QXmppStanza::Error> QXmppBlockingManager::handlePush(const
         // assure blocklist has no duplicates
         makeUnique(*d->blocklist);
         Q_EMIT blocked(jids);
+    } else if (jids.isEmpty()) {
+        // without items, all JIDs have been unblocked (XEP-0191)
+        Q_EMIT unblocked(std::exchange(*d->blocklist, {}));
     } else {
         for (const auto &jid : jids) {
             d->blocklist->removeOne(jid);
