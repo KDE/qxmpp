@@ -71,6 +71,7 @@ private:
     Q_SLOT void testDeleteAccountResult_data();
     Q_SLOT void testDeleteAccountResult();
     Q_SLOT void testRegistrationFormReceived();
+    Q_SLOT void testResponsesFromOthers();
 
     Q_SLOT void sendStreamFeaturesToManager(bool registrationEnabled = true);
     Q_SLOT void setManagerConfig(const QString &username, const QString &server = u"example.org"_s, const QString &password = {});
@@ -516,6 +517,51 @@ void tst_QXmppRegistrationManager::testRegistrationFormReceived()
     TestClient::handleStanza(manager, writePacketToDom(iq));
 
     delete context;
+}
+
+void tst_QXmppRegistrationManager::testResponsesFromOthers()
+{
+    TestClient test;
+    test.configuration().setJid(u"juliet@capulet.lit/balcony"_s);
+    test.configuration().setPassword(u"old"_s);
+    auto *manager = test.addNewExtension<QXmppRegistrationManager>();
+    QSignalSpy passwordChangedSpy(manager, &QXmppRegistrationManager::passwordChanged);
+    QSignalSpy accountDeletedSpy(manager, &QXmppRegistrationManager::accountDeleted);
+    QSignalSpy formSpy(manager, &QXmppRegistrationManager::registrationFormReceived);
+
+    auto result = [](const QString &id, const QString &from) {
+        return u"<iq id='%1' from='%2' type='result'/>"_s.arg(id, from);
+    };
+    auto takeId = [&] { return xmlToDom(test.takePacket()).attribute(u"id"_s); };
+
+    manager->changePassword(u"new"_s);
+    auto id = takeId();
+    QVERIFY(!test.handleStanza(result(id, u"mallory@example.org/res"_s)));
+    QCOMPARE(passwordChangedSpy.size(), 0);
+    QCOMPARE(test.configuration().password(), u"old"_s);
+    QVERIFY(test.handleStanza(result(id, u"capulet.lit"_s)));
+    QCOMPARE(passwordChangedSpy.size(), 1);
+    QCOMPARE(test.configuration().password(), u"new"_s);
+
+    manager->deleteAccount();
+    id = takeId();
+    QVERIFY(!test.handleStanza(result(id, u"mallory@example.org/res"_s)));
+    QCOMPARE(accountDeletedSpy.size(), 0);
+
+    // only the requested form from the requested service
+    QVERIFY(!test.handleStanza(u"<iq id='form' from='capulet.lit' type='result'><query xmlns='jabber:iq:register'/></iq>"_s));
+    manager->requestRegistrationForm(u"service.capulet.lit"_s);
+    id = takeId();
+    QVERIFY(!test.handleStanza(u"<iq id='%1' from='capulet.lit' type='result'><query xmlns='jabber:iq:register'/></iq>"_s.arg(id)));
+    QCOMPARE(formSpy.size(), 0);
+    QVERIFY(test.handleStanza(u"<iq id='%1' from='service.capulet.lit' type='result'><query xmlns='jabber:iq:register'/></iq>"_s.arg(id)));
+    QCOMPARE(formSpy.size(), 1);
+
+    // the own server may respond without 'from' to requests to its domain
+    manager->requestRegistrationForm(u"capulet.lit"_s);
+    id = takeId();
+    QVERIFY(test.handleStanza(u"<iq id='%1' type='result'><query xmlns='jabber:iq:register'/></iq>"_s.arg(id)));
+    QCOMPARE(formSpy.size(), 2);
 }
 
 void tst_QXmppRegistrationManager::sendStreamFeaturesToManager(bool registrationEnabled)

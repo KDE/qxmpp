@@ -9,6 +9,7 @@
 #include "QXmppConstants_p.h"
 #include "QXmppDiscoveryManager.h"
 #include "QXmppDiscoveryManager_p.h"
+#include "QXmppJid_p.h"
 #include "QXmppOutgoingClient.h"
 #include "QXmppRegisterIq.h"
 #include "QXmppStanzaHandling_p.h"
@@ -42,7 +43,11 @@ public:
     QString deleteAccountIqId;
 
     QString registrationIqId;
+    QString registrationService;
     QXmppRegisterIq registrationFormToSend;
+
+    QString formRequestIqId;
+    QString formRequestService;
 };
 
 QXmppRegistrationManagerPrivate::QXmppRegistrationManagerPrivate()
@@ -138,6 +143,8 @@ void QXmppRegistrationManager::requestRegistrationForm(const QString &service)
     QXmppRegisterIq iq;
     iq.setType(QXmppIq::Get);
     iq.setTo(service);
+    d->formRequestIqId = iq.id();
+    d->formRequestService = service;
     client()->send(std::move(iq));
 }
 
@@ -176,8 +183,9 @@ void QXmppRegistrationManager::sendCachedRegistrationForm()
 
     d->registrationFormToSend.setType(QXmppIq::Set);
 
-    client()->send(std::move(d->registrationFormToSend));
     d->registrationIqId = d->registrationFormToSend.id();
+    d->registrationService = d->registrationFormToSend.to();
+    client()->send(std::move(d->registrationFormToSend));
 
     // clear cache
     d->registrationFormToSend = QXmppRegisterIq();
@@ -241,8 +249,24 @@ bool QXmppRegistrationManager::handleIncomingStanza(const QDomElement &stanza)
 
     if (stanza.tagName() == u"iq") {
         const QString &id = stanza.attribute(u"id"_s);
+        const auto type = stanza.attribute(u"type"_s);
+        if (id.isEmpty() || (type != u"result" && type != u"error")) {
+            return false;
+        }
 
-        if (!id.isEmpty() && id == d->registrationIqId) {
+        // The IDs of requests can be guessed, so the responses must be sent by the recipients of
+        // the requests. Requests without recipient are sent to the own server, which may respond
+        // without 'from' (e.g. before authentication), also to requests addressed to its domain.
+        const auto from = stanza.attribute(u"from"_s);
+        const auto isFrom = [&](const QString &recipient) {
+            const auto &config = client()->configuration();
+            if (recipient.isEmpty() || jidsEqual(recipient, config.domain())) {
+                return from.isEmpty() || jidsEqual(from, config.domain()) || jidsEqual(from, config.jidBare());
+            }
+            return jidsEqual(from, recipient);
+        };
+
+        if (id == d->registrationIqId && isFrom(d->registrationService)) {
             QXmppIq iq;
             iq.parse(stanza);
 
@@ -261,7 +285,7 @@ bool QXmppRegistrationManager::handleIncomingStanza(const QDomElement &stanza)
 
             d->registrationIqId.clear();
             return true;
-        } else if (!id.isEmpty() && id == d->changePasswordIqId) {
+        } else if (id == d->changePasswordIqId && isFrom({})) {
             QXmppIq iq;
             iq.parse(stanza);
 
@@ -282,7 +306,7 @@ bool QXmppRegistrationManager::handleIncomingStanza(const QDomElement &stanza)
             d->changePasswordIqId.clear();
             d->newPassword.clear();
             return true;
-        } else if (!id.isEmpty() && id == d->deleteAccountIqId) {
+        } else if (id == d->deleteAccountIqId && isFrom({})) {
             QXmppIq iq;
             iq.parse(stanza);
 
@@ -301,7 +325,9 @@ bool QXmppRegistrationManager::handleIncomingStanza(const QDomElement &stanza)
 
             d->deleteAccountIqId.clear();
             return true;
-        } else if (isIqElement<QXmppRegisterIq>(stanza)) {
+        } else if (id == d->formRequestIqId && isFrom(d->formRequestService)) {
+            d->formRequestIqId.clear();
+
             QXmppRegisterIq iq;
             iq.parse(stanza);
 
