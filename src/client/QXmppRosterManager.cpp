@@ -432,8 +432,8 @@ std::variant<Success, QXmppStanza::Error> QXmppRosterManager::handlePush(const Q
     using Error = QXmppStanza::Error;
 
     // Security check: only the server sends roster pushes, 'from' is either empty or the bare
-    // JID of the user (RFC 6121, 2.1.6)
-    if (encrypted || (!from.isEmpty() && !bareJidsEqual(from, client()->configuration().jidBare()))) {
+    // JID of the user (RFC 6121, 2.1.6), not a full JID, e.g. of another client of the account.
+    if (encrypted || (!from.isEmpty() && !jidsEqual(from, client()->configuration().jidBare()))) {
         return Error(Error::Cancel, Error::ServiceUnavailable);
     }
 

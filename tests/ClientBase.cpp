@@ -3723,6 +3723,7 @@ private:
     Q_SLOT void testMovedSubscriptionRequestReceived();
     Q_SLOT void testAddItem();
     Q_SLOT void testRemoveItem();
+    Q_SLOT void pushSender();
     Q_SLOT void testUpdateGroups();
     Q_SLOT void testDefaultStorage();
     Q_SLOT void testSetStorage();
@@ -4000,6 +4001,25 @@ void tst_QXmppRosterManager::testRemoveItem()
     auto error = err.value<QXmppStanza::Error>().value();
     QCOMPARE(error.type(), QXmppStanza::Error::Cancel);
     QCOMPARE(error.text(), u"Not found"_s);
+}
+
+void tst_QXmppRosterManager::pushSender()
+{
+    TestClient test;
+    test.configuration().setJid(u"juliet@capulet.lit/balcony"_s);
+    auto *rosterManager = test.addNewExtension<QXmppRosterManager>(&test);
+
+    auto push = [](const QString &from, const QString &jid) {
+        return u"<iq id='push' %1 type='set'><query xmlns='jabber:iq:roster'><item jid='%2'/></query></iq>"_s.arg(from, jid);
+    };
+
+    test.handleStanza(push(u"from='juliet@capulet.lit/other'"_s, u"mallory@example.org"_s));
+    test.handleStanza(push(u"from='romeo@montague.lit'"_s, u"mallory@example.org"_s));
+    QVERIFY(rosterManager->getRosterBareJids().isEmpty());
+
+    test.handleStanza(push(u"from='juliet@capulet.lit'"_s, u"romeo@montague.lit"_s));
+    test.handleStanza(push({}, u"nurse@capulet.lit"_s));
+    QCOMPARE(rosterManager->getRosterBareJids().size(), 2);
 }
 
 void tst_QXmppRosterManager::testUpdateGroups()
