@@ -321,7 +321,7 @@ QXmppTask<QXmppBlockingManager::Result> QXmppBlockingManager::block(QList<QStrin
     Otherwise the JID is still blocked, but the report is silently ignored.
 
     \since QXmpp 1.17
-    \sa block(), QXmppSpamReport
+    \sa block(), QXmppSpamReport, watchReportingSupport()
 */
 QXmppTask<QXmppBlockingManager::Result> QXmppBlockingManager::reportAndBlock(QString jid, QXmppSpamReport report)
 {
@@ -359,6 +359,22 @@ QXmppTask<QXmppBlockingManager::Result> QXmppBlockingManager::unblock(QList<QStr
 QXmppDiscoFeatureWatch QXmppBlockingManager::watchServerSupport() const
 {
     return watchServerFeature(client(), QXmpp::Namespace::Blocking);
+}
+
+/*!
+    Returns a watch on whether the own server processes \xep{0377}{Blocking Command Reports}
+    attached to blocks via reportAndBlock().
+
+    The information is requested as long as a copy of the watch exists and shared with all other
+    watches on the server information. This requires the QXmppDiscoveryManager to be registered
+    with the client. If the manager is not registered with a client, a watch that never loads is
+    returned.
+
+    \since QXmpp 1.18
+*/
+QXmppDiscoFeatureWatch QXmppBlockingManager::watchReportingSupport() const
+{
+    return watchServerFeature(client(), QXmpp::Namespace::Reporting1);
 }
 
 std::variant<Success, QXmppStanza::Error> QXmppBlockingManager::handlePush(const QString &from, bool encrypted, const QList<QString> &jids, bool block)

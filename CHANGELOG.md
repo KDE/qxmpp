@@ -140,6 +140,7 @@ Breaking changes:
  - Deprecate `QXmppMessageModeration::reason()`/`setReason()`, use `QXmppMessageRetraction::reason()` or `QXmppMessageRetracted::reason()` (@lnj, !866)
  - DOAP: Bump XEP-0425 (Moderated Message Retraction) to 0.3.2 (@lnj, !866)
  - `QXmppConfiguration::TLSRequired` is the default stream security mode and Non-SASL authentication is disabled by default; on unencrypted streams SASL PLAIN, HT mechanisms, FAST tokens and Non-SASL plaintext authentication are only used with the new `QXmppConfiguration::setAllowInsecureAuthentication()`, also with `TLSDisabled` (@lnj, !878)
+ - BlockingManager: Add `watchReportingSupport()` for the support of XEP-0377: Spam Reporting by the own server (@lnj)
 
 QXmpp 1.17.2 (November 9, 2026)
 -------------------------------
