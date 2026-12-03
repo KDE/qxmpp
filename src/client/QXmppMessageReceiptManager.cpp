@@ -12,7 +12,7 @@
 #include "QXmppE2eeMetadata.h"
 #include "QXmppJid_p.h"
 #include "QXmppMessage.h"
-#include "QXmppStanzaHandling_p.h"
+#include "QXmppMessageContext.h"
 #include "QXmppTask.h"
 #include "QXmppUtils.h"
 
@@ -29,13 +29,42 @@ QXmppMessageReceiptManager::QXmppMessageReceiptManager()
     : QXmppClientExtension()
 {
     // after the handlers of applications, like the deprecated QXmppMessageHandler
-    hooks().add<Messages::Received>(Private::messageHandler(this, &QXmppMessageReceiptManager::handleMessage), HookSequence::Late);
+    hooks().add<Messages::Received>([this](Messages::Context &context) {
+        return handleMessage(context) ? HookResult::Stop : HookResult::Continue;
+    },
+                                    HookSequence::Late);
     hooks().add<Disco::CollectInfo>([](QList<QString> &features, auto &) {
         features << ns_message_receipts.toString();
     });
 }
 
+/*!
+    Handles a received message with its \a context: emits messageDelivered() for a receipt and
+    confirms a message requesting one with a receipt, encrypted like the message. Returns whether
+    the message is a receipt, which needs no further processing.
+
+    Messages received from the stream are handled automatically. Messages retrieved via MAM, e.g.
+    while catching up, can be passed with their context from QXmppMamManager::retrieve().
+
+    \since QXmpp 1.18
+*/
+bool QXmppMessageReceiptManager::handleMessage(const Messages::Context &context)
+{
+    return processMessage(context.message(), context.e2eeMetadata());
+}
+
+/*!
+    Handles a received \a message like handleMessage(const QXmpp::Messages::Context &), the
+    receipt is encrypted if the message has QXmppStanza::e2eeMetadata().
+
+    \deprecated since QXmpp 1.18, use handleMessage(const QXmpp::Messages::Context &).
+*/
 bool QXmppMessageReceiptManager::handleMessage(const QXmppMessage &message)
+{
+    return processMessage(message, message.e2eeMetadata());
+}
+
+bool QXmppMessageReceiptManager::processMessage(const QXmppMessage &message, const std::optional<QXmppE2eeMetadata> &e2eeMetadata)
 {
     if (message.type() == QXmppMessage::Error) {
         return false;
@@ -63,7 +92,7 @@ bool QXmppMessageReceiptManager::handleMessage(const QXmppMessage &message)
         // Advise the server to store the receipt even if the message has no body.
         receipt.addHint(QXmppMessage::Store);
 
-        LegacyE2ee::reply(client(), std::move(receipt), message.e2eeMetadata());
+        LegacyE2ee::reply(client(), std::move(receipt), e2eeMetadata);
     }
 
     // Continue processing.

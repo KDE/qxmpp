@@ -33,6 +33,7 @@
 #include "QXmppMessage.h"
 #include "QXmppMessageContext.h"
 #include "QXmppMessageHandler.h"
+#include "QXmppMessageReceiptManager.h"
 #include "QXmppMessageRetraction.h"
 #include "QXmppMessages.h"
 #include "QXmppMovedManager.h"
@@ -6149,6 +6150,7 @@ private:
     Q_SLOT void messagesDecryptGroupChatWithoutRecipient();
     Q_SLOT void messagesDecryptWithoutContent();
     Q_SLOT void messagesUnsupported();
+    Q_SLOT void messagesReceiptEncrypted();
     Q_SLOT void outgoingUnencrypted();
     Q_SLOT void outgoingPrepareStop();
     Q_SLOT void outgoingEncrypted();
@@ -6509,6 +6511,26 @@ void tst_QXmppMessages::messagesDecryptWithoutContent()
     e2ee->promises.at(0).finish(E2ee::Decrypted {});
     QVERIFY(!received);
     QCOMPARE(spy.size(), 0);
+}
+
+// A receipt is encrypted like the message it confirms.
+void tst_QXmppMessages::messagesReceiptEncrypted()
+{
+    TestClient client;
+    client.configuration().setJid(u"me@example.org/res"_s);
+    auto *e2ee = client.addNewExtension<TestE2eeManager>();
+    client.addNewExtension<QXmppMessageReceiptManager>();
+
+    client.injectMessage(encryptedMessage(u"alice@example.org/phone"_s, u"1"_s));
+    E2ee::Decrypted result;
+    result.setContent(xmlToDom(u"<content xmlns='urn:xmpp:sce:1'><body xmlns='jabber:client'>secret</body><request xmlns='urn:xmpp:receipts'/></content>"_s));
+    result.setMetadata(QXmppE2eeMetadata());
+    result.setSceFrom(u"alice@example.org"_jid);
+    result.setSceTo(u"me@example.org"_jid);
+    e2ee->promises.at(0).finish(std::move(result));
+
+    QCOMPARE(e2ee->encryptRequests.size(), 1);
+    client.expectNoPacket();
 }
 
 void tst_QXmppMessages::messagesUnsupported()

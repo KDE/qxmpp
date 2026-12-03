@@ -9,6 +9,10 @@
 #include "QXmppClientExtension.h"
 #include "QXmppMessage.h"
 
+namespace QXmpp::Messages {
+class Context;
+}
+
 /*!
     \inmodule QXmpp
 
@@ -24,7 +28,11 @@ class QXMPP_EXPORT QXmppMessageReceiptManager : public QXmppClientExtension
 public:
     QXmppMessageReceiptManager();
 
-    bool handleMessage(const QXmppMessage &);
+    bool handleMessage(const QXmpp::Messages::Context &context);
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use handleMessage(const QXmpp::Messages::Context &)")]]
+    bool handleMessage(const QXmppMessage &message);
+#endif
 
     /*!
         This signal is emitted when receipt for the message with the
@@ -34,6 +42,9 @@ public:
         \a jid and \a id.
     */
     Q_SIGNAL void messageDelivered(const QString &jid, const QString &id);
+
+private:
+    bool processMessage(const QXmppMessage &message, const std::optional<QXmppE2eeMetadata> &e2eeMetadata);
 };
 
 #endif  // QXMPPMESSAGERECEIPTMANAGER_H

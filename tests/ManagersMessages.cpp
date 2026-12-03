@@ -1843,7 +1843,7 @@ void tst_QXmppMessageReceiptManager::testReceipt()
     QXmppMessage msg;
     msg.parse(xmlToDom(xml));
 
-    QCOMPARE(m_manager->handleMessage(msg), handled);
+    QCOMPARE(m_manager->handleMessage(QXmpp::Messages::Context(std::move(msg), QXmpp::Messages::Origin::Stream)), handled);
     QCOMPARE(m_messageDelivered, accept);
     QCOMPARE(m_receiptSent, sent);
 }
@@ -1860,7 +1860,7 @@ void tst_QXmppMessageReceiptManager::carbonCopies()
     message.parse(xmlToDom(u"<message to='northumberland@shakespeare.lit/other' from='kingrichard@royalty.england.lit/throne' type='chat' id='m1'>"
                            u"<request xmlns='urn:xmpp:receipts'/><body>1</body></message>"_s));
     message.setCarbonForwarded(true);
-    QVERIFY(!manager->handleMessage(message));
+    QVERIFY(!manager->handleMessage(QXmpp::Messages::Context(std::move(message), QXmpp::Messages::Origin::CarbonReceived)));
     test.expectNoPacket();
 
     // copy of a receipt sent by another own client
@@ -1868,7 +1868,7 @@ void tst_QXmppMessageReceiptManager::carbonCopies()
     receipt.parse(xmlToDom(u"<message to='kingrichard@royalty.england.lit/throne' from='northumberland@shakespeare.lit/other' type='chat'>"
                            u"<received xmlns='urn:xmpp:receipts' id='m1'/></message>"_s));
     receipt.setCarbonForwarded(true);
-    QVERIFY(manager->handleMessage(receipt));
+    QVERIFY(manager->handleMessage(QXmpp::Messages::Context(std::move(receipt), QXmpp::Messages::Origin::CarbonSent)));
     QCOMPARE(deliveredSpy.size(), 0);
 }
 
