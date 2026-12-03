@@ -214,7 +214,7 @@ PartResult prepareDomain(QStringView domain)
     \struct QXmpp::JidParsingError
     \inmodule QXmpp
 
-    Error returned when a string is not a valid \l{QXmpp::Jid}{JID}.
+    Error returned when a string is not a valid JID (see QXmpp::Jid).
 
     \since QXmpp 1.18
 */
