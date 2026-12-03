@@ -262,6 +262,10 @@ QXmppTask<EncryptedIqs::IqResult> EncryptedIqs::sendRequest(OutgoingIq iq, QXmpp
             co_return std::move(*error);
         }
         responseIq = std::get<DecryptedIq>(std::move(decrypted)).iq;
+    } else if (responseIq.attribute(u"type"_s) == u"result") {
+        // Anyone on the path (e.g. a server) could send the result. Errors may be sent in the
+        // clear by recipients that could not decrypt the request.
+        co_return QXmppError { u"The result of an end-to-end encrypted request is not encrypted"_s, SendError::EncryptionError };
     }
     co_return mapResponse(std::move(responseIq));
 }

@@ -7046,6 +7046,25 @@ void tst_QXmppMessages::iqEncrypted()
     QXmppVersionIq responseIq;
     responseIq.parse(response);
     QCOMPARE(responseIq.name(), u"Other"_s);
+
+    // results in the clear are not accepted
+    QXmppVersionIq request2;
+    request2.setTo(u"alice@example.org/phone"_s);
+    request2.setId(u"qx2"_s);
+    task = client.sendSensitiveIq(std::move(request2));
+    client.takePacket();
+    client.inject(u"<iq id='qx2' from='alice@example.org/phone' type='result'><query xmlns='jabber:iq:version'><name>Fake</name></query></iq>"_s);
+    auto error = expectFutureVariant<QXmppError>(task);
+    QCOMPARE(error.value<SendError>(), SendError::EncryptionError);
+
+    // errors in the clear are accepted, the recipient may not be able to decrypt the request
+    QXmppVersionIq request3;
+    request3.setTo(u"alice@example.org/phone"_s);
+    request3.setId(u"qx3"_s);
+    task = client.sendSensitiveIq(std::move(request3));
+    client.takePacket();
+    client.inject(u"<iq id='qx3' from='alice@example.org/phone' type='error'><error type='modify'><not-acceptable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
+    QCOMPARE(expectFutureVariant<QXmppError>(task).value<QXmppStanza::Error>()->condition(), QXmppStanza::Error::NotAcceptable);
 }
 
 void tst_QXmppMessages::iqEncryptedError()
