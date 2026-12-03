@@ -27,8 +27,10 @@ class QXmppUploadRequestManagerPrivate;
     \brief QXmppUploadService represents an HTTP File Upload service.
 
     It is used to store the JID and maximum file size for uploads.
+
+    \deprecated since QXmpp 1.18, use QXmppHttpUploadManager and QXmppHttpUploadService.
 */
-class QXMPP_EXPORT QXmppUploadService
+class [[deprecated("Use QXmppHttpUploadManager")]] QXMPP_EXPORT QXmppUploadService
 {
 public:
     QXmppUploadService();
@@ -82,9 +84,16 @@ private:
 
     \since QXmpp 1.1
 
+    \deprecated since QXmpp 1.18, use QXmppHttpUploadManager. slotReceived() and requestFailed()
+    are emitted for IQs of any sender.
+
     \ingroup qxmpp-managers
 */
-class QXMPP_EXPORT QXmppUploadRequestManager : public QXmppClientExtension
+// The deprecated manager uses the deprecated QXmppUploadService.
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
+class [[deprecated("Use QXmppHttpUploadManager")]]
+QXMPP_EXPORT QXmppUploadRequestManager : public QXmppClientExtension
 {
     Q_OBJECT
 
@@ -134,5 +143,6 @@ private:
 
     const std::unique_ptr<QXmppUploadRequestManagerPrivate> d;
 };
+QT_WARNING_POP
 
 #endif  // QXMPPUPLOADREQUESTMANAGER_H

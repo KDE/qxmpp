@@ -42,6 +42,10 @@
 #include <QObject>
 #include <QTimer>
 
+// tests also of the deprecated QXmppUploadRequestManager
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
+
 namespace HttpUpload {
 
 using namespace QXmpp;
@@ -544,6 +548,8 @@ void tst_QXmppHttpUploadManager::testUpload()
 }
 
 }  // namespace HttpUpload
+
+QT_WARNING_POP
 
 // ============================================================
 

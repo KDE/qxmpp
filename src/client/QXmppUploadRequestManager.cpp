@@ -21,6 +21,9 @@
 #include <QFileInfo>
 #include <QMimeDatabase>
 
+// implementation of the deprecated QXmppUploadRequestManager
+QT_WARNING_DISABLE_DEPRECATED
+
 using namespace QXmpp;
 using namespace QXmpp::Private;
 
