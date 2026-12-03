@@ -198,18 +198,18 @@ struct Enums::Data<Namespace> {
 
     \value Xml XML: \c{http://www.w3.org/XML/1998/namespace}
     \value Pie0 \xep{0227}{Portable Import/Export Format for XMPP-IM Servers}: \c{urn:xmpp:pie:0}
-    \value Stream XMPP: \c{http://etherx.jabber.org/streams}
-    \value Client XMPP: \c{jabber:client}
-    \value Server XMPP: \c{jabber:server}
-    \value Roster XMPP: \c{jabber:iq:roster}
-    \value Tls XMPP: \c{urn:ietf:params:xml:ns:xmpp-tls}
-    \value Sasl XMPP: \c{urn:ietf:params:xml:ns:xmpp-sasl}
-    \value Bind XMPP: \c{urn:ietf:params:xml:ns:xmpp-bind}
-    \value StreamError XMPP: \c{urn:ietf:params:xml:ns:xmpp-streams}
-    \value Session XMPP: \c{urn:ietf:params:xml:ns:xmpp-session}
-    \value Stanza XMPP: \c{urn:ietf:params:xml:ns:xmpp-stanzas}
-    \value PreApproval XMPP: \c{urn:xmpp:features:pre-approval}
-    \value RosterVersioning XMPP: \c{urn:xmpp:features:rosterver}
+    \value Stream \rfcXmppCore: \c{http://etherx.jabber.org/streams}
+    \value Client \rfcXmppCore: \c{jabber:client}
+    \value Server \rfcXmppCore: \c{jabber:server}
+    \value Roster \rfcXmppIm: \c{jabber:iq:roster}
+    \value Tls \rfcXmppCore: \c{urn:ietf:params:xml:ns:xmpp-tls}
+    \value Sasl \rfcXmppCore: \c{urn:ietf:params:xml:ns:xmpp-sasl}
+    \value Bind \rfcXmppCore: \c{urn:ietf:params:xml:ns:xmpp-bind}
+    \value StreamError \rfcXmppCore: \c{urn:ietf:params:xml:ns:xmpp-streams}
+    \value Session \rfct{3921}{XMPP-IM}: \c{urn:ietf:params:xml:ns:xmpp-session}
+    \value Stanza \rfcXmppCore: \c{urn:ietf:params:xml:ns:xmpp-stanzas}
+    \value PreApproval \rfcXmppIm: \c{urn:xmpp:features:pre-approval}
+    \value RosterVersioning \rfcXmppIm: \c{urn:xmpp:features:rosterver}
     \value Rpc \xep{0009}{Jabber-RPC}: \c{jabber:iq:rpc}
     \value FeatureNegotiation \xep{0020}{Feature Negotiation}: \c{http://jabber.org/protocol/feature-neg}
     \value LegacyOpenPgp \xep{0027}{Current Jabber OpenPGP Usage}: \c{jabber:x:encrypted}
