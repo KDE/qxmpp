@@ -44,14 +44,18 @@ bool QXmppMessageReceiptManager::handleMessage(const QXmppMessage &message)
     if (!message.receiptId().isEmpty()) {
         // Buggy clients also mark carbon messages as received; to avoid this
         // we check whether sender and receiver have the same bare JID.
-        if (!bareJidsEqual(message.from(), message.to())) {
+        // Receipts of other own clients (carbon copies) refer to messages of others.
+        if (!bareJidsEqual(message.from(), message.to()) &&
+            !bareJidsEqual(message.from(), client()->configuration().jidBare())) {
             Q_EMIT messageDelivered(message.from(), message.receiptId());
         }
         return true;
     }
 
-    // If requested, send a receipt.
-    if (message.isReceiptRequested() && !message.from().isEmpty() && !message.id().isEmpty()) {
+    // If requested, send a receipt. Not for group chat messages, which would be confirmed by each
+    // occupant (XEP-0184), and not for carbon copies, the receiving client confirms them.
+    if (message.isReceiptRequested() && !message.from().isEmpty() && !message.id().isEmpty() &&
+        message.type() != QXmppMessage::GroupChat && !message.isCarbonForwarded()) {
         QXmppMessage receipt;
         receipt.setTo(message.from());
         receipt.setReceiptId(message.id());

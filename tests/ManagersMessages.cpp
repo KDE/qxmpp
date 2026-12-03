@@ -1683,6 +1683,7 @@ private:
 
     Q_SLOT void testReceipt_data();
     Q_SLOT void testReceipt();
+    Q_SLOT void carbonCopies();
 
     void handleMessageDelivered(const QString &, const QString &)
     {
@@ -1801,6 +1802,18 @@ void tst_QXmppMessageReceiptManager::testReceipt_data()
         << true
         << false;
 
+    QTest::newRow("group chat message with receipt request")
+        << QByteArray(
+               "<message to=\"northumberland@shakespeare.lit/westminster\" "
+               "from=\"coven@chat.shakespeare.lit/thirdwitch\" "
+               "type=\"groupchat\" id=\"bi29sg183b4v\">"
+               "<request xmlns=\"urn:xmpp:receipts\"/>"
+               "<body>1</body>"
+               "</message>")
+        << false
+        << false
+        << false;
+
     QTest::newRow("message with no receipt request")
         << QByteArray(
                "<message xml:lang=\"en\" "
@@ -1833,6 +1846,30 @@ void tst_QXmppMessageReceiptManager::testReceipt()
     QCOMPARE(m_manager->handleMessage(msg), handled);
     QCOMPARE(m_messageDelivered, accept);
     QCOMPARE(m_receiptSent, sent);
+}
+
+void tst_QXmppMessageReceiptManager::carbonCopies()
+{
+    TestClient test;
+    test.configuration().setJid(u"northumberland@shakespeare.lit/westminster"_s);
+    auto *manager = test.addNewExtension<QXmppMessageReceiptManager>();
+    QSignalSpy deliveredSpy(manager, &QXmppMessageReceiptManager::messageDelivered);
+
+    // copy of a message with request received by another own client, which confirms it
+    QXmppMessage message;
+    message.parse(xmlToDom(u"<message to='northumberland@shakespeare.lit/other' from='kingrichard@royalty.england.lit/throne' type='chat' id='m1'>"
+                           u"<request xmlns='urn:xmpp:receipts'/><body>1</body></message>"_s));
+    message.setCarbonForwarded(true);
+    QVERIFY(!manager->handleMessage(message));
+    test.expectNoPacket();
+
+    // copy of a receipt sent by another own client
+    QXmppMessage receipt;
+    receipt.parse(xmlToDom(u"<message to='kingrichard@royalty.england.lit/throne' from='northumberland@shakespeare.lit/other' type='chat'>"
+                           u"<received xmlns='urn:xmpp:receipts' id='m1'/></message>"_s));
+    receipt.setCarbonForwarded(true);
+    QVERIFY(manager->handleMessage(receipt));
+    QCOMPARE(deliveredSpy.size(), 0);
 }
 
 }  // namespace MessageReceipt
