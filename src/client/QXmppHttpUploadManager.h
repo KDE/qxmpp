@@ -12,6 +12,7 @@
 #include <optional>
 #include <variant>
 
+#include <QProperty>
 #include <QUrl>
 
 class QFileInfo;
@@ -88,6 +89,7 @@ public:
         \value Supported The server supports HTTP file upload.
 
         \since QXmpp 1.13
+        \deprecated since QXmpp 1.18, only used by the deprecated support().
     */
     enum class Support {
         Unknown,
@@ -100,11 +102,20 @@ public:
     explicit QXmppHttpUploadManager(QNetworkAccessManager *netManager);
     ~QXmppHttpUploadManager();
 
+    QBindable<QList<QXmppHttpUploadService>> uploadServices() const;
+    QBindable<bool> uploadServicesLoaded() const;
+
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use uploadServices()")]]
     QList<QXmppHttpUploadService> services() const;
+    [[deprecated("Use uploadServices()")]]
     Q_SIGNAL void servicesChanged();
 
+    [[deprecated("Use uploadServices() and uploadServicesLoaded()")]]
     Support support() const;
+    [[deprecated("Use uploadServices() and uploadServicesLoaded()")]]
     Q_SIGNAL void supportChanged();
+#endif
 
     std::shared_ptr<QXmppHttpUpload> uploadFile(std::unique_ptr<QIODevice> data, const QString &filename, const QMimeType &mimeType, qint64 fileSize = -1, const QString &uploadServiceJid = {});
     std::shared_ptr<QXmppHttpUpload> uploadFile(const QFileInfo &fileInfo, const QString &filename = {}, const QString &uploadServiceJid = {});

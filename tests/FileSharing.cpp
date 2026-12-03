@@ -99,29 +99,28 @@ private:
 
     // HttpUploadManager
     Q_SLOT void testUpload();
-    Q_SLOT void testSupport();
+    Q_SLOT void testUploadServices();
 };
 
-void tst_QXmppHttpUploadManager::testSupport()
+void tst_QXmppHttpUploadManager::testUploadServices()
 {
-    using Support = QXmppHttpUploadManager::Support;
-
     TestClient test;
     test.configuration().setJid(u"juliet@capulet.example"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *manager = test.addNewExtension<QXmppHttpUploadManager>();
 
-    // support seen by handlers of servicesChanged once a service has been found
-    QList<Support> supportWithServices;
-    connect(manager, &QXmppHttpUploadManager::servicesChanged, &test, [&] {
-        if (!manager->services().isEmpty()) {
-            supportWithServices.append(manager->support());
+    // loading state seen by notifiers of the services once a service has been found
+    QList<bool> loadedWithServices;
+    auto notifier = manager->uploadServices().addNotifier([&] {
+        if (!manager->uploadServices().value().isEmpty()) {
+            loadedWithServices.append(manager->uploadServicesLoaded().value());
         }
     });
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
-    QCOMPARE(manager->support(), Support::Unknown);
+    QVERIFY(manager->uploadServices().value().isEmpty());
+    QVERIFY(!manager->uploadServicesLoaded().value());
 
     auto itemsId = test.expectPacketRandomOrder(
         u"<iq id='qx1' to='capulet.example' type='get'><query xmlns='http://jabber.org/protocol/disco#items'/></iq>"_s);
@@ -133,15 +132,25 @@ void tst_QXmppHttpUploadManager::testSupport()
 
     auto uploadId = test.expectPacketRandomOrder(
         u"<iq id='qx1' to='upload.capulet.example' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
+    auto slowId = test.expectPacketRandomOrder(
+        u"<iq id='qx1' to='slow.capulet.example' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
     test.inject(u"<iq id='" + uploadId + u"' from='upload.capulet.example' type='result'>"
                                          "<query xmlns='http://jabber.org/protocol/disco#info'>"
                                          "<identity category='store' type='file'/>"
                                          "<feature var='urn:xmpp:http:upload:0'/>"
                                          "</query></iq>");
 
-    // supported before the discovery of the other service has finished
-    QCOMPARE(manager->support(), Support::Supported);
-    QCOMPARE(supportWithServices, QList { Support::Supported });
+    // available before the discovery of the other service has finished
+    QCOMPARE(manager->uploadServices().value().size(), 1);
+    QCOMPARE(manager->uploadServices().value().at(0).jid(), u"upload.capulet.example"_s);
+    QVERIFY(!manager->uploadServicesLoaded().value());
+    QCOMPARE(loadedWithServices, QList { false });
+
+    test.inject(u"<iq id='" + slowId + u"' from='slow.capulet.example' type='result'>"
+                                       "<query xmlns='http://jabber.org/protocol/disco#info'/>"
+                                       "</iq>");
+    QVERIFY(manager->uploadServicesLoaded().value());
+    QCOMPARE(manager->uploadServices().value().size(), 1);
 }
 
 void tst_QXmppHttpUploadManager::testHandleStanza_data()

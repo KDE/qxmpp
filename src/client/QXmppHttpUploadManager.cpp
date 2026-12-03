@@ -30,6 +30,7 @@ using namespace QXmpp::Private;
     \sa QXmppHttpUploadManager::support()
 
     \since QXmpp 1.13
+    \deprecated since QXmpp 1.18, use uploadServices() and uploadServicesLoaded() instead.
 */
 
 /*!
@@ -38,6 +39,7 @@ using namespace QXmpp::Private;
     \sa QXmppHttpUploadManager::services()
 
     \since QXmpp 1.13
+    \deprecated since QXmpp 1.18, use uploadServices() instead.
 */
 
 class QXmppHttpUploadServicePrivate : public QSharedData
@@ -318,26 +320,33 @@ struct QXmppHttpUploadManagerPrivate {
             return result;
         });
 
+        servicesLoaded.setBinding([this] {
+            return servicesWatch->loaded().value();
+        });
         support.setBinding([this]() -> QXmppHttpUploadManager::Support {
             using enum QXmppHttpUploadManager::Support;
             if (!services.value().isEmpty()) {
                 return Supported;
             }
-            return servicesWatch->loaded().value() ? Unsupported : Unknown;
+            return servicesLoaded.value() ? Unsupported : Unknown;
         });
 
+        QT_WARNING_PUSH
+        QT_WARNING_DISABLE_DEPRECATED
         servicesNotifier = services.addNotifier([this]() {
             Q_EMIT q->servicesChanged();
         });
         supportNotifier = support.addNotifier([this]() {
             Q_EMIT q->supportChanged();
         });
+        QT_WARNING_POP
     }
 
     QXmppHttpUploadManager *q;
     QNetworkAccessManager *netManager;
     QProperty<QXmppHttpUploadManager::Support> support { QXmppHttpUploadManager::Support::Unknown };
     QProperty<QList<QXmppHttpUploadService>> services;
+    QProperty<bool> servicesLoaded { false };
     std::optional<QXmppDiscoServicesWatch> servicesWatch;
     QPropertyNotifier servicesNotifier;
     QPropertyNotifier supportNotifier;
@@ -365,9 +374,46 @@ QXmppHttpUploadManager::QXmppHttpUploadManager(QNetworkAccessManager *netManager
 }
 
 /*!
+    Returns the HTTP File Upload services discovered on the own server.
+
+    Services are added as soon as they have been discovered, even if the discovery of other
+    services is still running. Check uploadServicesLoaded() to distinguish a server without
+    upload services from a discovery that has not finished yet.
+
+    \code
+    if (!manager->uploadServices().value().isEmpty()) {
+        // files can be uploaded
+    } else if (manager->uploadServicesLoaded().value()) {
+        // the server does not support HTTP File Upload
+    }
+    \endcode
+
+    \sa uploadServicesLoaded(), {Reactive Properties}
+    \since QXmpp 1.18
+*/
+QBindable<QList<QXmppHttpUploadService>> QXmppHttpUploadManager::uploadServices() const
+{
+    return &d->services;
+}
+
+/*!
+    Returns whether the discovery of the HTTP File Upload services on the own server has finished.
+
+    The discovery runs again on every new session.
+
+    \sa uploadServices()
+    \since QXmpp 1.18
+*/
+QBindable<bool> QXmppHttpUploadManager::uploadServicesLoaded() const
+{
+    return &d->servicesLoaded;
+}
+
+/*!
     Returns all discovered HTTP File Upload services.
 
     \since QXmpp 1.13
+    \deprecated since QXmpp 1.18, use uploadServices() instead.
 */
 QList<QXmppHttpUploadService> QXmppHttpUploadManager::services() const
 {
@@ -378,6 +424,8 @@ QList<QXmppHttpUploadService> QXmppHttpUploadManager::services() const
     \fn QXmppHttpUploadManager::servicesChanged()
 
     \brief Emitted when services have changed.
+
+    \deprecated since QXmpp 1.18, use uploadServices() instead.
 */
 
 /*!
@@ -387,6 +435,7 @@ QList<QXmppHttpUploadService> QXmppHttpUploadManager::services() const
     discovery of other services is still running.
 
     \since QXmpp 1.13
+    \deprecated since QXmpp 1.18, use uploadServices() and uploadServicesLoaded() instead.
 */
 QXmppHttpUploadManager::Support QXmppHttpUploadManager::support() const
 {
@@ -397,6 +446,8 @@ QXmppHttpUploadManager::Support QXmppHttpUploadManager::support() const
     \fn QXmppHttpUploadManager::supportChanged()
 
     \brief Emitted when support has changed.
+
+    \deprecated since QXmpp 1.18, use uploadServices() and uploadServicesLoaded() instead.
 */
 
 QXmppHttpUploadManager::~QXmppHttpUploadManager() = default;
@@ -570,6 +621,7 @@ void QXmppHttpUploadManager::onUnregistered(QXmppClient *)
     d->servicesNotifier = {};
     d->supportNotifier = {};
     d->services = QList<QXmppHttpUploadService>();
+    d->servicesLoaded = false;
     d->support = Support::Unknown;
     d->servicesWatch = {};
 }
@@ -627,7 +679,7 @@ QXmppTask<QXmppHttpUploadManager::SlotResult> QXmppHttpUploadManager::requestSlo
                                                                                   const QMimeType &mimeType,
                                                                                   const QString &uploadService)
 {
-    if (support() != Support::Supported && uploadService.isEmpty()) {
+    if (d->services.value().isEmpty() && uploadService.isEmpty()) {
         co_return SlotResult(QXmppError {
             u"Couldn't request upload slot: No service found."_s, {} });
     }
