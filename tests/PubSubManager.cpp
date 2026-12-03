@@ -1311,6 +1311,15 @@ void tst_QXmppPubSubManager::testEventNotifications_data()
                "</event>"
                "</message>")
         << true;
+    // PubSub services and PEP have bare JIDs, e.g. MUC occupants could send events otherwise
+    QTest::addRow("full-jid")
+        << QStringLiteral(
+               "<message from='pubsub.shakespeare.lit/res' to='francisco@denmark.lit' id='foo'>"
+               "<event xmlns='http://jabber.org/protocol/pubsub#event'>"
+               "<items node='princely_musings'><item id='1'/></items>"
+               "</event>"
+               "</message>")
+        << false;
     QTest::addRow("additional-subelement")
         << QStringLiteral(
                "<message from='pubsub.shakespeare.lit' to='francisco@denmark.lit' id='foo'>"

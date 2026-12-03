@@ -53,6 +53,10 @@ using namespace QXmpp::Private;
     if the 'from' attribute is empty) and the name of the node. It returns
     QXmpp::HookResult::Stop if it handled the event.
 
+    Events from full JIDs are ignored, PubSub services and PEP nodes have bare JIDs. Handlers still
+    need to check whether the service is the expected one, anyone can send events from their own
+    JID.
+
     \since QXmpp 1.18
 */
 
@@ -909,7 +913,9 @@ bool QXmppPubSubManager::handleIncomingStanza(const QDomElement &element)
         // without 'from', the event is from the own account (RFC 6120, section 8.1.2.1)
         const auto from = element.attribute(u"from"_s);
         const auto service = jidOrNull(from.isEmpty() ? client()->configuration().jidBare() : from);
-        if (service.isNull()) {
+        // PubSub services and PEP nodes have bare JIDs. Others could send events from their full
+        // JIDs, e.g. occupants of MUC rooms in the name of the room.
+        if (service.isNull() || !service.isBare()) {
             return false;
         }
         const auto node = event.firstChildElement().attribute(u"node"_s);
