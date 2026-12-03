@@ -2534,6 +2534,10 @@ struct Account {
                 prepareBodyOnly(message);
             }
         });
+        client.hooks(&owner).add<QXmpp::Messages::Received>([this](QXmpp::Messages::Context &context) {
+            receivedMetadata = context.e2eeMetadata();
+            return HookResult::Continue;
+        });
         // the result of sendMessage() without waiting for the acknowledgement of the server
         client.hooks(&owner).add<QXmpp::Messages::ConfirmDelivery>([this](const QXmpp::Messages::OutgoingMessage &message, std::optional<Result<QXmpp::Messages::Confirmation>> &) {
             sent = message;
@@ -2619,6 +2623,8 @@ struct Account {
     FakePubSubService &service;
     OmemoManager *manager;
     std::optional<Version> encryption;
+    // of the latest received message
+    std::optional<QXmppE2eeMetadata> receivedMetadata;
     bool automatic = false;
     std::function<void(QXmpp::Messages::BodyOnlyMessage &)> prepareBodyOnly;
     int bodyOnlyPrepared = 0;
@@ -3589,7 +3595,7 @@ void tst_OmemoManager2::messages()
     QCOMPARE(received.constFirst().body(), u"Hello Bob"_s);
     // The used pre key is replaced in the bundle.
     QCOMPARE(server.requestCount(u"publish"_s), 1);
-    const auto metadata = *received.constFirst().e2eeMetadata();
+    const auto metadata = *bob.receivedMetadata;
     QCOMPARE(metadata.encryptionNamespace(), versionNamespace(version));
     QCOMPARE(metadata.senderKey(), alice.manager->d->versions.at(version).sessions->ownIdentityKey());
     QCOMPARE(bob.trust->trustLevel(versionNamespace(version), alice.jid(), metadata.senderKey()).result(), TrustLevel::AutomaticallyTrusted);
@@ -3871,12 +3877,12 @@ void tst_OmemoManager2::automaticVersion()
     // OMEMO 2 is preferred, also if the OMEMO 0 element comes first
     auto received = bob.receive(alice, withOmemo0First(message));
     QCOMPARE(received.value(0).body(), u"Hello Bob"_s);
-    QCOMPARE(received.value(0).e2eeMetadata()->encryptionNamespace(), E2ee::Omemo2.toString());
-    QCOMPARE(received.value(0).e2eeMetadata()->contentEncryption(), E2ee::ContentEncryption::Sce);
+    QCOMPARE(bob.receivedMetadata->encryptionNamespace(), E2ee::Omemo2.toString());
+    QCOMPARE(bob.receivedMetadata->contentEncryption(), E2ee::ContentEncryption::Sce);
     received = bobLegacy.receive(alice, message);
     QCOMPARE(received.value(0).body(), u"Hello Bob"_s);
-    QCOMPARE(received.value(0).e2eeMetadata()->encryptionNamespace(), E2ee::Omemo0.toString());
-    QCOMPARE(received.value(0).e2eeMetadata()->contentEncryption(), E2ee::ContentEncryption::BodyOnly);
+    QCOMPARE(bobLegacy.receivedMetadata->encryptionNamespace(), E2ee::Omemo0.toString());
+    QCOMPARE(bobLegacy.receivedMetadata->contentEncryption(), E2ee::ContentEncryption::BodyOnly);
 }
 
 // A device list without devices is requested once per login, e.g. the OMEMO 2 one of a contact
@@ -4185,9 +4191,9 @@ void tst_OmemoManager2::automaticHiddenOmemo2Device()
     QCOMPARE(alicePhone.receive(alice, message).value(0).body(), u"Hello"_s);
     const auto received = bob.receive(alice, message);
     QCOMPARE(received.value(0).body(), u"Hello"_s);
-    QCOMPARE(received.value(0).e2eeMetadata()->encryptionNamespace(), E2ee::Omemo0.toString());
+    QCOMPARE(bob.receivedMetadata->encryptionNamespace(), E2ee::Omemo0.toString());
     // decrypted by the provider of OMEMO 2, but only the body was encrypted
-    QCOMPARE(received.value(0).e2eeMetadata()->contentEncryption(), E2ee::ContentEncryption::BodyOnly);
+    QCOMPARE(bob.receivedMetadata->contentEncryption(), E2ee::ContentEncryption::BodyOnly);
 }
 
 void tst_OmemoManager2::encryptionInfo_data()
@@ -4668,7 +4674,7 @@ void tst_OmemoManager2::stickyOmemo2()
     QVERIFY(!message.contains(OMEMO0_ELEMENT));
     auto received = bob.receive(alice, message);
     QCOMPARE(received.value(0).body(), u"Still OMEMO 2"_s);
-    QCOMPARE(received.value(0).e2eeMetadata()->encryptionNamespace(), E2ee::Omemo2.toString());
+    QCOMPARE(bob.receivedMetadata->encryptionNamespace(), E2ee::Omemo2.toString());
 
     // not removed while listed for OMEMO 0
     auto &d = *alice.manager->d;

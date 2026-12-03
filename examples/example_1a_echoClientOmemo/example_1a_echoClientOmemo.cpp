@@ -8,6 +8,7 @@
 #include "QXmppCarbonManagerV2.h"
 #include "QXmppE2eeMetadata.h"
 #include "QXmppMessage.h"
+#include "QXmppMessageContext.h"
 #include "QXmppMessages.h"
 #include "QXmppOmemoManager.h"
 #include "QXmppOmemoMemoryStorage.h"
@@ -18,7 +19,11 @@
 EchoClientOmemo::EchoClientOmemo(QObject *parent)
     : QXmppClient(parent)
 {
-    connect(this, &QXmppClient::messageReceived, this, &EchoClientOmemo::messageReceived);
+    // The context of a received message provides the metadata of its decryption.
+    hooks(this).add<QXmpp::Messages::Received>([this](QXmpp::Messages::Context &context) {
+        handleMessage(context);
+        return QXmpp::HookResult::Continue;
+    });
 
     addNewExtension<QXmppPubSubManager>();
     addNewExtension<QXmppCarbonManagerV2>();
@@ -46,13 +51,14 @@ EchoClientOmemo::EchoClientOmemo(QObject *parent)
 
 EchoClientOmemo::~EchoClientOmemo() = default;
 
-void EchoClientOmemo::messageReceived(const QXmppMessage &message)
+void EchoClientOmemo::handleMessage(const QXmpp::Messages::Context &context)
 {
+    const auto &message = context.message();
     if (message.body().isEmpty()) {
         return;
     }
 
-    const auto metadata = message.e2eeMetadata();
+    const auto &metadata = context.e2eeMetadata();
     const auto encryption = metadata ? metadata->encryptionNamespace() : QString();
     if (auto from = QXmpp::Jid::fromString(message.from())) {
         if (encryption == QXmpp::E2ee::Omemo0 || encryption == QXmpp::E2ee::Omemo2) {

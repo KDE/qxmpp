@@ -285,8 +285,12 @@ public:
     QList<QXmppExtendedAddress> extendedAddresses() const;
     void setExtendedAddresses(const QList<QXmppExtendedAddress> &extendedAddresses);
 
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use QXmpp::Messages::Context::e2eeMetadata() or QXmpp::Iq::Context::e2eeMetadata()")]]
     std::optional<QXmppE2eeMetadata> e2eeMetadata() const;
+    [[deprecated("Use QXmpp::Messages::Context::e2eeMetadata() or QXmpp::Iq::Context::e2eeMetadata()")]]
     void setE2eeMetadata(const std::optional<QXmppE2eeMetadata> &e2eeMetadata);
+#endif
 
     void parse(const QDomElement &element) override;
 

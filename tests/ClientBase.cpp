@@ -6303,11 +6303,13 @@ void tst_QXmppMessages::messagesDecrypt()
 
     std::vector<std::tuple<QString, DecryptionState, QString>> delivered;
     QXmppMessage decryptedMessage;
+    std::optional<QXmppE2eeMetadata> decryptedMetadata;
     QString decryptedEncryption, contextEncryption;
     client.hooks(&owner).add<Received>([&](Context &context) {
         delivered.emplace_back(context.message().id(), context.decryptionState(), context.message().body());
         if (context.decryptionState() == DecryptionState::Decrypted) {
             decryptedMessage = context.message();
+            decryptedMetadata = context.e2eeMetadata();
             decryptedEncryption = context.e2eeMetadata()->encryptionNamespace();
             contextEncryption = context.encryptionNamespace();
         }
@@ -6336,11 +6338,11 @@ void tst_QXmppMessages::messagesDecrypt()
     QVERIFY(!decryptedMessage.extensions().contains<TestEncrypted>());
     QVERIFY(!decryptedMessage.extensions().contains<Xml::Element>());
     QVERIFY(decryptedMessage.publicExtensions().contains<Xml::Element>());
-    QCOMPARE(decryptedMessage.e2eeMetadata()->contentEncryption(), E2ee::ContentEncryption::Sce);
+    QCOMPARE(decryptedMetadata->contentEncryption(), E2ee::ContentEncryption::Sce);
     QCOMPARE(decryptedMessage.e2eeFallbackBody(), u"fallback"_s);
     QCOMPARE(decryptedEncryption, TestEncryption);
     QCOMPARE(contextEncryption, TestEncryption);
-    QCOMPARE(decryptedMessage.e2eeMetadata()->encryption(), QXmpp::UnknownEncryption);
+    QCOMPARE(decryptedMetadata->encryption(), QXmpp::UnknownEncryption);
 }
 
 void tst_QXmppMessages::messagesDecryptSenderMismatch()
@@ -7297,9 +7299,11 @@ void tst_QXmppMessages::bodyOnlyDecrypt()
 
     QObject owner;
     std::optional<QXmppMessage> received;
+    std::optional<QXmppE2eeMetadata> metadata;
     std::optional<DecryptionState> state;
     client.hooks(&owner).add<Received>([&](Context &context) {
         received = context.message();
+        metadata = context.e2eeMetadata();
         state = context.decryptionState();
         return HookResult::Continue;
     });
@@ -7322,8 +7326,8 @@ void tst_QXmppMessages::bodyOnlyDecrypt()
     // only the fallback marker of the encryption refers to the fallback body
     QCOMPARE(received->fallbackMarkers().size(), 1);
     QCOMPARE(received->fallbackMarkers().at(0).forNamespace(), u"urn:xmpp:reply:0"_s);
-    QCOMPARE(received->e2eeMetadata()->encryptionNamespace(), TestBodyEncryption);
-    QCOMPARE(received->e2eeMetadata()->contentEncryption(), E2ee::ContentEncryption::BodyOnly);
+    QCOMPARE(metadata->encryptionNamespace(), TestBodyEncryption);
+    QCOMPARE(metadata->contentEncryption(), E2ee::ContentEncryption::BodyOnly);
 }
 
 void tst_QXmppMessages::decryptContentEncryption_data()
@@ -7363,8 +7367,10 @@ void tst_QXmppMessages::decryptContentEncryption()
     });
 
     std::optional<QXmppMessage> received;
+    std::optional<QXmppE2eeMetadata> metadata;
     client.hooks(&owner).add<Received>([&](Context &context) {
         received = context.message();
+        metadata = context.e2eeMetadata();
         return HookResult::Continue;
     });
 
@@ -7379,7 +7385,7 @@ void tst_QXmppMessages::decryptContentEncryption()
 
     QVERIFY(received);
     QCOMPARE(received->body(), u"secret"_s);
-    QCOMPARE(received->e2eeMetadata()->contentEncryption(), contentEncryption);
+    QCOMPARE(metadata->contentEncryption(), contentEncryption);
 }
 
 // A trust message next to a body-only encryption has been sent in the clear, e.g. added by a
@@ -7651,8 +7657,10 @@ void tst_QXmppMessages::decryptPreferred()
 
     QObject owner;
     std::optional<QXmppMessage> received;
+    std::optional<QXmppE2eeMetadata> metadata;
     client.hooks(&owner).add<Received>([&](Context &context) {
         received = context.message();
+        metadata = context.e2eeMetadata();
         return HookResult::Continue;
     });
 
@@ -7665,7 +7673,7 @@ void tst_QXmppMessages::decryptPreferred()
         QVERIFY(sce->requests.empty());
         QVERIFY(received);
         QCOMPARE(received->body(), u"secret"_s);
-        QCOMPARE(received->e2eeMetadata()->encryptionNamespace(), TestBodyEncryption);
+        QCOMPARE(metadata->encryptionNamespace(), TestBodyEncryption);
     } else {
         QCOMPARE(sce->requests.size(), 1);
         sce->promises.front().finish(decrypted(u"from sce"_s, u"alice@example.org"_jid, u"me@example.org"_jid));

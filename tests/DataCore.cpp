@@ -438,14 +438,18 @@ void tst_QXmppStanza::errorJingleCondition()
     serializePacket(error2, xml);
 }
 
+// tests the deprecated API
 void tst_QXmppStanza::testEncryption()
 {
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
     QXmppStanzaStub stanza;
     QVERIFY(!stanza.e2eeMetadata().has_value());
     QXmppE2eeMetadata e2eeMetadata;
     e2eeMetadata.setEncryption(QXmpp::Omemo2);
     stanza.setE2eeMetadata(e2eeMetadata);
     QCOMPARE(stanza.e2eeMetadata()->encryption(), QXmpp::Omemo2);
+    QT_WARNING_POP
 }
 
 void tst_QXmppStanza::testEncryptionNamespace()
@@ -482,24 +486,18 @@ void tst_QXmppStanza::testEncryptionNamespace()
 
 void tst_QXmppStanza::testSenderKey()
 {
-    QXmppStanzaStub stanza;
-    QVERIFY(!stanza.e2eeMetadata().has_value());
     QXmppE2eeMetadata e2eeMetadata;
+    QVERIFY(e2eeMetadata.senderKey().isNull());
     e2eeMetadata.setSenderKey(QByteArray::fromBase64(QByteArrayLiteral("aFABnX7Q/rbTgjBySYzrT2FsYCVYb49mbca5yB734KQ=")));
-    stanza.setE2eeMetadata(e2eeMetadata);
-    QCOMPARE(stanza.e2eeMetadata()->senderKey(), QByteArray::fromBase64(QByteArrayLiteral("aFABnX7Q/rbTgjBySYzrT2FsYCVYb49mbca5yB734KQ=")));
+    QCOMPARE(e2eeMetadata.senderKey(), QByteArray::fromBase64(QByteArrayLiteral("aFABnX7Q/rbTgjBySYzrT2FsYCVYb49mbca5yB734KQ=")));
 }
 
 void tst_QXmppStanza::testSceTimestamp()
 {
-    QXmppStanzaStub stanza;
-    QVERIFY(!stanza.e2eeMetadata().has_value());
     QXmppE2eeMetadata e2eeMetadata;
-    QVERIFY(e2eeMetadata.senderKey().isNull());
     QVERIFY(e2eeMetadata.sceTimestamp().isNull());
     e2eeMetadata.setSceTimestamp(QDateTime(QDate(2022, 01, 01), QTime()));
-    stanza.setE2eeMetadata(e2eeMetadata);
-    QCOMPARE(stanza.e2eeMetadata()->sceTimestamp(), QDateTime(QDate(2022, 01, 01), QTime()));
+    QCOMPARE(e2eeMetadata.sceTimestamp(), QDateTime(QDate(2022, 01, 01), QTime()));
 }
 
 }  // namespace Stanza

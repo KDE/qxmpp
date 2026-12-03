@@ -61,7 +61,10 @@ bool QXmppMessageReceiptManager::handleMessage(const Messages::Context &context)
 */
 bool QXmppMessageReceiptManager::handleMessage(const QXmppMessage &message)
 {
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
     return processMessage(message, message.e2eeMetadata());
+    QT_WARNING_POP
 }
 
 bool QXmppMessageReceiptManager::processMessage(const QXmppMessage &message, const std::optional<QXmppE2eeMetadata> &e2eeMetadata)

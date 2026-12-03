@@ -11,7 +11,9 @@
 
 #include <QHash>
 
-class QXmppMessage;
+namespace QXmpp::Messages {
+class Context;
+}
 
 class EchoClientOmemo : public QXmppClient
 {
@@ -21,9 +23,9 @@ public:
     EchoClientOmemo(QObject *parent = nullptr);
     ~EchoClientOmemo() override;
 
-    void messageReceived(const QXmppMessage &);
-
 private:
+    void handleMessage(const QXmpp::Messages::Context &context);
+
     QXmppAtmTrustMemoryStorage m_trustStorage;
     // encryption of the last message per contact
     QHash<QXmpp::Jid, QString> m_encryptions;

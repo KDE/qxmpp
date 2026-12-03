@@ -925,6 +925,9 @@ void QXmppStanza::setExtendedAddresses(const QList<QXmppExtendedAddress> &addres
 /*!
     Returns additional data for end-to-end encryption purposes.
 
+    \deprecated since QXmpp 1.18, use QXmpp::Messages::Context::e2eeMetadata() for received
+    messages and QXmpp::Iq::Context::e2eeMetadata() for IQ requests.
+
     \since QXmpp 1.5
 */
 std::optional<QXmppE2eeMetadata> QXmppStanza::e2eeMetadata() const
@@ -937,6 +940,9 @@ std::optional<QXmppE2eeMetadata> QXmppStanza::e2eeMetadata() const
 
 /*!
     Sets additional data for end-to-end encryption purposes.
+
+    \deprecated since QXmpp 1.18, use QXmpp::Messages::Context::e2eeMetadata() for received
+    messages and QXmpp::Iq::Context::e2eeMetadata() for IQ requests.
 
     \since QXmpp 1.5
 

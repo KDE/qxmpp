@@ -129,7 +129,11 @@ static void applyDecrypted(Context &context, E2ee::Decrypted &&decrypted, const 
         message.setFallbackMarkers({});
     }
     message.parseExtensions(decrypted.content(), SceSensitive);
+    // for applications still using the deprecated QXmppStanza::e2eeMetadata()
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
     message.setE2eeMetadata(decrypted.metadata());
+    QT_WARNING_POP
 
     d.e2eeMetadata = decrypted.metadata();
     d.decryptionState = DecryptionState::Decrypted;

@@ -380,9 +380,14 @@ bool handleIqType(Handler handler,
 {
     if (isPayloadType<IqType>(std::tuple { tagName, xmlNamespace })) {
         if (auto iq = parseElement<IqType>(element)) {
+#if QXMPP_DEPRECATED_SINCE(1, 18)
             if constexpr (std::is_base_of_v<QXmppIq, IqType>) {
+                QT_WARNING_PUSH
+                QT_WARNING_DISABLE_DEPRECATED
                 iq->setE2eeMetadata(e2eeMetadata);
+                QT_WARNING_POP
             }
+#endif
 
             processHandleIqResult(client, element.attribute(u"id"_s), element.attribute(u"from"_s), e2eeMetadata,
                                   invokeIqHandler(std::forward<Handler>(handler), std::move(*iq)));
