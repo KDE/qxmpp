@@ -34,8 +34,8 @@ namespace QXmpp::Messages {
     Messages of the same conversation are processed in the order in which they were received,
     also across the asynchronous decryption.
 
-    Messages sent via QXmppClient::sendMessage() and send() (and the deprecated QXmppClient::sendSensitive() and
-    QXmppClient::reply()) run through these phases:
+    Messages sent via QXmppClient::sendMessage() and QXmppClient::send() (and the deprecated
+    QXmppClient::sendSensitive() and QXmppClient::reply()) run through these phases:
     \list 1
     \li SelectEncryption: asynchronous, usually the application selects the encryption with its
         policy per contact.
@@ -49,7 +49,7 @@ namespace QXmpp::Messages {
         recipients of an encryption protecting only the body (e.g. OMEMO 0).
     \li Send.
     \li ConfirmDelivery: asynchronous, e.g. MUC waits for the reflection of the room. The task
-        returned by QXmppClient::sendMessage() or send() finishes afterwards.
+        returned by QXmppClient::sendMessage() or QXmppClient::send() finishes afterwards.
     \endlist
 
     Outgoing messages to the same JID are sent in the order in which they were passed, also
@@ -536,5 +536,245 @@ std::any *Context::attachInternal(std::type_index type, std::any &&value)
 {
     return &(d->attachments.insert_or_assign(type, std::move(value)).first->second);
 }
+
+/*!
+    \fn const QXmppMessage &QXmpp::Messages::EncryptionSelection::message() const
+
+    Returns the message to be sent.
+*/
+
+/*!
+    \fn const QXmpp::Jid &QXmpp::Messages::EncryptionSelection::to() const
+
+    Returns the JID of the recipient of the message, the own bare JID for messages to the own
+    account.
+*/
+
+/*!
+    \fn bool QXmpp::Messages::EncryptionSelection::isRequired() const
+
+    Returns whether the message must be encrypted, see
+    QXmppSendStanzaParams::isEncryptionRequired(). It is also set for sensitive stanzas of
+    QXmpp's managers.
+*/
+
+/*!
+    \fn const QString &QXmpp::Messages::EncryptionSelection::encryption() const
+
+    Returns the namespace of the selected encryption (see QXmpp::E2ee), empty for sending the
+    message unencrypted (default).
+*/
+
+/*!
+    \fn void QXmpp::Messages::EncryptionSelection::setEncryption(QStringView encryption)
+
+    Selects the encryption with the namespace \a encryption, empty for sending the message
+    unencrypted.
+*/
+
+/*!
+    \fn const QXmppMessage &QXmpp::Messages::BodyOnlyMessage::original() const
+
+    Returns the message as sent to the recipients of encryptions protecting more than the body.
+*/
+
+/*!
+    \fn QXmppMessage &QXmpp::Messages::BodyOnlyMessage::message()
+
+    Returns the message for the recipients of an encryption protecting only the body.
+*/
+
+/*!
+    \fn const QXmppMessage &QXmpp::Messages::BodyOnlyMessage::message() const
+    \overload
+*/
+
+/*!
+    \fn QList<QString> &QXmpp::Messages::BodyOnlyMessage::unprotectedNamespaces()
+
+    Returns the namespaces of the sensitive elements that are sent in the clear to the
+    recipients of an encryption protecting only the body. Other sensitive elements are dropped.
+*/
+
+/*!
+    \fn const QList<QString> &QXmpp::Messages::BodyOnlyMessage::unprotectedNamespaces() const
+    \overload
+*/
+
+/*!
+    \fn bool QXmpp::Messages::BodyOnlyMessage::isUnsupported() const
+
+    Returns whether the message is not sent to the recipients of an encryption protecting only
+    the body.
+*/
+
+/*!
+    \fn void QXmpp::Messages::BodyOnlyMessage::setUnsupported()
+
+    Marks the message as not to be sent to the recipients of an encryption protecting only the
+    body.
+*/
+
+/*!
+    \fn QXmppMessage &QXmpp::Messages::OutgoingMessage::message()
+
+    Returns the message without end-to-end encryption.
+*/
+
+/*!
+    \fn const QXmppMessage &QXmpp::Messages::OutgoingMessage::message() const
+    \overload
+*/
+
+/*!
+    \fn const QXmppSendStanzaParams &QXmpp::Messages::OutgoingMessage::params() const
+
+    Returns the parameters for sending the message.
+*/
+
+/*!
+    \fn const QString &QXmpp::Messages::OutgoingMessage::encryption() const
+
+    Returns the namespace of the encryption, empty if the message is sent unencrypted. After
+    encrypting, it is the encryption actually used, e.g. OMEMO 2 or OMEMO 0 for
+    QXmpp::Omemo::Automatic.
+*/
+
+/*!
+    \fn QList<QXmpp::Jid> &QXmpp::Messages::OutgoingMessage::recipientJids()
+
+    Returns the bare JIDs the message is encrypted for, see QXmpp::Messages::ResolveRecipients.
+*/
+
+/*!
+    \fn const QList<QXmpp::Jid> &QXmpp::Messages::OutgoingMessage::recipientJids() const
+    \overload
+*/
+
+/*!
+    \fn std::optional<QXmpp::E2ee::ContentEncryption> QXmpp::Messages::OutgoingMessage::contentEncryption() const
+
+    Returns what has been encrypted of the message, set after encrypting.
+*/
+
+/*!
+    \fn const std::any &QXmpp::Messages::OutgoingMessage::encryptionInfo() const
+
+    Returns the information of the encryption provider, e.g. QXmpp::Omemo::EncryptionInfo, set
+    after encrypting.
+*/
+
+/*!
+    \fn const std::optional<QXmppError> &QXmpp::Messages::OutgoingMessage::error() const
+
+    Returns the error making sending fail, set by handlers of QXmpp::Messages::Prepare and
+    QXmpp::Messages::ResolveRecipients.
+*/
+
+/*!
+    \fn void QXmpp::Messages::OutgoingMessage::setError(QXmppError error)
+
+    Sets the \a error making sending fail.
+*/
+
+/*!
+    \fn QXmpp::Messages::DeliveryState QXmpp::Messages::Sent::deliveryState() const
+
+    Returns how far the delivery of the message has been confirmed.
+*/
+
+/*!
+    \fn const std::optional<QXmppStanzaId> &QXmpp::Messages::Sent::archiveId() const
+
+    Returns the ID of the message in the archive of the recipient if a handler of
+    QXmpp::Messages::ConfirmDelivery has reported it, see QXmpp::Messages::Confirmation.
+*/
+
+/*!
+    \fn const QXmppMessage &QXmpp::Messages::Sent::message() const
+
+    Returns the message as prepared by the pipeline, without end-to-end encryption.
+*/
+
+/*!
+    \fn const QXmppSendStanzaParams &QXmpp::Messages::Sent::params() const
+
+    Returns the parameters used for sending the message.
+*/
+
+/*!
+    \fn const QString &QXmpp::Messages::Sent::encryption() const
+
+    Returns the namespace of the encryption actually used, empty if the message has been sent
+    unencrypted.
+*/
+
+/*!
+    \fn const QList<QXmpp::Jid> &QXmpp::Messages::Sent::recipientJids() const
+
+    Returns the bare JIDs the message has been encrypted for.
+*/
+
+/*!
+    \fn std::optional<QXmpp::E2ee::ContentEncryption> QXmpp::Messages::Sent::contentEncryption() const
+
+    Returns what has been encrypted of the message.
+*/
+
+/*!
+    \fn const std::any &QXmpp::Messages::Sent::encryptionInfo() const
+
+    Returns the information of the encryption provider, e.g. QXmpp::Omemo::EncryptionInfo.
+*/
+
+/*!
+    \fn const QXmpp::Jid &QXmpp::Messages::ArchiveInfo::archiveJid() const
+
+    Returns the bare JID of the archive, e.g. of the own account or of a MUC room.
+*/
+
+/*!
+    \fn void QXmpp::Messages::ArchiveInfo::setArchiveJid(QXmpp::Jid jid)
+
+    Sets the bare JID of the archive to \a jid.
+*/
+
+/*!
+    \fn const QString &QXmpp::Messages::ArchiveInfo::id() const
+
+    Returns the ID of the message in the archive.
+*/
+
+/*!
+    \fn void QXmpp::Messages::ArchiveInfo::setId(const QString &id)
+
+    Sets the \a id of the message in the archive.
+*/
+
+/*!
+    \fn const QString &QXmpp::Messages::ArchiveInfo::queryId() const
+
+    Returns the ID of the archive query the message is a result of.
+*/
+
+/*!
+    \fn void QXmpp::Messages::ArchiveInfo::setQueryId(const QString &id)
+
+    Sets the \a id of the archive query the message is a result of.
+*/
+
+/*!
+    \fn const QXmpp::Jid &QXmpp::Messages::ArchiveInfo::occupantJid() const
+
+    Returns the real JID of the sender as reported by a MUC archive (\xep{0313}{Message Archive
+    Management}). It is null if there is none, more than one or it is invalid. It is not checked
+    against the room, see QXmppMucManagerV2.
+*/
+
+/*!
+    \fn void QXmpp::Messages::ArchiveInfo::setOccupantJid(QXmpp::Jid jid)
+
+    Sets the real JID of the sender to \a jid.
+*/
 
 }  // namespace QXmpp::Messages
