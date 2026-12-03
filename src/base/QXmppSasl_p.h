@@ -103,6 +103,9 @@ struct Success {
     static constexpr std::tuple XmlTag = { u"success", ns_sasl };
     static std::optional<Success> fromDom(const QDomElement &);
     void toXml(XmlWriter &) const;
+
+    // additional data with success (RFC 6120, section 6.3.10)
+    std::optional<QByteArray> additionalData;
 };
 
 }  // namespace Sasl
@@ -422,6 +425,9 @@ public:
     virtual void setCredentials(const QXmpp::Private::Credentials &) = 0;
     virtual QXmpp::Private::SaslMechanism mechanism() const = 0;
     virtual std::optional<QByteArray> respond(const QByteArray &challenge) = 0;
+    // Whether the server has been authenticated after it reported success, with the additional
+    // data of the success. Mechanisms not authenticating the server always succeed.
+    virtual bool verifySuccess(const std::optional<QByteArray> &) { return true; }
 
     static bool isMechanismAvailable(QXmpp::Private::SaslMechanism, const QXmpp::Private::Credentials &);
     static std::unique_ptr<QXmppSaslClient> create(const QString &mechanism, QObject *parent = nullptr);
@@ -502,6 +508,7 @@ public:
     void setCredentials(const QXmpp::Private::Credentials &) override;
     QXmpp::Private::SaslMechanism mechanism() const override { return { QXmpp::Private::SaslDigestMd5Mechanism() }; }
     std::optional<QByteArray> respond(const QByteArray &challenge) override;
+    bool verifySuccess(const std::optional<QByteArray> &additionalData) override;
 
 private:
     QString m_password;
@@ -563,6 +570,7 @@ public:
     void setCredentials(const QXmpp::Private::Credentials &) override;
     QXmpp::Private::SaslMechanism mechanism() const override { return { m_mechanism }; }
     std::optional<QByteArray> respond(const QByteArray &challenge) override;
+    bool verifySuccess(const std::optional<QByteArray> &additionalData) override;
 
 private:
     QXmpp::Private::SaslScramMechanism m_mechanism;
@@ -589,6 +597,7 @@ public:
     void setCredentials(const QXmpp::Private::Credentials &credentials) override { m_token = credentials.htToken; }
     QXmpp::Private::SaslMechanism mechanism() const override { return { m_mechanism }; }
     std::optional<QByteArray> respond(const QByteArray &challenge) override;
+    bool verifySuccess(const std::optional<QByteArray> &additionalData) override;
 
 private:
     std::optional<QXmpp::Private::HtToken> m_token;

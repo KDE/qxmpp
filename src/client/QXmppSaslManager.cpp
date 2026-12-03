@@ -116,6 +116,13 @@ static InitSaslAuthResult initSaslAuthentication(const QXmppConfiguration &confi
     }
 }
 
+// The server reported success, but it could not prove that it knows the credentials.
+static SaslManager::AuthError serverNotAuthenticated()
+{
+    return { u"The server could not be authenticated"_s,
+             AuthenticationError { AuthenticationError::ProcessingError, {}, {} } };
+}
+
 static AuthenticationError::Type mapSaslCondition(std::optional<Sasl::ErrorCondition> condition)
 {
     using Auth = AuthenticationError;
@@ -172,7 +179,11 @@ HandleElementResult SaslManager::handleElement(const QDomElement &el)
         return Rejected;
     }
 
-    if (Success::fromDom(el)) {
+    if (auto success = Success::fromDom(el)) {
+        if (!m_saslClient->verifySuccess(success->additionalData)) {
+            finish(serverNotAuthenticated());
+            return Finished;
+        }
         finish(QXmpp::Success());
         return Finished;
     } else if (auto challenge = Challenge::fromDom(el)) {
@@ -280,6 +291,10 @@ HandleElementResult Sasl2Manager::handleElement(const QDomElement &el)
             return Finished;
         }
     } else if (auto success = Success::fromDom(el)) {
+        if (!m_state->sasl->verifySuccess(success->additionalData)) {
+            finish(serverNotAuthenticated());
+            return Finished;
+        }
         finish(std::move(*success));
         return Finished;
     } else if (auto failure = Failure::fromDom(el)) {

@@ -167,15 +167,33 @@ void Response::toXml(XmlWriter &writer) const
 
 std::optional<Success> Success::fromDom(const QDomElement &el)
 {
-    if (elementXmlTag(el) == XmlTag) {
+    if (elementXmlTag(el) != XmlTag) {
+        return {};
+    }
+
+    const auto text = el.text();
+    if (text.isEmpty()) {
         return Success();
+    }
+    // '=' is additional data of zero length
+    if (text == u"=") {
+        return Success { QByteArray() };
+    }
+    if (auto value = parseBase64(text)) {
+        return Success { *value };
     }
     return {};
 }
 
 void Success::toXml(XmlWriter &writer) const
 {
-    writer.write(Element { XmlTag });
+    if (!additionalData) {
+        writer.write(Element { XmlTag });
+    } else if (additionalData->isEmpty()) {
+        writer.write(TextElement { XmlTag, u"=" });
+    } else {
+        writer.write(TextElement { XmlTag, Base64 { *additionalData } });
+    }
 }
 
 }  // namespace Sasl
@@ -989,6 +1007,15 @@ std::optional<QByteArray> QXmppSaslClientDigestMd5::respond(const QByteArray &ch
     }
 }
 
+bool QXmppSaslClientDigestMd5::verifySuccess(const std::optional<QByteArray> &additionalData)
+{
+    // 'rspauth' is sent in a challenge or with the success
+    if (m_step == 2 && additionalData) {
+        respond(*additionalData);
+    }
+    return m_step == 3;
+}
+
 QXmppSaslClientFacebook::QXmppSaslClientFacebook(QObject *parent)
     : QXmppSaslClient(parent), m_step(0)
 {
@@ -1123,15 +1150,25 @@ std::optional<QByteArray> QXmppSaslClientScram::respond(const QByteArray &challe
         return clientFinalMessageBare + QByteArrayLiteral(",p=") + clientProof.toBase64();
     } else if (m_step == 2) {
         const QMap<char, QByteArray> input = parseGS2(challenge);
-        m_step++;
         if (QByteArray::fromBase64(input.value('v')) == m_serverSignature) {
+            m_step++;
             return QByteArray();
         }
+        warning(u"QXmppSaslClientScram : Invalid server signature"_s);
         return {};
     } else {
-        warning(u"QXmppSaslClientPlain : Invalid step"_s);
+        warning(u"QXmppSaslClientScram : Invalid step"_s);
         return {};
     }
+}
+
+bool QXmppSaslClientScram::verifySuccess(const std::optional<QByteArray> &additionalData)
+{
+    // the server signature is sent in a challenge or with the success
+    if (m_step == 2 && additionalData) {
+        respond(*additionalData);
+    }
+    return m_step == 3;
 }
 
 QXmppSaslClientWindowsLive::QXmppSaslClientWindowsLive(QObject *parent)
@@ -1447,8 +1484,6 @@ QByteArray QXmppSaslDigestMd5::serializeMessage(const QMap<QByteArray, QByteArra
 
 std::optional<QByteArray> QXmppSaslClientHt::respond(const QByteArray &challenge)
 {
-    // TODO: verify <additional-data/> provided by SASL 2 (hmac of 'Responder' + cb data).
-
     Q_ASSERT(m_mechanism.channelBindingType == QXmpp::Private::SaslHtMechanism::None);
 
     if (m_done || !challenge.isEmpty() || !m_token || m_mechanism != m_token->mechanism) {
@@ -1463,4 +1498,31 @@ std::optional<QByteArray> QXmppSaslClientHt::respond(const QByteArray &challenge
 
     m_done = true;
     return username().toUtf8() + char(0) + hmac.result();
+}
+
+bool QXmppSaslClientHt::verifySuccess(const std::optional<QByteArray> &additionalData)
+{
+    if (!m_done || !m_token) {
+        return false;
+    }
+    // Not all servers send the HMAC of the responder. The token is only used on encrypted streams
+    // whose server has been authenticated by TLS.
+    if (!additionalData) {
+        return true;
+    }
+
+    QMessageAuthenticationCode hmac(
+        ianaHashAlgorithmToQt(m_mechanism.hashAlgorithm),
+        m_token->secret.toUtf8());
+    hmac.addData("Responder");
+    const auto expected = hmac.result();
+    if (additionalData->size() != expected.size()) {
+        return false;
+    }
+    // compare in constant time
+    char difference = 0;
+    for (qsizetype i = 0; i < expected.size(); i++) {
+        difference |= char(additionalData->at(i) ^ expected.at(i));
+    }
+    return difference == 0;
 }

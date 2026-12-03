@@ -108,6 +108,9 @@ private:
     Q_SLOT void saslManagerNoMechanisms();
 
     // SASL 2 client manager
+    Q_SLOT void saslManagerScramServerSignature_data();
+    Q_SLOT void saslManagerScramServerSignature();
+    Q_SLOT void sasl2ManagerScramServerSignature();
     Q_SLOT void sasl2ManagerPlain();
     Q_SLOT void sasl2ManagerFailure();
     Q_SLOT void sasl2ManagerUnsupportedTasks();
@@ -802,6 +805,87 @@ void tst_QXmppSasl::saslManagerNoMechanisms()
     QCOMPARE(error.type, QXmpp::AuthenticationError::MechanismMismatch);
 }
 
+void tst_QXmppSasl::saslManagerScramServerSignature_data()
+{
+    QTest::addColumn<QList<QByteArray>>("serverElements");
+    QTest::addColumn<bool>("success");
+
+    // RFC 5802, section 5
+    const QByteArray serverFirst = "<challenge xmlns='urn:ietf:params:xml:ns:xmpp-sasl'>cj1meWtvK2QybGJiRmdPTlJ2OXFreGRhd0wzcmZjTkhZSlkxWlZ2V1ZzN2oscz1RU1hDUitRNnNlazhiZjkyLGk9NDA5Ng==</challenge>";
+    QTest::newRow("success-with-signature")
+        << QList<QByteArray> { serverFirst, "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'>dj1ybUY5cHFWOFM3c3VBb1pXamE0ZEpSa0ZzS1E9</success>" }
+        << true;
+    QTest::newRow("challenge-with-signature")
+        << QList<QByteArray> { serverFirst, "<challenge xmlns='urn:ietf:params:xml:ns:xmpp-sasl'>dj1ybUY5cHFWOFM3c3VBb1pXamE0ZEpSa0ZzS1E9</challenge>", "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>" }
+        << true;
+    QTest::newRow("success-without-signature")
+        << QList<QByteArray> { serverFirst, "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>" }
+        << false;
+    QTest::newRow("success-with-wrong-signature")
+        << QList<QByteArray> { serverFirst, "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'>dj1BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE9</success>" }
+        << false;
+    QTest::newRow("success-before-proof")
+        << QList<QByteArray> { "<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>" }
+        << false;
+}
+
+void tst_QXmppSasl::saslManagerScramServerSignature()
+{
+    QFETCH(QList<QByteArray>, serverElements);
+    QFETCH(bool, success);
+
+    QXmppSaslDigestMd5::setNonce("fyko+d2lbbFgONRv9qkxdawL");
+    SaslManagerTest test;
+
+    QXmppConfiguration config;
+    config.setUser("user");
+    config.setPassword("pencil");
+
+    auto task = test.manager.authenticate(config, { "SCRAM-SHA-1" }, test.loggable.get());
+    for (const auto &element : std::as_const(serverElements)) {
+        QVERIFY(!task.isFinished());
+        test.manager.handleElement(xmlToDom(element));
+    }
+
+    QVERIFY(task.isFinished());
+    if (success) {
+        expectFutureVariant<QXmpp::Success>(task);
+    } else {
+        auto [text, error] = expectFutureVariant<SaslManager::AuthError>(task);
+        QCOMPARE(error.type, QXmpp::AuthenticationError::ProcessingError);
+    }
+}
+
+void tst_QXmppSasl::sasl2ManagerScramServerSignature()
+{
+    for (const auto &[additionalData, success] : { std::pair { QByteArray("dj1ybUY5cHFWOFM3c3VBb1pXamE0ZEpSa0ZzS1E9"), true },
+                                                   std::pair { QByteArray("dj1BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE9"), false },
+                                                   std::pair { QByteArray(), false } }) {
+        QXmppSaslDigestMd5::setNonce("fyko+d2lbbFgONRv9qkxdawL");
+        Sasl2ManagerTest test;
+
+        QXmppConfiguration config;
+        config.setUser("user");
+        config.setPassword("pencil");
+
+        auto task = test.manager.authenticate(Sasl2::Authenticate(), config, Sasl2::StreamFeature { { "SCRAM-SHA-1" }, {}, {}, false }, test.loggable.get());
+        test.manager.handleElement(xmlToDom(QByteArray("<challenge xmlns='urn:xmpp:sasl:2'>cj1meWtvK2QybGJiRmdPTlJ2OXFreGRhd0wzcmZjTkhZSlkxWlZ2V1ZzN2oscz1RU1hDUitRNnNlazhiZjkyLGk9NDA5Ng==</challenge>")));
+        QVERIFY(!task.isFinished());
+
+        const auto additionalDataElement = additionalData.isEmpty() ? QByteArray() : "<additional-data>" + additionalData + "</additional-data>";
+        test.manager.handleElement(xmlToDom(
+            QByteArray("<success xmlns='urn:xmpp:sasl:2'>") + additionalDataElement +
+            "<authorization-identifier>user@example.org</authorization-identifier></success>"));
+
+        QVERIFY(task.isFinished());
+        if (success) {
+            expectFutureVariant<Sasl2::Success>(task);
+        } else {
+            expectFutureVariant<Sasl2Manager::AuthError>(task);
+        }
+    }
+}
+
 void tst_QXmppSasl::sasl2ManagerPlain()
 {
     Sasl2ManagerTest test;
@@ -840,6 +924,7 @@ void tst_QXmppSasl::sasl2ManagerPlain()
 
 void tst_QXmppSasl::sasl2ManagerFailure()
 {
+    QXmppSaslDigestMd5::setNonce("OI08/m+QRm6Ma+fKOjuqVXtz40sR5u9/u5GN6sSW0rs=");
     Sasl2ManagerTest test;
     auto &sent = test.socket.sent;
 
