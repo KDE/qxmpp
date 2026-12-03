@@ -8,6 +8,7 @@
 #include "QXmppClient.h"
 #include "QXmppConstants_p.h"
 #include "QXmppIq.h"
+#include "QXmppJid_p.h"
 #include "QXmppStanzaHandling_p.h"
 #include "QXmppTask.h"
 #include "QXmppUtils.h"
@@ -69,6 +70,7 @@ public:
     QXmppBookmarkSet bookmarks;
     QXmppBookmarkSet pendingBookmarks;
     QString pendingId;
+    QString pendingRequestId;
     bool bookmarksReceived;
 };
 
@@ -123,7 +125,20 @@ bool QXmppBookmarkManager::setBookmarks(const QXmppBookmarkSet &bookmarks)
 bool QXmppBookmarkManager::handleIncomingStanza(const QDomElement &stanza)
 {
     if (stanza.tagName() == u"iq") {
-        if (isIqElement<QXmppPrivateStorageIq>(stanza)) {
+        const auto type = stanza.attribute(u"type"_s);
+        if (type != u"result" && type != u"error") {
+            return false;
+        }
+        // Only responses to the own requests are used. The private XML storage belongs to the own
+        // account, so other senders could only respond with the IDs of the requests.
+        const auto id = stanza.attribute(u"id"_s);
+        const auto from = stanza.attribute(u"from"_s);
+        if (id.isEmpty() || (id != d->pendingRequestId && id != d->pendingId) ||
+            (!from.isEmpty() && !jidsEqual(from, client()->configuration().jidBare()))) {
+            return false;
+        }
+
+        if (id == d->pendingRequestId) {
             QXmppPrivateStorageIq iq;
             iq.parse(stanza);
 
@@ -132,8 +147,9 @@ bool QXmppBookmarkManager::handleIncomingStanza(const QDomElement &stanza)
                 d->bookmarksReceived = true;
                 Q_EMIT bookmarksReceived(d->bookmarks);
             }
+            d->pendingRequestId.clear();
             return true;
-        } else if (!d->pendingId.isEmpty() && stanza.attribute(u"id"_s) == d->pendingId) {
+        } else {
             QXmppIq iq;
             iq.parse(stanza);
             if (iq.type() == QXmppIq::Result) {
@@ -151,6 +167,7 @@ void QXmppBookmarkManager::requestBookmarks()
 {
     QXmppPrivateStorageIq iq;
     iq.setType(QXmppIq::Get);
+    d->pendingRequestId = iq.id();
     client()->send(std::move(iq));
 }
 
@@ -158,4 +175,6 @@ void QXmppBookmarkManager::resetBookmarks()
 {
     d->bookmarks = QXmppBookmarkSet();
     d->bookmarksReceived = false;
+    d->pendingRequestId.clear();
+    d->pendingId.clear();
 }

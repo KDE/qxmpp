@@ -13,6 +13,8 @@
 #include "QXmppBitsOfBinaryData.h"
 #include "QXmppBitsOfBinaryDataList.h"
 #include "QXmppBlockingManager.h"
+#include "QXmppBookmarkManager.h"
+#include "QXmppBookmarkSet.h"
 #include "QXmppClient.h"
 #include "QXmppConstants_p.h"
 #include "QXmppDataForm.h"
@@ -1623,6 +1625,52 @@ void tst_QXmppBlockingManager::blockedState()
 
 // ============================================================
 
+class tst_QXmppBookmarkManager : public QObject
+{
+    Q_OBJECT
+
+private:
+    Q_SLOT void onlyResponsesToOwnRequests();
+};
+
+void tst_QXmppBookmarkManager::onlyResponsesToOwnRequests()
+{
+    TestClient client;
+    client.configuration().setJid(u"juliet@capulet.lit/balcony"_s);
+    auto *manager = client.addNewExtension<QXmppBookmarkManager>();
+    QSignalSpy receivedSpy(manager, &QXmppBookmarkManager::bookmarksReceived);
+
+    client.simulateConnected();
+    const auto id = xmlToDom(client.takePacket()).attribute(u"id"_s);
+    QVERIFY(!id.isEmpty());
+
+    auto result = [](const QString &id, const QString &from) {
+        return u"<iq id='%1' %2 type='result'>"
+               u"<query xmlns='jabber:iq:private'>"
+               u"<storage xmlns='storage:bookmarks'><conference jid='trap@muc.example.org' autojoin='true'/></storage>"
+               u"</query>"
+               u"</iq>"_s.arg(id, from);
+    };
+
+    // not requested
+    QVERIFY(!client.handleStanza(result(u"other"_s, {})));
+    // from others
+    QVERIFY(!client.handleStanza(result(id, u"from='mallory@example.org/res'"_s)));
+    QCOMPARE(receivedSpy.size(), 0);
+    QVERIFY(!manager->areBookmarksReceived());
+
+    QVERIFY(client.handleStanza(result(id, u"from='juliet@capulet.lit'"_s)));
+    QCOMPARE(receivedSpy.size(), 1);
+    QVERIFY(manager->areBookmarksReceived());
+    QCOMPARE(manager->bookmarks().conferences().size(), 1);
+
+    // answered once
+    QVERIFY(!client.handleStanza(result(id, {})));
+    QCOMPARE(receivedSpy.size(), 1);
+}
+
+// ============================================================
+
 namespace RegisterIq {
 
 class tst_QXmppRegisterIq : public QObject
@@ -2101,6 +2149,6 @@ void tst_QXmppRegisterIq::registerUnregistration()
 
 }  // namespace RegisterIq
 
-QXMPP_TEST_MAIN(Registration::tst_QXmppRegistrationManager, tst_QXmppAccountMigrationManager, tst_QXmppMovedManager, Blocking::tst_QXmppBlockingManager, RegisterIq::tst_QXmppRegisterIq)
+QXMPP_TEST_MAIN(Registration::tst_QXmppRegistrationManager, tst_QXmppAccountMigrationManager, tst_QXmppMovedManager, Blocking::tst_QXmppBlockingManager, tst_QXmppBookmarkManager, RegisterIq::tst_QXmppRegisterIq)
 
 #include "ManagersAccounts.moc"
