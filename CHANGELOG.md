@@ -92,6 +92,19 @@ QXmpp 1.18.0 (UNRELEASED)
  - Add `QXmppColorGeneration::generateRgb()` and `generateColor()` with a custom HSLuv saturation and lightness, e.g. for adapting colors to the background (@lnj, !874)
  - OMEMO: Allow publishing no device label: `OmemoManager::setDeviceLabel()` takes `DefaultDeviceLabel`, `NoDeviceLabel` or a custom label, `effectiveDeviceLabel()` returns the published label (@lnj, !869)
  - Disable Nagle's algorithm on the XMPP socket, which delayed requests by up to the server's delayed ACK (e.g. 40 ms) (@lnj, !862)
+ - SASL: Authenticate the server with SCRAM and DIGEST-MD5 also via the additional data of the success, authentication fails if the server could not be authenticated; verify the responder data of HT mechanisms (FAST) if sent (@lnj, !878)
+ - Drop IQ responses that were not sent by the recipient of the request (@lnj, !878)
+ - BookmarkManager, ArchiveManager, RegistrationManager, VCardManager: Only use responses to own requests from the recipient of the request (@lnj, !878)
+ - MamManager: `archivedMessageReceived()` is only emitted for unknown queries if the message is from the own archive (@lnj, !878)
+ - RosterManager: Only accept roster pushes from the own bare JID, not from full JIDs of the own account (@lnj, !878)
+ - PubSubManager: Ignore events from full JIDs (@lnj, !878)
+ - CallInviteManager: Use the sender of the message as call partner instead of the JID of the Jingle element, ignore carbon copies of messages sent by other own clients (@lnj, !878)
+ - MessageReceiptManager: Do not send receipts for group chat messages and carbon copies, do not report carbon copies of own receipts as delivery (@lnj, !878)
+ - JingleMessageInitiationManager: Ignore carbon copies of messages sent by other own clients (@lnj, !878)
+ - BlockingManager: Unblock all JIDs on unblock pushes without items (@lnj, !878)
+ - MixManager: Fix crash on configuration and information events without items (@lnj, !878)
+ - HttpUpload: Strip newlines from the header values of upload slots (@lnj, !878)
+ - Deprecate `QXmppUploadRequestManager` and `QXmppUploadService`, use `QXmppHttpUploadManager` (@lnj, !878)
 
 Breaking changes:
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)
@@ -115,6 +128,7 @@ Breaking changes:
  - Update XEP-0424 (Message Retraction) to 0.6.0: add `QXmppMessageRetraction::reason()` and `QXmppMessageRetracted::reason()`, add the id of the retraction message to tombstones (`QXmppMessageRetracted::retractionId()`) and make the id of `<retract/>` optional (@lnj, !866)
  - Deprecate `QXmppMessageModeration::reason()`/`setReason()`, use `QXmppMessageRetraction::reason()` or `QXmppMessageRetracted::reason()` (@lnj, !866)
  - DOAP: Bump XEP-0425 (Moderated Message Retraction) to 0.3.2 (@lnj, !866)
+ - `QXmppConfiguration::TLSRequired` is the default stream security mode and Non-SASL authentication is disabled by default; on unencrypted streams SASL PLAIN, HT mechanisms, FAST tokens and Non-SASL plaintext authentication are only used with the new `QXmppConfiguration::setAllowInsecureAuthentication()`, also with `TLSDisabled` (@lnj, !878)
 
 QXmpp 1.17.2 (November 9, 2026)
 -------------------------------
