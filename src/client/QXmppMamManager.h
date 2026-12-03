@@ -128,7 +128,8 @@ public:
         \a queryId.
 
         For queries sent via retrieveArchivedMessages(), only messages sent by the queried archive
-        are emitted (since QXmpp 1.18).
+        are emitted. Messages of other queries are only emitted if they are sent by the archive of
+        the own account (since QXmpp 1.18).
     */
     Q_SIGNAL void archivedMessageReceived(const QString &queryId, const QXmppMessage &message);
 

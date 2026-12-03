@@ -404,10 +404,15 @@ bool QXmppMamManager::handleIncomingStanza(const QDomElement &element)
                 }
                 d->processMessage(queryId, itr->second, std::move(message));
             } else {
-                // signal-based API, results of queries sent manually via QXmppMamQueryIq can't be
-                // checked
-                if (auto signalItr = d->signalQueries.find(queryId.toStdString());
-                    signalItr != d->signalQueries.end() && !d->isFromQueriedJid(signalItr->second, element.attribute(u"from"_s))) {
+                // Signal-based API. The archive of queries sent manually via QXmppMamQueryIq is
+                // unknown, their results are only accepted from the own archive. Anyone else could
+                // send messages with any sender.
+                const auto from = element.attribute(u"from"_s);
+                const auto signalItr = d->signalQueries.find(queryId.toStdString());
+                const auto accepted = signalItr != d->signalQueries.end()
+                    ? d->isFromQueriedJid(signalItr->second, from)
+                    : from.isEmpty() || jidsEqual(from, client()->configuration().jidBare());
+                if (!accepted) {
                     warning(u"Ignoring MAM result from unexpected sender "_s + element.attribute(u"from"_s));
                     return true;
                 }

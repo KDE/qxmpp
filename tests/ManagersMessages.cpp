@@ -917,9 +917,14 @@ void tst_QXmppMamManager::retrieveUnexpectedSender()
     QCOMPARE(messages.size(), 1);
     test.inject(u"<iq type='result' id='qx1' from='coven@chat.shakespeare.lit'><fin xmlns='urn:xmpp:mam:2' complete='true'/></iq>"_s);
 
-    // results of queries sent manually can't be checked
-    handleMamResult(mam, queryId, result(u"coven@chat.shakespeare.lit/firstwitch"_s, u"5"_s));
-    QCOMPARE(messages.size(), 2);
+    // results of unknown queries, e.g. sent manually, are only accepted from the own archive
+    handleMamResult(mam, queryId, result(u"coven@chat.shakespeare.lit/firstwitch"_s, u"spoofed"_s));
+    handleMamResult(mam, queryId, result(u"coven@chat.shakespeare.lit"_s, u"spoofed"_s));
+    handleMamResult(mam, u"unknown"_s, result(u"romeo@montague.lit"_s, u"spoofed"_s));
+    QCOMPARE(messages.size(), 1);
+    handleMamResult(mam, u"unknown"_s, result({}, u"5"_s));
+    handleMamResult(mam, u"unknown"_s, result(u"juliet@capulet.lit"_s, u"6"_s));
+    QCOMPARE(messages.size(), 3);
 }
 
 void tst_QXmppMamManager::requestQueryForm()
