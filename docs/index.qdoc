@@ -198,7 +198,7 @@ if (auto *sent = std::get_if<QXmpp::Messages::Sent>(&result)) {
 \endcode
 
 Encryptions are implemented as providers registered via QXmpp::E2ee::Providers, which decrypt
-incoming and encrypt outgoing messages and IQs. QXmppOmemoManager is the provider for OMEMO.
+incoming and encrypt outgoing messages and IQs. QXmpp::OmemoManager is the provider for OMEMO.
 
 \section1 Managers
 
@@ -240,7 +240,7 @@ QXmppClient and extend QXmppClient by subclassing QXmppClientExtension. See the
 
 \section2 End-to-End Encryption
 \list
-\li QXmppOmemoManager — OMEMO 2 end-to-end encryption (\xepn{0384})
+\li QXmpp::OmemoManager — OMEMO 0 and OMEMO 2 end-to-end encryption (\xepn{0384})
 \li QXmppAtmManager — Automatic trust management (\xepn{0450})
 \li QXmppTrustManager — Trust level storage and queries
 \endlist
