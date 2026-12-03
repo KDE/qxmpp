@@ -356,7 +356,7 @@ public:
 /*!
     \variable QXmppMamManager::RetrievedMessages::messages
 
-    A vector of retrieved QXmppMessages.
+    A vector of retrieved QXmppMessage objects.
 */
 
 /*!
@@ -479,7 +479,7 @@ static QXmppDataForm buildForm(const Mam::Query &query)
 
 /*!
     Retrieves archived messages. For each received message, the
-    archiveMessageReceived() signal is emitted. Once all messages are received,
+    archivedMessageReceived() signal is emitted. Once all messages are received,
     the resultsRecieved() signal is emitted. It returns a result set that can
     be used to page through the results.
     The number of results may be limited by the server.

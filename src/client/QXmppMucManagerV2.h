@@ -102,8 +102,8 @@ public:
         After QXmppClient::disconnectFromServer(), it is emitted with
         \c LeaveReason::ConnectionLost for each joined room, and the rooms are not rejoined.
 
-        To clean up whenever the room is no longer joined, including after leave() and
-        destroyRoom(), use QXmppMucRoomV2::joined() instead.
+        To clean up whenever the room is no longer joined, including after QXmppMucRoomV2::leave()
+        and QXmppMucRoomV2::destroyRoom(), use QXmppMucRoomV2::joined() instead.
     */
     Q_SIGNAL void removedFromRoom(const QString &roomJid, QXmpp::Muc::LeaveReason reason, const std::optional<QXmpp::Muc::Destroy> &destroy);
     /*!
@@ -144,8 +144,8 @@ public:
         Emitted when a mediated \a invite is received from the room at \a roomJid, protected by
         the given \a password (if any), in \a message.
 
-        It is only emitted if service discovery shows that the sender is a room. The inviting
-        user (Muc::Invite::from()) is only claimed by the room, which could fake it. It should not
+        It is only emitted if service discovery shows that the sender is a room. The inviting user
+        (QXmpp::Muc::Invite::from()) is only claimed by the room, which could fake it. It should not
         be used to decide whether the invitation is trusted, e.g. via the roster.
 
         The user is not yet in the room at this point. Call joinRoom() to accept
@@ -317,8 +317,8 @@ public:
     QXmppTask<QXmpp::Result<>> destroyRoom(const QString &reason = {}, const QString &alternateJid = {});
 
     /*!
-        Connects \a f to the participantJoined signal, filtered for this room, with the
-        given \a context object.
+        Connects \a f to the QXmppMucManagerV2::participantJoined() signal, filtered for this room,
+        with the given \a context object.
     */
     template<typename Func>
     QMetaObject::Connection onParticipantJoined(QObject *context, Func &&f) const
@@ -332,8 +332,8 @@ public:
     }
 
     /*!
-        Connects \a f to the participantLeft signal, filtered for this room, with the
-        given \a context object.
+        Connects \a f to the QXmppMucManagerV2::participantLeft() signal, filtered for this room,
+        with the given \a context object.
     */
     template<typename Func>
     QMetaObject::Connection onParticipantLeft(QObject *context, Func &&f) const

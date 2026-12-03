@@ -1353,6 +1353,7 @@ void OmemoManager::setEnabledVersions(QList<Version> versions)
 
 /*!
     \struct QXmpp::OmemoManager::DefaultDeviceLabel
+    \inmodule QXmpp
     \inheaderfile QXmppOmemoManager.h
 
     Publishes defaultDeviceLabel() as the label of this device.
@@ -1360,6 +1361,7 @@ void OmemoManager::setEnabledVersions(QList<Version> versions)
 
 /*!
     \struct QXmpp::OmemoManager::NoDeviceLabel
+    \inmodule QXmpp
     \inheaderfile QXmppOmemoManager.h
 
     Publishes no label for this device.
@@ -1384,7 +1386,7 @@ OmemoManager::DeviceLabel OmemoManager::deviceLabel() const
 
 /*!
     Sets the \a label of this device that is published in the OMEMO 2 device list. Labels longer
-    than 52 Unicode code points are shortened, as recommended by \xep{0384}.
+    than 52 Unicode code points are shortened, as recommended by \xepn{0384}.
 
     The label is not stored, so a custom label must be set again after each start. It is published
     with a signature created with the identity key of this device on the next login or immediately
@@ -1467,7 +1469,7 @@ QBindable<uint32_t> OmemoManager::ownDeviceId() const
     it is in its Curve25519 form with the type prefix (0x05), as used in the bundles and shown as
     fingerprint by other OMEMO 0 clients.
 
-    The format is the same as of Device::key.
+    The format is the same as of QXmpp::Omemo::Device::key.
 */
 QBindable<QByteArray> OmemoManager::ownKey(Version version) const
 {
@@ -1477,7 +1479,7 @@ QBindable<QByteArray> OmemoManager::ownKey(Version version) const
 /*!
     Returns the fingerprint of this device, empty while there is none.
 
-    It is in the format of Device::fingerprint.
+    It is in the format of QXmpp::Omemo::Device::fingerprint.
 */
 QBindable<QByteArray> OmemoManager::ownFingerprint() const
 {
@@ -1492,29 +1494,60 @@ QBindable<QByteArray> OmemoManager::ownFingerprint() const
     \brief A device of a JID listed in its device list of a version.
 
     \since QXmpp 1.18
+*/
 
-    \var QXmpp::Omemo::Device::version
-    OMEMO version of the device list
-    \var QXmpp::Omemo::Device::jid
-    bare JID of the device's owner
-    \var QXmpp::Omemo::Device::id
-    device ID
-    \var QXmpp::Omemo::Device::label
-    label of the device, only available with OMEMO 2 and if it has been signed with the identity
-    key of the device, i.e., not before the key is known
-    \var QXmpp::Omemo::Device::key
-    public identity key in the format of the version (Curve25519 for OMEMO 0, Ed25519 for OMEMO
-    2), empty until the bundle of the device has been fetched, e.g. for building a session
-    \var QXmpp::Omemo::Device::trustLevel
-    trust level of the key, \c Undecided while the key is unknown
-    \var QXmpp::Omemo::Device::omemo0Key
-    public identity key of OMEMO 0 of a device listed by DeviceWatch::devices() with OMEMO 2 that
+/*!
+    \variable QXmpp::Omemo::Device::version
+
+    OMEMO version of the device list.
+*/
+
+/*!
+    \variable QXmpp::Omemo::Device::jid
+
+    Bare JID of the device's owner.
+*/
+
+/*!
+    \variable QXmpp::Omemo::Device::id
+
+    Device ID.
+*/
+
+/*!
+    \variable QXmpp::Omemo::Device::label
+
+    Label of the device, only available with OMEMO 2 and if it has been signed with the identity key
+    of the device, i.e., not before the key is known.
+*/
+
+/*!
+    \variable QXmpp::Omemo::Device::key
+
+    Public identity key in the format of the version (Curve25519 for OMEMO 0, Ed25519 for OMEMO 2),
+    empty until the bundle of the device has been fetched, e.g. for building a session.
+*/
+
+/*!
+    \variable QXmpp::Omemo::Device::trustLevel
+
+    Trust level of the key, \c Undecided while the key is unknown.
+*/
+
+/*!
+    \variable QXmpp::Omemo::Device::omemo0Key
+
+    Public identity key of OMEMO 0 of a device listed by DeviceWatch::devices() with OMEMO 2 that
     also uses OMEMO 0, empty otherwise and while the key is unknown, it has the same trust level as
-    \c key
-    \var QXmpp::Omemo::Device::fingerprint
-    identity key as shown to users for comparing it, e.g. as hex: the Curve25519 key without the
-    type byte of OMEMO 0, the same for both versions as recommended by \xep{0384}, empty while the
-    key is unknown
+    \c key.
+*/
+
+/*!
+    \variable QXmpp::Omemo::Device::fingerprint
+
+    Identity key as shown to users for comparing it, e.g. as hex: the Curve25519 key without the
+    type byte of OMEMO 0, the same for both versions as recommended by \xepn{0384}, empty while the
+    key is unknown.
 */
 
 /*!
@@ -1545,7 +1578,8 @@ QBindable<QByteArray> OmemoManager::ownFingerprint() const
     \inmodule QXmpp
     \inheaderfile QXmppOmemoManager.h
 
-    \brief Signals that the sender wants to stop using OMEMO and continue in plain text (\xep{0384}).
+    \brief Signals that the sender wants to stop using OMEMO and continue in plain text
+    (\xepn{0384}).
 
     It is a message extension, available via QXmppMessage::extensions() and sent in the encrypted
     content of OMEMO 2 messages:
@@ -1564,9 +1598,12 @@ QBindable<QByteArray> OmemoManager::ownFingerprint() const
     The sessions stay intact, so encryption can be used again at any time.
 
     \since QXmpp 1.18
+*/
 
-    \var QXmpp::Omemo::OptOut::reason
-    optional reason given by the sender
+/*!
+    \variable QXmpp::Omemo::OptOut::reason
+
+    Optional reason given by the sender.
 */
 
 std::optional<OptOut> OptOut::fromDom(const QDomElement &element)
@@ -1607,11 +1644,18 @@ void OptOut::toXml(QXmlStreamWriter *writer) const
     QXmpp::Messages::Sent::encryption(), the devices tell which ones got OMEMO 0.
 
     \since QXmpp 1.18
+*/
 
-    \var QXmpp::Omemo::EncryptionInfo::devices
-    devices the message has been encrypted for, also the other own devices
-    \var QXmpp::Omemo::EncryptionInfo::skippedDevices
-    listed devices of the recipients and the own JID the message has not been encrypted for
+/*!
+    \variable QXmpp::Omemo::EncryptionInfo::devices
+
+    Devices the message has been encrypted for, also the other own devices.
+*/
+
+/*!
+    \variable QXmpp::Omemo::EncryptionInfo::skippedDevices
+
+    Listed devices of the recipients and the own JID the message has not been encrypted for.
 */
 
 /*!
@@ -1633,10 +1677,22 @@ void OptOut::toXml(QXmlStreamWriter *writer) const
     \inmodule QXmpp
     \inheaderfile QXmppOmemoManager.h
 
-    \var QXmpp::Omemo::EncryptionInfo::SkippedDevice::device
-    the device, its trust level is \c Undecided if it has not been checked
-    \var QXmpp::Omemo::EncryptionInfo::SkippedDevice::reason
-    why the message has not been encrypted for it
+    \brief A device a message has not been encrypted for, see
+    QXmpp::Omemo::EncryptionInfo::skippedDevices.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \variable QXmpp::Omemo::EncryptionInfo::SkippedDevice::device
+
+    The device, its trust level is \c Undecided if it has not been checked.
+*/
+
+/*!
+    \variable QXmpp::Omemo::EncryptionInfo::SkippedDevice::reason
+
+    Why the message has not been encrypted for it.
 */
 
 /*!
@@ -1696,8 +1752,8 @@ QBindable<DeviceWatch::State> DeviceWatch::state() const
 /*!
     Returns the devices listed in the device lists of all versions, the devices only using OMEMO 0
     first, each sorted by ID. A device using both versions is listed once with OMEMO 2 and its key
-    of OMEMO 0 (Device::omemo0Key) as soon as its key of OMEMO 2 is known. For the own JID, this
-    device is not included.
+    of OMEMO 0 (QXmpp::Omemo::Device::omemo0Key) as soon as its key of OMEMO 2 is known. For the
+    own JID, this device is not included.
 */
 QBindable<QList<Device>> DeviceWatch::devices() const
 {
@@ -1740,7 +1796,7 @@ QBindable<QList<Version>> DeviceWatch::usableVersions() const
     (\c omemo-sid-<device ID>=<fingerprint>), which clients only supporting OMEMO 0 read. Without
     such keys, it contains only the JID.
 */
-QBindable<QString> DeviceWatch::authenticationUri() const
+QBindable<QString> QXmpp::Omemo::DeviceWatch::authenticationUri() const
 {
     return readOnly(d->authenticationUri);
 }
@@ -1756,7 +1812,7 @@ QBindable<QString> DeviceWatch::authenticationUri() const
     until the next login, so the device lists are not requested again if \a jid is watched again
     in the same session. The bundles of the devices are fetched in advance, so the keys of the
     devices become known and the first message is encrypted without waiting for them. As
-    recommended by \xep{0384}, the sessions are only built right before sending, so the contact
+    recommended by \xepn{0384}, the sessions are only built right before sending, so the contact
     learns soon which of its pre keys has been used. With both versions enabled, only the key of
     OMEMO 0 is fetched for a device using OMEMO 2, since it gets messages only with OMEMO 2.
 
@@ -1839,7 +1895,7 @@ QXmppTask<void> OmemoManager::setTrustLevel(QList<Device> devices, QXmpp::TrustL
     scanned from a QR code: keys of OMEMO 2 in a trust message (\xep{0434}{Trust Messages}) or of
     OMEMO 0 in the format of Conversations (\c omemo-sid-<device ID>=<fingerprint>).
 
-    \sa DeviceWatch::authenticationUri()
+    \sa QXmpp::Omemo::DeviceWatch::authenticationUri()
 */
 bool OmemoManager::isAuthenticationUri(const QXmppUri &uri)
 {
@@ -1848,8 +1904,9 @@ bool OmemoManager::isAuthenticationUri(const QXmppUri &uri)
 
 /*!
     Authenticates and distrusts the keys of the JID of \a uri as contained in it, e.g. after the
-    user has scanned a QR code of another device (see DeviceWatch::authenticationUri()). The JID
-    should be checked before, e.g. whether it is the one of the chat whose keys are authenticated.
+    user has scanned a QR code of another device (see
+    QXmpp::Omemo::DeviceWatch::authenticationUri()). The JID should be checked before, e.g. whether
+    it is the one of the chat whose keys are authenticated.
 
     The keys of OMEMO 2 are authenticated via \xep{0450}{Automatic Trust Management (ATM)} if the
     trust manager is a QXmppAtmManager, which sends trust messages to the devices with
@@ -1873,7 +1930,7 @@ QXmppTask<void> OmemoManager::authenticate(const QXmppUri &uri)
 
 /*!
     Authenticates the keys of \a jid with \a fingerprints, e.g. entered by the user after comparing
-    them with the ones shown by the other device (see Device::fingerprint).
+    them with the ones shown by the other device (see QXmpp::Omemo::Device::fingerprint).
 
     A fingerprint authenticates the keys of both versions of its device, also of a device that
     becomes known later. Keys of OMEMO 2 are accepted too, as shown by older clients. Keys are
@@ -1906,7 +1963,7 @@ QXmppTask<void> OmemoManager::authenticate(Jid jid, QList<QByteArray> fingerprin
 
 /*!
     Replaces the sessions with the devices of \a jid by new ones, e.g. if messages from them can not
-    be decrypted anymore after restoring a backup. \xep{0384} requires offering this to the user,
+    be decrypted anymore after restoring a backup. \xepn{0384} requires offering this to the user,
     e.g. per chat.
 
     For each device with a session, a new session is built and an empty message is sent, so the
@@ -1959,8 +2016,8 @@ QXmppTask<int> OmemoManager::replaceSessions(Jid jid)
 }
 
 /*!
-    Removes the devices of \a jid, their sessions and the trust levels of their keys. This should be
-    called after removing a contact. The own JID must not be passed, see resetAll().
+    Removes the devices of \a contactJid, their sessions and the trust levels of their keys. This
+    should be called after removing a contact. The own JID must not be passed, see resetAll().
 
     If the presence subscription of the contact persists, its devices are added again on the next
     device list notification.

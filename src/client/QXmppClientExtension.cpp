@@ -220,7 +220,7 @@ void QXmppClientExtension::injectIq(const QDomElement &element, const std::optio
     Returns whether the stanza was handled.
 
     The stanza is processed by the client with all extensions implementing
-    MessageHandler.
+    QXmppMessageHandler.
 
     \since QXmpp 1.5
 

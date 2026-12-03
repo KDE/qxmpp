@@ -236,7 +236,7 @@ void QXmppStanza::Error::setCode(int code)
     Returns the error condition.
 
     The conditions QXmppStanza::Error::Gone and QXmppStanza::Error::Redirect
-    can be used in combination with redirectUri().
+    can be used in combination with redirectionUri().
 */
 QXmppStanza::Error::Condition QXmppStanza::Error::condition() const
 {
@@ -247,7 +247,7 @@ QXmppStanza::Error::Condition QXmppStanza::Error::condition() const
     Sets the error condition.
 
     The conditions QXmppStanza::Error::Gone and QXmppStanza::Error::Redirect
-    can be used in combination with setRedirectUri().
+    can be used in combination with setRedirectionUri().
 
     \a cond.
 */

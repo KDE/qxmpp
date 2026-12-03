@@ -452,8 +452,8 @@ struct QXmppAccountMigrationManagerPrivate {
     You can use exportData() to start a data export. Afterwards you can use the exported data to
     start a data import on another account using importData().
 
-    The data that is exported (or imported) is determined by the other registered client
-    extensions. They can register callbacks for export and import using registerExtension().
+    The data that is exported (or imported) is determined by the other registered client extensions.
+    They can register callbacks for export and import using QXmppExportData::registerExtension().
 
     \ingroup qxmpp-managers
     \since QXmpp 1.8

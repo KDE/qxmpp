@@ -358,7 +358,7 @@ std::tuple<QString, QString> QXmpp::Private::iqPayloadXmlTag(const QDomElement &
     Generates a new sequential stanza id. The ID is locally unique, not globally unique (see
     QXmppUtils::generateStanzaUuid()).
 
-    This is used for all QXmppStanzas automatically.
+    This is used for all QXmppStanza objects automatically.
 
     \since QXmpp 1.11
 */

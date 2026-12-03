@@ -57,6 +57,42 @@ struct Enums::Data<QXmppSpamReport::Reason> {
 */
 
 /*!
+    \fn QXmppSpamReport::reason() const
+
+    Returns the reason of the report.
+*/
+
+/*!
+    \fn QXmppSpamReport::setReason(Reason reason)
+
+    Sets the \a reason of the report.
+*/
+
+/*!
+    \fn QXmppSpamReport::text() const
+
+    Returns the optional explanatory text of the report.
+*/
+
+/*!
+    \fn QXmppSpamReport::setText(const QString &text)
+
+    Sets the explanatory \a text of the report.
+*/
+
+/*!
+    \fn QXmppSpamReport::messageReferences() const
+
+    Returns the stanza IDs of the reported messages.
+*/
+
+/*!
+    \fn QXmppSpamReport::setMessageReferences(const QList<QXmppStanzaId> &references)
+
+    Sets the stanza IDs of the reported messages to \a references.
+*/
+
+/*!
     \fn QXmppSpamReport::textLanguage() const
 
     Returns the language (\c xml:lang) of the explanatory text(). Empty if no language is set.
