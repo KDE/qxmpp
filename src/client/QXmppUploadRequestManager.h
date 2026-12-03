@@ -51,6 +51,7 @@ private:
 };
 
 /*!
+    \class QXmppUploadRequestManager
     \inmodule QXmpp
 
     \brief The QXmppUploadRequestManager implements the core of \xep{0363}{HTTP File Upload}.
