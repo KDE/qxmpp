@@ -85,8 +85,14 @@ public:
     Q_SIGNAL void messageArchivingSupportChanged();
 #endif
 
+    QXmpp::Disco::ServicesWatch<Service> watchServices() const;
+
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use watchServices()")]]
     QList<Service> services() const;
+    [[deprecated("Use watchServices()")]]
     Q_SIGNAL void servicesChanged();
+#endif
 
     QXmppTask<CreationResult> createChannel(const QString &serviceJid, const QString &channelId = {});
 

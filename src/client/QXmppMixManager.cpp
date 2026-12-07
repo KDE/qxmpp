@@ -106,7 +106,7 @@ public:
     QPropertyNotifier participantSupportNotifier;
     QPropertyNotifier messageArchivingSupportNotifier;
     QProperty<QList<QXmppMixManager::Service>> services;
-    std::optional<QXmppDiscoServicesWatch> servicesWatch;
+    QXmpp::Disco::ServicesWatch<QXmppMixManager::Service> servicesWatch;
     QPropertyNotifier servicesNotifier;
 };
 
@@ -327,6 +327,8 @@ static void serializeMixData(const MixData &d, QXmlStreamWriter &writer)
     \property QXmppMixManager::services
 
     \sa QXmppMixManager::services()
+
+    \deprecated since QXmpp 1.18, use watchServices() instead.
 */
 
 /*!
@@ -619,10 +621,37 @@ QXmppMixManager::Support QXmppMixManager::messageArchivingSupport() const
 */
 
 /*!
+    Returns a watch on the services providing MIX on the own server.
+
+    Such services provide MIX channels and their nodes.
+    It interacts directly with clients or with their servers.
+
+    The services are discovered as long as the watch exists, once per stream. Check the state
+    of the watch to distinguish a server without MIX services from a discovery that has not
+    finished yet.
+
+    \since QXmpp 1.18
+*/
+QXmpp::Disco::ServicesWatch<QXmppMixManager::Service> QXmppMixManager::watchServices() const
+{
+    return { Private::discoverServices(client(), Disco::Category::Conference, Disco::Type::Mix, { ns_mix.toString() }),
+             [](const QXmppDiscoService &service) {
+                 const auto &features = service.info.features();
+                 return Service {
+                     service.jid,
+                     contains(features, ns_mix_searchable),
+                     contains(features, ns_mix_create_channel),
+                 };
+             } };
+}
+
+/*!
     Returns the services providing MIX on the own server.
 
     Such services provide MIX channels and their nodes.
     It interacts directly with clients or with their servers.
+
+    \deprecated since QXmpp 1.18, use watchServices() instead.
 */
 QList<QXmppMixManager::Service> QXmppMixManager::services() const
 {
@@ -633,6 +662,8 @@ QList<QXmppMixManager::Service> QXmppMixManager::services() const
     \fn QXmppMixManager::servicesChanged()
 
     Emitted when the services providing MIX on the own server changed.
+
+    \deprecated since QXmpp 1.18, use watchServices() instead.
 */
 
 /*!
@@ -1179,27 +1210,16 @@ void QXmppMixManager::onRegistered(QXmppClient *client)
     d->discoveryManager = client->findExtension<QXmppDiscoveryManager>();
     Q_ASSERT_X(d->discoveryManager, "QXmppMixManager", "QXmppDiscoveryManager is missing");
 
-    d->servicesWatch = d->discoveryManager->discoverServices(
-        QXmpp::Disco::Category::Conference,
-        QXmpp::Disco::Type::Mix,
-        { staticString(ns_mix) });
+    // the deprecated services() needs the services all the time
+    d->servicesWatch = watchServices();
+    d->services.setBinding([this] { return d->servicesWatch.services().value(); });
 
-    d->services.setBinding([this]() -> QList<Service> {
-        QList<Service> result;
-        for (const auto &s : d->servicesWatch->services().value()) {
-            const auto &features = s.info.features();
-            result.append(Service {
-                s.jid,
-                contains(features, ns_mix_searchable),
-                contains(features, ns_mix_create_channel),
-            });
-        }
-        return result;
-    });
-
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
     d->servicesNotifier = d->services.addNotifier([this]() {
         Q_EMIT servicesChanged();
     });
+    QT_WARNING_POP
 
     d->participantSupportWatch = watchParticipantSupport();
     d->messageArchivingSupportWatch = watchMessageArchivingSupport();
