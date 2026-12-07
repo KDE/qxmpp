@@ -49,22 +49,19 @@ public:
             QCoreApplication::exit(1);
         });
 
-        // Service discovery runs after connecting, so mucServices() is empty until then.
-        // The notifier handle has to be a member or it unsubscribes right away.
-        m_servicesLoadedNotifier = m_muc->mucServicesLoaded().addNotifier([this]() {
-            if (m_muc->mucServicesLoaded().value()) {
-                onServicesLoaded();
-            }
+        // Service discovery runs after connecting. resolve() finishes once the services are
+        // known and keeps them discovered until then.
+        m_muc->watchServices().resolve().then(this, [this](QList<QXmppDiscoService> services) {
+            onServicesLoaded(services);
         });
 
         m_client.connectToServer(jid, password);
     }
 
 private:
-    void onServicesLoaded()
+    // The services include their full disco#info.
+    void onServicesLoaded(const QList<QXmppDiscoService> &services)
     {
-        // mucServices() gives the plain JIDs, mucServiceInfos() the full disco#info.
-        const auto services = m_muc->mucServiceInfos().value();
         if (services.isEmpty()) {
             qWarning() << "This server offers no MUC service — cannot create group chats.";
             m_client.disconnectFromServer();
@@ -189,7 +186,6 @@ private:
     std::optional<QXmppMucRoomV2> m_room;
 
     // Notifier handles unsubscribe in their destructor and must outlive the observation.
-    QPropertyNotifier m_servicesLoadedNotifier;
     QPropertyNotifier m_joinedNotifier;
 };
 

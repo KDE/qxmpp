@@ -40,7 +40,7 @@ struct QXmppMucManagerV2Private {
     std::chrono::milliseconds timeout { QXmpp::Private::MucJoinTimeout };
 
     // MUC service discovery
-    std::optional<QXmppDiscoServicesWatch> servicesWatch;
+    QXmppDiscoServicesWatch servicesWatch;
     QProperty<QList<QXmppDiscoService>> mucServiceInfos;
     QProperty<QStringList> mucServices;
     QProperty<bool> mucServicesLoaded { false };

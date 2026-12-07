@@ -7,6 +7,7 @@
 
 #include "QXmppClientExtension.h"
 #include "QXmppDiscoveryIq.h"
+#include "QXmppDiscoveryManager.h"
 #include "QXmppMessage.h"
 #include "QXmppMucData.h"
 #include "QXmppMucForms.h"
@@ -40,9 +41,16 @@ public:
     QXmppMucManagerV2();
     ~QXmppMucManagerV2();
 
+    QXmppDiscoServicesWatch watchServices() const;
+
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use watchServices()")]]
     QBindable<QStringList> mucServices() const;
+    [[deprecated("Use watchServices()")]]
     QBindable<QList<QXmppDiscoService>> mucServiceInfos() const;
+    [[deprecated("Use watchServices()")]]
     QBindable<bool> mucServicesLoaded() const;
+#endif
 
     std::chrono::milliseconds selfPingSilenceThreshold() const;
     void setSelfPingSilenceThreshold(std::chrono::milliseconds threshold);

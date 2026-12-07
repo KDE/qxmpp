@@ -604,14 +604,14 @@ void tst_QXmppMuc::mucServiceDiscovery()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
 
-    QVERIFY(!muc->mucServicesLoaded().value());
-    QVERIFY(muc->mucServices().value().isEmpty());
-    QVERIFY(muc->mucServiceInfos().value().isEmpty());
+    auto watch = muc->watchServices();
+    QCOMPARE(watch.state().value(), QXmppDiscoInfoWatch::State::Unknown);
+    QVERIFY(watch.services().value().isEmpty());
 
     int servicesChanged = 0;
-    int loadedChanged = 0;
-    auto servicesNotifier = muc->mucServices().addNotifier([&servicesChanged]() { servicesChanged++; });
-    auto loadedNotifier = muc->mucServicesLoaded().addNotifier([&loadedChanged]() { loadedChanged++; });
+    int stateChanged = 0;
+    auto servicesNotifier = watch.services().addNotifier([&servicesChanged]() { servicesChanged++; });
+    auto stateNotifier = watch.state().addNotifier([&stateChanged]() { stateChanged++; });
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
@@ -640,12 +640,11 @@ void tst_QXmppMuc::mucServiceDiscovery()
                                          "<feature var='urn:xmpp:http:upload:0'/>"
                                          "</query></iq>");
 
-    QVERIFY(muc->mucServicesLoaded().value());
-    QCOMPARE(muc->mucServices().value(), QStringList { u"chat.shakespeare.lit"_s });
+    QCOMPARE(watch.state().value(), QXmppDiscoInfoWatch::State::Loaded);
     QVERIFY(servicesChanged > 0);
-    QVERIFY(loadedChanged > 0);
+    QVERIFY(stateChanged > 0);
 
-    const auto infos = muc->mucServiceInfos().value();
+    const auto infos = watch.services().value();
     QCOMPARE(infos.size(), 1);
     QCOMPARE(infos.at(0).jid, u"chat.shakespeare.lit"_s);
     QCOMPARE(infos.at(0).info.identities().size(), 1);
@@ -660,6 +659,7 @@ void tst_QXmppMuc::mucServicesStaleOnReconnect()
     test.configuration().setDomain(u"shakespeare.lit"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto watch = muc->watchServices();
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
@@ -676,15 +676,23 @@ void tst_QXmppMuc::mucServicesStaleOnReconnect()
                 "<feature var='http://jabber.org/protocol/muc'/>"
                 "</query></iq>"_s);
 
-    QVERIFY(muc->mucServicesLoaded().value());
-    QCOMPARE(muc->mucServices().value().size(), 1);
+    QCOMPARE(watch.state().value(), QXmppDiscoInfoWatch::State::Loaded);
+    QCOMPARE(watch.services().value().size(), 1);
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
 
     // the services stay available while they are discovered again
+    QCOMPARE(watch.state().value(), QXmppDiscoInfoWatch::State::Stale);
+    QCOMPARE(watch.services().value().size(), 1);
+
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
     QVERIFY(!muc->mucServicesLoaded().value());
     QCOMPARE(muc->mucServices().value(), QStringList { u"chat.shakespeare.lit"_s });
+    QT_WARNING_POP
+#endif
 }
 
 void tst_QXmppMuc::isMucRoomTrue()

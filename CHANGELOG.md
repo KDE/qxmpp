@@ -146,6 +146,7 @@ Breaking changes:
  - BlockingManager: Add `watchReportingSupport()` for the support of XEP-0377: Spam Reporting by the own server (@lnj, !881)
  - HttpUploadManager: Add `watchServices()`; deprecate `services()`, `servicesChanged()`, `support()` and `supportChanged()`; uploads wait for a running service discovery (@lnj, !881)
  - MixManager: Add `watchServices()`; deprecate `services()` and `servicesChanged()` (@lnj, !881)
+ - MucManagerV2: Add `watchServices()`; deprecate `mucServices()`, `mucServiceInfos()` and `mucServicesLoaded()` (@lnj, !881)
 
 QXmpp 1.17.2 (November 9, 2026)
 -------------------------------

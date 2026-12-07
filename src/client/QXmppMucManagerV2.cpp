@@ -747,19 +747,39 @@ QXmppMucManagerV2::QXmppMucManagerV2()
 QXmppMucManagerV2::~QXmppMucManagerV2() = default;
 
 /*!
-    Returns the JIDs of discovered MUC services on the server.
+    Returns a watch on the MUC services of the own server.
 
-    The list is populated automatically after connecting and updated reactively. It is empty
-    before service discovery has run, so an empty list on its own does not mean the server has
-    no MUC service — check mucServicesLoaded() to tell the two apart.
+    The services are discovered as long as the watch exists, once per stream. Check the state
+    of the watch to distinguish a server without MUC services from a discovery that has not
+    finished yet.
+
+    The services include their full \xep{0030}{Service Discovery} info, e.g. to check whether a
+    service supports \xep{0307}{Unique Room Names} before creating a room without an explicit
+    name.
 
     A server with no MUC service cannot host group chats at all. Whether a particular user may
     create rooms on a service is server policy and is not advertised anywhere in
     \xep{0045}{Multi-User Chat}, so that only becomes visible when createRoom() fails.
 
-    \sa mucServiceInfos(), mucServicesLoaded(), {Reactive Properties}
+    \code
+    auto watch = muc->watchServices();
+    for (const auto &service : co_await watch.resolve()) {
+        qDebug() << service.jid << service.info.features();
+    }
+    \endcode
+
+    \since QXmpp 1.18
+*/
+QXmppDiscoServicesWatch QXmppMucManagerV2::watchServices() const
+{
+    return Private::discoverServices(client(), Disco::Category::Conference, Disco::Type::Text, { ns_muc.toString() });
+}
+
+/*!
+    Returns the JIDs of discovered MUC services on the server.
 
     \since QXmpp 1.16
+    \deprecated since QXmpp 1.18, use watchServices() instead.
 */
 QBindable<QStringList> QXmppMucManagerV2::mucServices() const
 {
@@ -770,20 +790,8 @@ QBindable<QStringList> QXmppMucManagerV2::mucServices() const
     Returns the discovered MUC services on the server, including their full
     \xep{0030}{Service Discovery} info.
 
-    This is the same set of services as mucServices(), but with the identities, features and
-    data forms each service advertises. Use it when the plain JIDs are not enough, for example
-    to check whether a service supports \xep{0307}{Unique Room Names} before creating a room
-    without an explicit name.
-
-    \code
-    for (const auto &service : muc->mucServiceInfos().value()) {
-        qDebug() << service.jid << service.info.features();
-    }
-    \endcode
-
-    \sa mucServices(), mucServicesLoaded()
-
     \since QXmpp 1.17
+    \deprecated since QXmpp 1.18, use watchServices() instead.
 */
 QBindable<QList<QXmppDiscoService>> QXmppMucManagerV2::mucServiceInfos() const
 {
@@ -794,6 +802,7 @@ QBindable<QList<QXmppDiscoService>> QXmppMucManagerV2::mucServiceInfos() const
     Returns whether MUC service discovery has completed.
 
     \since QXmpp 1.16
+    \deprecated since QXmpp 1.18, use watchServices() instead.
 */
 QBindable<bool> QXmppMucManagerV2::mucServicesLoaded() const
 {
@@ -1240,20 +1249,17 @@ void QXmppMucManagerV2::onRegistered(QXmppClient *client)
     auto *disco = client->findExtension<QXmppDiscoveryManager>();
     QX_ALWAYS_ASSERT(disco);
 
-    d->servicesWatch = disco->discoverServices(
-        QXmpp::Disco::Category::Conference,
-        QXmpp::Disco::Type::Text,
-        { ns_muc.toString() });
-
+    // the deprecated mucServices() needs the services all the time
+    d->servicesWatch = watchServices();
     d->mucServiceInfos.setBinding([this]() {
-        return d->servicesWatch->services().value();
+        return d->servicesWatch.services().value();
     });
     d->mucServices.setBinding([this]() -> QStringList {
         return transform<QStringList>(d->mucServiceInfos.value(), &QXmppDiscoService::jid);
     });
     d->mucServicesLoaded.setBinding([this]() {
         using enum QXmppDiscoInfoWatch::State;
-        const auto state = d->servicesWatch->state().value();
+        const auto state = d->servicesWatch.state().value();
         return state == Loaded || state == Error;
     });
 
