@@ -323,7 +323,9 @@ struct QXmppHttpUploadManagerPrivate {
             if (!services.value().isEmpty()) {
                 return Supported;
             }
-            return servicesWatch->loaded().value() ? Unsupported : Unknown;
+            using State = QXmppDiscoInfoWatch::State;
+            const auto state = servicesWatch->state().value();
+            return state == State::Loaded || state == State::Error ? Unsupported : Unknown;
         });
 
         servicesNotifier = services.addNotifier([this]() {

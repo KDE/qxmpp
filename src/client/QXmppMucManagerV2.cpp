@@ -1252,7 +1252,9 @@ void QXmppMucManagerV2::onRegistered(QXmppClient *client)
         return transform<QStringList>(d->mucServiceInfos.value(), &QXmppDiscoService::jid);
     });
     d->mucServicesLoaded.setBinding([this]() {
-        return d->servicesWatch->loaded().value();
+        using enum QXmppDiscoInfoWatch::State;
+        const auto state = d->servicesWatch->state().value();
+        return state == Loaded || state == Error;
     });
 
     connect(client, &QXmppClient::presenceReceived, this, [this](const auto &p) { d->handlePresence(p); });

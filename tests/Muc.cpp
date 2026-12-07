@@ -56,7 +56,7 @@ private:
 
     // MUC service discovery
     Q_SLOT void mucServiceDiscovery();
-    Q_SLOT void mucServicesResetOnReconnect();
+    Q_SLOT void mucServicesStaleOnReconnect();
 
     // Room probing
     Q_SLOT void isMucRoomTrue();
@@ -653,7 +653,7 @@ void tst_QXmppMuc::mucServiceDiscovery()
     QVERIFY(infos.at(0).info.features().contains(u"http://jabber.org/protocol/muc#unique"_s));
 }
 
-void tst_QXmppMuc::mucServicesResetOnReconnect()
+void tst_QXmppMuc::mucServicesStaleOnReconnect()
 {
     TestClient test(true);
     test.configuration().setJid(u"hag66@shakespeare.lit"_s);
@@ -682,9 +682,9 @@ void tst_QXmppMuc::mucServicesResetOnReconnect()
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
 
+    // the services stay available while they are discovered again
     QVERIFY(!muc->mucServicesLoaded().value());
-    QVERIFY(muc->mucServices().value().isEmpty());
-    QVERIFY(muc->mucServiceInfos().value().isEmpty());
+    QCOMPARE(muc->mucServices().value(), QStringList { u"chat.shakespeare.lit"_s });
 }
 
 void tst_QXmppMuc::isMucRoomTrue()

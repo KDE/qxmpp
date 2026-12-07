@@ -9,15 +9,15 @@
 #include "QXmppClientExtension.h"
 #include "QXmppDiscoveryIq.h"
 #include "QXmppNamespaces.h"
+#include "QXmppTask.h"
 
+#include <functional>
 #include <memory>
 #include <variant>
 
 #include <QDateTime>
 #include <QProperty>
 
-template<typename T>
-class QXmppTask;
 class QXmppDataForm;
 class QXmppDiscoveryIq;
 class QXmppDiscoveryManagerPrivate;
@@ -36,36 +36,6 @@ struct CollectInfo {
 };
 
 }  // namespace QXmpp::Disco
-
-/*!
-    \inmodule QXmpp
-
-    \brief Lightweight handle to a service discovery watch.
-
-    Returned by QXmppDiscoveryManager::discoverServices(). Provides reactive access
-    to discovered server services matching a filter. Cheap to copy — all copies
-    share the same underlying state. When the last copy goes out of scope, the
-    watch is automatically unregistered from the discovery manager.
-
-    \since QXmpp 1.16
-*/
-class QXMPP_EXPORT QXmppDiscoServicesWatch
-{
-public:
-    QBindable<bool> loaded() const;
-    QBindable<QList<QXmppDiscoService>> services() const;
-
-private:
-    friend class QXmppDiscoveryManager;
-    friend class QXmppDiscoveryManagerPrivate;
-    QXmppDiscoServicesWatch() = default;
-
-    struct Data {
-        QProperty<bool> loaded { false };
-        QProperty<QList<QXmppDiscoService>> services;
-    };
-    std::shared_ptr<Data> d;
-};
 
 class QXmppDiscoFeatureWatch;
 
@@ -120,6 +90,81 @@ private:
 
     std::shared_ptr<Data> d;
 };
+
+class QXMPP_EXPORT QXmppDiscoServicesWatch
+{
+public:
+    QXmppDiscoServicesWatch();
+
+    QBindable<QXmppDiscoInfoWatch::State> state() const;
+    QBindable<QList<QXmppDiscoService>> services() const;
+
+    QXmppTask<QList<QXmppDiscoService>> resolve() const;
+
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use state()")]]
+    QBindable<bool> loaded() const;
+#endif
+
+private:
+    friend class QXmppDiscoveryManager;
+    friend class QXmppDiscoveryManagerPrivate;
+    struct Data;
+    explicit QXmppDiscoServicesWatch(std::shared_ptr<Data> d);
+
+    std::shared_ptr<Data> d;
+};
+
+namespace QXmpp::Disco {
+
+template<typename T>
+class ServicesWatch
+{
+public:
+    using Converter = std::function<T(const QXmppDiscoService &)>;
+
+    ServicesWatch()
+        : d(std::make_shared<Data>())
+    {
+    }
+
+    ServicesWatch(QXmppDiscoServicesWatch watch, Converter convert)
+        : d(std::make_shared<Data>())
+    {
+        d->watch = std::move(watch);
+        d->services.setBinding([watch = d->watch, convert = std::move(convert)] {
+            const auto discoServices = watch.services().value();
+            QList<T> services;
+            services.reserve(discoServices.size());
+            for (const auto &service : discoServices) {
+                services.append(convert(service));
+            }
+            return services;
+        });
+    }
+
+    QBindable<QXmppDiscoInfoWatch::State> state() const { return d->watch.state(); }
+    QBindable<QList<T>> services() const { return &d->services; }
+
+    QXmppTask<QList<T>> resolve() const
+    {
+        // keeps the services discovered until the task has finished
+        auto data = d;
+        co_await data->watch.resolve();
+        co_return data->services.value();
+    }
+
+    QXmppDiscoServicesWatch discoServicesWatch() const { return d->watch; }
+
+private:
+    struct Data {
+        QXmppDiscoServicesWatch watch;
+        QProperty<QList<T>> services;
+    };
+    std::shared_ptr<Data> d;
+};
+
+}  // namespace QXmpp::Disco
 
 /*!
     \inmodule QXmpp

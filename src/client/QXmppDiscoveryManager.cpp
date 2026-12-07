@@ -22,13 +22,13 @@
 #include "Async.h"
 #include "StringLiterals.h"
 
+#include <algorithm>
+
 #include <QCoreApplication>
 #include <QDomDocument>
 #include <QTextStream>
 
 using namespace QXmpp;
-
-using DiscoveryState = QXmppDiscoveryManagerPrivate::DiscoveryState;
 
 template<typename... Ts>
 inline uint qHash(const std::tuple<Ts...> &t, uint seed = 0) noexcept
@@ -78,10 +78,16 @@ QXmppDiscoveryManager::~QXmppDiscoveryManager()
     for (const auto &data : infoWatches) {
         data->manager = nullptr;
     }
+    const auto servicesWatches = d->lockServicesWatches();
+    for (const auto &data : servicesWatches) {
+        data->manager = nullptr;
+    }
     // the information will never be known, cancel the tasks waiting for it
     for (const auto &data : infoWatches) {
-        auto promises = std::move(data->knownPromises);
-        data->knownPromises.clear();
+        data->knownWaiters.cancel();
+    }
+    for (const auto &data : servicesWatches) {
+        data->knownWaiters.cancel();
     }
 }
 
@@ -336,17 +342,17 @@ QXmppDiscoInfoWatch::QXmppDiscoInfoWatch(std::shared_ptr<Data> d)
 {
 }
 
-QXmppTask<void> QXmppDiscoInfoWatch::Data::waitUntilKnown()
+QXmppTask<void> DiscoKnownWaiters::wait(QProperty<QXmppDiscoInfoWatch::State> &state)
 {
-    if (!knownNotifier) {
-        knownNotifier = state.addNotifier([this] {
+    if (!notifier) {
+        notifier = state.addNotifier([this, &state] {
             if (!isKnown(state.value())) {
                 return;
             }
             // finishing resumes user code, which may destroy this
-            auto promises = std::move(knownPromises);
-            knownPromises.clear();
-            for (auto &promise : promises) {
+            auto finished = std::move(promises);
+            promises.clear();
+            for (auto &promise : finished) {
                 promise.finish();
             }
         });
@@ -354,8 +360,15 @@ QXmppTask<void> QXmppDiscoInfoWatch::Data::waitUntilKnown()
 
     QXmppPromise<void> promise;
     auto task = promise.task();
-    knownPromises.push_back(std::move(promise));
+    promises.push_back(std::move(promise));
     return task;
+}
+
+void DiscoKnownWaiters::cancel()
+{
+    // destroying the promises cancels their tasks
+    auto cancelled = std::move(promises);
+    promises.clear();
 }
 
 void QXmppDiscoInfoWatch::Data::setEntry(std::shared_ptr<DiscoInfoEntry> newEntry)
@@ -581,7 +594,7 @@ QXmppTask<bool> QXmppDiscoFeatureWatch::resolve() const
     auto watch = *this;
     auto &info = *watch.d->infoWatch.d;
     if (info.manager && !isKnown(info.state.value())) {
-        co_await info.waitUntilKnown();
+        co_await info.knownWaiters.wait(info.state);
     }
     co_return watch.d->supported.value();
 }
@@ -625,17 +638,190 @@ void QXmpp::Private::DiscoInfoTracking::reset(QXmppClient *client, const QString
 
 // QXmppDiscoServicesWatch
 
-/*! Returns whether all discovery queries have completed. */
+QXmppDiscoServicesWatch::Data::Data()
+{
+    loaded.setBinding([this] {
+        using enum QXmppDiscoInfoWatch::State;
+        return state.value() == Loaded || state.value() == Error;
+    });
+}
+
+/*!
+    \class QXmppDiscoServicesWatch
+    \inmodule QXmpp
+    \inheaderfile QXmppDiscoveryManager.h
+
+    \brief Lightweight handle to a service discovery watch on the services of the own server.
+
+    Returned by QXmppDiscoveryManager::discoverServices(). Provides reactive access to the
+    services of the own server matching a filter. Cheap to copy, all copies share the same
+    underlying state. When the last copy goes out of scope, the watch is automatically
+    unregistered from the discovery manager.
+
+    The services are discovered once per stream while any services watch exists. Managers
+    return QXmpp::Disco::ServicesWatch, which converts the services to their own type.
+
+    \since QXmpp 1.16
+*/
+
+/*!
+    Constructs a watch that is not connected to any discovery manager.
+
+    Its state stays Unknown and it never contains services.
+
+    \since QXmpp 1.18
+*/
+QXmppDiscoServicesWatch::QXmppDiscoServicesWatch()
+    : d(std::make_shared<Data>())
+{
+}
+
+QXmppDiscoServicesWatch::QXmppDiscoServicesWatch(std::shared_ptr<Data> d)
+    : d(std::move(d))
+{
+}
+
+/*!
+    Returns the state of the discovery.
+
+    \list
+    \li Unknown: No discovery has been done, e.g. because the client is not connected.
+    \li Loading: The services are discovered for the first time. Matching services are added as
+        soon as they have been discovered, even if the discovery of other services is still
+        running.
+    \li Loaded: All services have been discovered.
+    \li Stale: The services are from an earlier stream and may be outdated. A new discovery is
+        running or will be started once the client is connected. The services are replaced at
+        once when the new discovery has finished.
+    \li Error: The server responded with an error to the items query. No services are
+        available.
+    \endlist
+
+    The state is the same as of all other services watches of the manager.
+
+    \since QXmpp 1.18
+*/
+QBindable<QXmppDiscoInfoWatch::State> QXmppDiscoServicesWatch::state() const
+{
+    return &d->state;
+}
+
+/*!
+    Returns the discovered services matching the filter.
+
+    Check state() to distinguish a server without matching services from a discovery that has
+    not finished yet.
+*/
+QBindable<QList<QXmppDiscoService>> QXmppDiscoServicesWatch::services() const
+{
+    return &d->services;
+}
+
+/*!
+    Returns the matching services, as soon as they are known.
+
+    If the state is Loaded or Stale, the task finishes immediately with the current services.
+    Otherwise it finishes once the discovery has finished, with no services if the server
+    responded with an error. Until then the services are discovered, also after reconnections,
+    even if no other copy of the watch exists anymore.
+
+    If the watch is not connected to a QXmppDiscoveryManager, the task finishes immediately
+    without services. If the manager is destroyed before the services are known, the task is
+    cancelled.
+
+    \since QXmpp 1.18
+*/
+QXmppTask<QList<QXmppDiscoService>> QXmppDiscoServicesWatch::resolve() const
+{
+    // keeps the services discovered until the task has finished
+    auto watch = *this;
+    auto &data = *watch.d;
+    if (data.manager && !isKnown(data.state.value())) {
+        co_await data.knownWaiters.wait(data.state);
+    }
+    co_return watch.d->services.value();
+}
+
+/*!
+    Returns whether all discovery queries have completed.
+
+    \deprecated since QXmpp 1.18, use state() instead. This is \c true in the states Loaded
+    and Error.
+*/
 QBindable<bool> QXmppDiscoServicesWatch::loaded() const
 {
     return &d->loaded;
 }
 
-/*! Returns the list of discovered services matching the filter. */
-QBindable<QList<QXmppDiscoService>> QXmppDiscoServicesWatch::services() const
-{
-    return &d->services;
-}
+/*!
+    \class QXmpp::Disco::ServicesWatch
+    \inmodule QXmpp
+    \inheaderfile QXmppDiscoveryManager.h
+
+    \brief Services watch that converts the discovered services to the type \c T.
+
+    Managers return this from their \c watchServices() functions, e.g.
+    QXmppHttpUploadManager::watchServices(). It has the same state as the underlying
+    QXmppDiscoServicesWatch and keeps it alive.
+
+    \code
+    auto watch = manager->watchServices();
+    auto notifier = watch.state().addNotifier([watch] {
+        if (watch.state().value() == QXmppDiscoInfoWatch::State::Loaded) {
+            qDebug() << "Upload services:" << watch.services().value().size();
+        }
+    });
+    \endcode
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \typealias QXmpp::Disco::ServicesWatch::Converter
+
+    Function converting a discovered service to \c T.
+*/
+
+/*!
+    \fn template<typename T> QXmpp::Disco::ServicesWatch<T>::ServicesWatch()
+
+    Constructs a watch that is not connected to any discovery manager.
+
+    Its state stays Unknown and it never contains services.
+*/
+
+/*!
+    \fn template<typename T> QXmpp::Disco::ServicesWatch<T>::ServicesWatch(QXmppDiscoServicesWatch watch, Converter convert)
+
+    Constructs a watch on the services of \a watch, converted using \a convert.
+*/
+
+/*!
+    \fn template<typename T> QBindable<QXmppDiscoInfoWatch::State> QXmpp::Disco::ServicesWatch<T>::state() const
+
+    Returns the state of the discovery, see QXmppDiscoServicesWatch::state().
+*/
+
+/*!
+    \fn template<typename T> QBindable<QList<T>> QXmpp::Disco::ServicesWatch<T>::services() const
+
+    Returns the discovered services.
+
+    Check state() to distinguish a server without such services from a discovery that has not
+    finished yet.
+*/
+
+/*!
+    \fn template<typename T> QXmppTask<QList<T>> QXmpp::Disco::ServicesWatch<T>::resolve() const
+
+    Returns the services, as soon as they are known, see QXmppDiscoServicesWatch::resolve().
+*/
+
+/*!
+    \fn template<typename T> QXmppDiscoServicesWatch QXmpp::Disco::ServicesWatch<T>::discoServicesWatch() const
+
+    Returns the underlying watch with the full service discovery information of the services.
+*/
 
 /*!
     \brief Watches for server services matching the given identity \a category and optional \a type.
@@ -673,39 +859,26 @@ QXmppDiscoServicesWatch QXmppDiscoveryManager::discoverServices(Disco::Category 
 QXmppDiscoServicesWatch QXmppDiscoveryManager::discoverServices(QString category, std::optional<QString> type, QStringList requiredFeatures)
 {
     auto data = std::make_shared<QXmppDiscoServicesWatch::Data>();
+    data->manager = this;
+    data->category = std::move(category);
+    data->type = std::move(type);
+    data->requiredFeatures = std::move(requiredFeatures);
+    data->state = d->servicesState;
+    d->updateServices(*data);
 
-    QXmppDiscoveryManagerPrivate::WatchEntry entry;
-    entry.data = data;
-    entry.category = std::move(category);
-    entry.type = std::move(type);
-    entry.requiredFeatures = std::move(requiredFeatures);
+    d->servicesWatches.push_back(data);
+    d->discoverServices();
 
-    // If discovery already completed, populate from cached results
-    if (d->discoveryState == DiscoveryState::Complete) {
-        QList<QXmppDiscoService> matching;
-        for (const auto &service : std::as_const(d->discoveredServices)) {
-            if (d->matchesFilter(entry, service.info)) {
-                matching.append(service);
-            }
-        }
-        data->services = std::move(matching);
-        data->loaded = true;
-    }
-
-    d->watches.append(std::move(entry));
-
-    QXmppDiscoServicesWatch watch;
-    watch.d = std::move(data);
-
-    // Discovery runs on QXmppClient::connected and is skipped while no watch exists, so a
-    // watch added after that point would stay empty until the next reconnect.
-    if (d->clientConnected && d->discoveryState == DiscoveryState::NotStarted) {
-        d->discoverServices();
-    }
-
-    return watch;
+    return QXmppDiscoServicesWatch(std::move(data));
 }
 
+QXmppDiscoServicesWatch QXmpp::Private::discoverServices(QXmppClient *client, Disco::Category category, std::optional<Disco::Type> type, QStringList requiredFeatures)
+{
+    if (auto *disco = client ? client->findExtension<QXmppDiscoveryManager>() : nullptr) {
+        return disco->discoverServices(category, type, std::move(requiredFeatures));
+    }
+    return {};
+}
 /*!
     \brief Watches the service discovery information of \a jid and \a node.
 
@@ -848,8 +1021,24 @@ void QXmppDiscoveryManager::onRegistered(QXmppClient *client)
         d->clientConnected = true;
         const auto newStream = client->streamManagementState() != QXmppClient::ResumedStream;
         if (newStream) {
-            d->discoverServices();
+            using enum QXmppDiscoInfoWatch::State;
+            Qt::beginPropertyUpdateGroup();
+            if (d->discoveredServicesDomain != client->configuration().domain()) {
+                // services of the previous account are not shown as stale services
+                d->discoveredServices.clear();
+                d->setServicesState(Unknown);
+            }
+            if (d->servicesState == Loaded) {
+                d->setServicesState(Stale);
+            } else if (d->servicesState == Error) {
+                d->setServicesState(Unknown);
+            }
+            for (const auto &data : d->lockServicesWatches()) {
+                d->updateServices(*data);
+            }
+            Qt::endPropertyUpdateGroup();
         }
+        d->discoverServices();
         d->refreshInfoWatches(newStream);
     });
     connect(client, &QXmppClient::disconnected, this, [this]() {
@@ -861,10 +1050,8 @@ void QXmppDiscoveryManager::onRegistered(QXmppClient *client)
                 entry->state = QXmppDiscoInfoWatch::State::Unknown;
             }
         }
-        // Queries still in flight will never complete; let a later watch restart discovery.
-        if (d->discoveryState == DiscoveryState::Running) {
-            d->discoveryState = DiscoveryState::NotStarted;
-        }
+        // the discovery is restarted once connected again
+        d->abortDiscovery();
     });
 }
 
@@ -873,8 +1060,15 @@ void QXmppDiscoveryManager::onUnregistered(QXmppClient *client)
     // Drop the results with the client they belong to; a later registration rediscovers.
     d->clientConnected = false;
     d->presenceTimer.stop();
-    d->discoveryState = DiscoveryState::NotStarted;
+    Qt::beginPropertyUpdateGroup();
+    d->abortDiscovery();
     d->discoveredServices.clear();
+    d->discoveredServicesDomain.clear();
+    d->setServicesState(QXmppDiscoInfoWatch::State::Unknown);
+    for (const auto &data : d->lockServicesWatches()) {
+        d->updateServices(*data);
+    }
+    Qt::endPropertyUpdateGroup();
     d->clearTracked();
     disconnect(client, nullptr, this, nullptr);
 }
@@ -1430,112 +1624,188 @@ void QXmppDiscoveryManagerPrivate::fetchAwaitedInfo()
     Qt::endPropertyUpdateGroup();
 }
 
+std::vector<std::shared_ptr<QXmppDiscoServicesWatch::Data>> QXmppDiscoveryManagerPrivate::lockServicesWatches()
+{
+    std::vector<std::shared_ptr<QXmppDiscoServicesWatch::Data>> locked;
+    locked.reserve(servicesWatches.size());
+    std::erase_if(servicesWatches, [&](const auto &weak) {
+        if (auto data = weak.lock()) {
+            locked.push_back(std::move(data));
+            return false;
+        }
+        return true;
+    });
+    return locked;
+}
+
+// Starts the discovery if it is needed and not running.
 void QXmppDiscoveryManagerPrivate::discoverServices()
 {
-    pruneExpiredWatches();
+    using enum QXmppDiscoInfoWatch::State;
 
-    if (watches.isEmpty()) {
+    if (!clientConnected || discoveryRunning || servicesState == Loaded || servicesState == Error) {
+        return;
+    }
+    const auto watches = lockServicesWatches();
+    if (watches.empty()) {
         return;
     }
 
-    discoveryState = DiscoveryState::Running;
-    discoveredServices.clear();
-
-    // Reset all live watches
-    for (auto &watch : watches) {
-        if (auto data = watch.data.lock()) {
-            data->loaded = false;
-            data->services = QList<QXmppDiscoService>();
+    discoveryRunning = true;
+    const auto generation = ++discoveryGeneration;
+    pendingServices.clear();
+    if (servicesState == Unknown) {
+        Qt::beginPropertyUpdateGroup();
+        setServicesState(Loading);
+        for (const auto &data : watches) {
+            updateServices(*data);
         }
+        Qt::endPropertyUpdateGroup();
     }
 
-    auto serverDomain = q->client()->configuration().domain();
-    q->items(serverDomain).then(q, [this](auto &&result) {
-        if (!hasValue(result)) {
-            finalizeDiscovery();
+    q->items(q->client()->configuration().domain()).then(q, [this, generation](auto &&result) {
+        if (generation != discoveryGeneration) {
             return;
         }
-
-        const auto &itemList = getValue(result);
-        if (itemList.isEmpty()) {
-            finalizeDiscovery();
-            return;
-        }
-
-        auto remaining = std::make_shared<int>(itemList.size());
-
-        for (const auto &item : itemList) {
-            q->info(item.jid()).then(q, [this, jid = item.jid(), remaining](auto &&infoResult) {
-                if (hasValue(infoResult)) {
-                    processServiceInfo(jid, getValue(infoResult));
+        if (hasError(result)) {
+            if (getError(result).isStanzaError()) {
+                Qt::beginPropertyUpdateGroup();
+                discoveryRunning = false;
+                discoveredServices.clear();
+                discoveredServicesDomain = q->client()->configuration().domain();
+                setServicesState(Error);
+                for (const auto &data : lockServicesWatches()) {
+                    updateServices(*data);
                 }
+                Qt::endPropertyUpdateGroup();
+            } else {
+                // not an answer from the server, e.g. the connection has been lost
+                abortDiscovery();
+            }
+            return;
+        }
 
+        const auto &items = getValue(result);
+        if (items.isEmpty()) {
+            finishDiscovery(generation);
+            return;
+        }
+
+        auto remaining = std::make_shared<qsizetype>(items.size());
+        for (const auto &item : items) {
+            q->info(item.jid()).then(q, [this, generation, jid = item.jid(), remaining](auto &&infoResult) {
+                if (generation != discoveryGeneration) {
+                    return;
+                }
+                // services responding with an error are skipped
+                if (hasValue(infoResult)) {
+                    processServiceInfo(generation, jid, getValue(infoResult));
+                }
                 if (--(*remaining) == 0) {
-                    finalizeDiscovery();
+                    finishDiscovery(generation);
                 }
             });
         }
     });
 }
 
-void QXmppDiscoveryManagerPrivate::processServiceInfo(const QString &jid, const QXmppDiscoInfo &info)
+void QXmppDiscoveryManagerPrivate::processServiceInfo(uint64_t generation, const QString &jid, const QXmppDiscoInfo &info)
 {
-    discoveredServices.append(QXmppDiscoService { jid, info });
+    if (generation != discoveryGeneration) {
+        return;
+    }
+    QXmppDiscoService service { jid, info };
+    pendingServices.append(service);
 
-    for (auto &watch : watches) {
-        if (auto data = watch.data.lock()) {
-            if (matchesFilter(watch, info)) {
-                auto list = data->services.value();
-                list.append(QXmppDiscoService { jid, info });
-                data->services = std::move(list);
+    // stale services are replaced at once when the discovery has finished
+    if (servicesState != QXmppDiscoInfoWatch::State::Loading) {
+        return;
+    }
+    Qt::beginPropertyUpdateGroup();
+    for (const auto &data : lockServicesWatches()) {
+        if (matchesFilter(*data, info)) {
+            auto services = data->services.value();
+            services.append(service);
+            data->services = std::move(services);
+        }
+    }
+    Qt::endPropertyUpdateGroup();
+}
+
+void QXmppDiscoveryManagerPrivate::finishDiscovery(uint64_t generation)
+{
+    if (generation != discoveryGeneration) {
+        return;
+    }
+    discoveryRunning = false;
+    discoveredServices = std::exchange(pendingServices, {});
+    discoveredServicesDomain = q->client()->configuration().domain();
+
+    Qt::beginPropertyUpdateGroup();
+    setServicesState(QXmppDiscoInfoWatch::State::Loaded);
+    for (const auto &data : lockServicesWatches()) {
+        updateServices(*data);
+    }
+    Qt::endPropertyUpdateGroup();
+}
+
+// Stops the running discovery, e.g. because the connection has been lost.
+void QXmppDiscoveryManagerPrivate::abortDiscovery()
+{
+    if (!discoveryRunning) {
+        return;
+    }
+    discoveryRunning = false;
+    discoveryGeneration++;
+    pendingServices.clear();
+
+    if (servicesState == QXmppDiscoInfoWatch::State::Loading) {
+        Qt::beginPropertyUpdateGroup();
+        setServicesState(QXmppDiscoInfoWatch::State::Unknown);
+        for (const auto &data : lockServicesWatches()) {
+            updateServices(*data);
+        }
+        Qt::endPropertyUpdateGroup();
+    }
+}
+
+void QXmppDiscoveryManagerPrivate::setServicesState(QXmppDiscoInfoWatch::State state)
+{
+    servicesState = state;
+    for (const auto &data : lockServicesWatches()) {
+        data->state = state;
+    }
+}
+
+// Sets the services of the watch according to the state.
+void QXmppDiscoveryManagerPrivate::updateServices(QXmppDiscoServicesWatch::Data &data) const
+{
+    using enum QXmppDiscoInfoWatch::State;
+
+    const auto &services = servicesState == Loading ? pendingServices : discoveredServices;
+    QList<QXmppDiscoService> matching;
+    if (servicesState != Unknown && servicesState != Error) {
+        for (const auto &service : services) {
+            if (matchesFilter(data, service.info)) {
+                matching.append(service);
             }
         }
     }
+    data.services = std::move(matching);
 }
 
-void QXmppDiscoveryManagerPrivate::finalizeDiscovery()
+bool QXmppDiscoveryManagerPrivate::matchesFilter(const QXmppDiscoServicesWatch::Data &data, const QXmppDiscoInfo &info)
 {
-    discoveryState = DiscoveryState::Complete;
-    for (auto &watch : watches) {
-        if (auto data = watch.data.lock()) {
-            data->loaded = true;
-        }
-    }
-}
-
-void QXmppDiscoveryManagerPrivate::pruneExpiredWatches()
-{
-    watches.removeIf([](const WatchEntry &entry) {
-        return entry.data.expired();
+    const auto &identities = info.identities();
+    const auto identityMatches = std::ranges::any_of(identities, [&](const QXmppDiscoIdentity &identity) {
+        return identity.category() == data.category && (!data.type || identity.type() == *data.type);
     });
-}
-
-bool QXmppDiscoveryManagerPrivate::matchesFilter(const WatchEntry &watch, const QXmppDiscoInfo &info) const
-{
-    // Check that at least one identity matches category (and optionally type)
-    bool identityMatch = false;
-    for (const auto &identity : info.identities()) {
-        if (identity.category() != watch.category) {
-            continue;
-        }
-        if (watch.type && identity.type() != *watch.type) {
-            continue;
-        }
-        identityMatch = true;
-        break;
-    }
-
-    if (!identityMatch) {
+    if (!identityMatches) {
         return false;
     }
 
-    // Check that all required features are present
     const auto &features = info.features();
-    for (const auto &required : watch.requiredFeatures) {
-        if (!features.contains(required)) {
-            return false;
-        }
-    }
-
-    return true;
+    return std::ranges::all_of(data.requiredFeatures, [&](const QString &feature) {
+        return features.contains(feature);
+    });
 }

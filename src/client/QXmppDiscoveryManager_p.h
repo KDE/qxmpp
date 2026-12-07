@@ -47,6 +47,16 @@ struct DiscoInfoEntry {
     QProperty<bool> changesTracked;
 };
 
+// Tasks waiting until the state of a watch is Loaded, Stale or Error.
+struct DiscoKnownWaiters {
+    QXmppTask<void> wait(QProperty<QXmppDiscoInfoWatch::State> &state);
+    // the state will never be known, e.g. because the manager is destroyed
+    void cancel();
+
+    std::vector<QXmppPromise<void>> promises;
+    std::optional<QPropertyNotifier> notifier;
+};
+
 }  // namespace QXmpp::Private
 
 struct QXmppDiscoInfoWatch::Data {
@@ -73,7 +83,6 @@ struct QXmppDiscoInfoWatch::Data {
 
     ~Data();
 
-    QXmppTask<void> waitUntilKnown();
     void setEntry(std::shared_ptr<DiscoInfoEntry> newEntry);
 
     // reset by the manager on destruction
@@ -86,9 +95,24 @@ struct QXmppDiscoInfoWatch::Data {
     QProperty<std::optional<QXmppDiscoInfo>> info;
     QProperty<bool> changesTracked;
 
-    // finished once the state is Loaded, Stale or Error
-    std::vector<QXmppPromise<void>> knownPromises;
-    std::optional<QPropertyNotifier> knownNotifier;
+    DiscoKnownWaiters knownWaiters;
+};
+
+struct QXmppDiscoServicesWatch::Data {
+    Data();
+
+    // reset by the manager on destruction
+    QXmppDiscoveryManager *manager = nullptr;
+    QString category;
+    std::optional<QString> type;
+    QStringList requiredFeatures;
+
+    QProperty<QXmppDiscoInfoWatch::State> state { QXmppDiscoInfoWatch::State::Unknown };
+    QProperty<QList<QXmppDiscoService>> services;
+    // deprecated
+    QProperty<bool> loaded;
+
+    DiscoKnownWaiters knownWaiters;
 };
 
 struct QXmppDiscoFeatureWatch::Data {
@@ -101,13 +125,6 @@ class QXmppDiscoveryManagerPrivate
 {
 public:
     using StanzaError = QXmppStanza::Error;
-
-    struct WatchEntry {
-        std::weak_ptr<QXmppDiscoServicesWatch::Data> data;
-        QString category;
-        std::optional<QString> type;
-        QStringList requiredFeatures;
-    };
 
     // XEP-0115: Entity Capabilities
     struct Caps {
@@ -155,19 +172,18 @@ public:
     // verified info of previous sessions
     std::shared_ptr<QXmppEntityCapsStorage> capsStorage;
 
-    // service watches
-    QList<WatchEntry> watches;
+    // Services of the own server. Discovery runs per stream once a services watch exists. The
+    // results of the last discovery are kept as stale results until a new discovery completes.
+    std::vector<std::weak_ptr<QXmppDiscoServicesWatch::Data>> servicesWatches;
+    QXmppDiscoInfoWatch::State servicesState = QXmppDiscoInfoWatch::State::Unknown;
     QList<QXmppDiscoService> discoveredServices;
-
-    // Service discovery is a per-connection state machine: it starts on connect, or when the
-    // first watch appears on an already connected client, and ends once every info query has
-    // been answered.
-    enum class DiscoveryState {
-        NotStarted,
-        Running,
-        Complete,
-    };
-    DiscoveryState discoveryState = DiscoveryState::NotStarted;
+    // server domain of the discovered services
+    QString discoveredServicesDomain;
+    // services of the running discovery
+    QList<QXmppDiscoService> pendingServices;
+    bool discoveryRunning = false;
+    // incremented when a discovery is started or aborted, responses of older ones are ignored
+    uint64_t discoveryGeneration = 0;
     bool clientConnected = false;
 
     explicit QXmppDiscoveryManagerPrivate(QXmppDiscoveryManager *q) : q(q) { }
@@ -206,11 +222,14 @@ public:
     void refreshInfoWatches(bool newStream);
     void fetchAwaitedInfo();
 
+    std::vector<std::shared_ptr<QXmppDiscoServicesWatch::Data>> lockServicesWatches();
     void discoverServices();
-    void processServiceInfo(const QString &jid, const QXmppDiscoInfo &info);
-    void finalizeDiscovery();
-    void pruneExpiredWatches();
-    bool matchesFilter(const WatchEntry &watch, const QXmppDiscoInfo &info) const;
+    void processServiceInfo(uint64_t generation, const QString &jid, const QXmppDiscoInfo &info);
+    void finishDiscovery(uint64_t generation);
+    void abortDiscovery();
+    void setServicesState(QXmppDiscoInfoWatch::State state);
+    void updateServices(QXmppDiscoServicesWatch::Data &data) const;
+    static bool matchesFilter(const QXmppDiscoServicesWatch::Data &data, const QXmppDiscoInfo &info);
 };
 
 namespace QXmpp::Private {
@@ -219,6 +238,9 @@ namespace QXmpp::Private {
 // QXmppDiscoveryManager.
 QXmppDiscoFeatureWatch watchServerFeature(QXmppClient *client, QXmpp::Namespace feature);
 QXmppDiscoFeatureWatch watchAccountFeature(QXmppClient *client, QXmpp::Namespace feature);
+// Services watch for managers. Returns a watch that never loads if the client is null or has no
+// QXmppDiscoveryManager.
+QXmppDiscoServicesWatch discoverServices(QXmppClient *client, QXmpp::Disco::Category category, std::optional<QXmpp::Disco::Type> type, QStringList requiredFeatures);
 
 // Used by managers that know when the info of an entity changes.
 struct DiscoInfoTracking {
