@@ -99,29 +99,26 @@ private:
 
     // HttpUploadManager
     Q_SLOT void testUpload();
-    Q_SLOT void testSupport();
+    Q_SLOT void testUploadServices();
+    Q_SLOT void testUploadWaitsForDiscovery();
 };
 
-void tst_QXmppHttpUploadManager::testSupport()
+void tst_QXmppHttpUploadManager::testUploadServices()
 {
-    using Support = QXmppHttpUploadManager::Support;
+    using State = QXmppDiscoInfoWatch::State;
 
     TestClient test;
     test.configuration().setJid(u"juliet@capulet.example"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *manager = test.addNewExtension<QXmppHttpUploadManager>();
 
-    // support seen by handlers of servicesChanged once a service has been found
-    QList<Support> supportWithServices;
-    connect(manager, &QXmppHttpUploadManager::servicesChanged, &test, [&] {
-        if (!manager->services().isEmpty()) {
-            supportWithServices.append(manager->support());
-        }
-    });
+    auto watch = manager->watchServices();
+    QCOMPARE(watch.state().value(), State::Unknown);
+    QVERIFY(watch.services().value().isEmpty());
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
-    QCOMPARE(manager->support(), Support::Unknown);
+    QCOMPARE(watch.state().value(), State::Loading);
 
     auto itemsId = test.expectPacketRandomOrder(
         u"<iq id='qx1' to='capulet.example' type='get'><query xmlns='http://jabber.org/protocol/disco#items'/></iq>"_s);
@@ -133,15 +130,81 @@ void tst_QXmppHttpUploadManager::testSupport()
 
     auto uploadId = test.expectPacketRandomOrder(
         u"<iq id='qx1' to='upload.capulet.example' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
+    auto slowId = test.expectPacketRandomOrder(
+        u"<iq id='qx1' to='slow.capulet.example' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
     test.inject(u"<iq id='" + uploadId + u"' from='upload.capulet.example' type='result'>"
                                          "<query xmlns='http://jabber.org/protocol/disco#info'>"
                                          "<identity category='store' type='file'/>"
                                          "<feature var='urn:xmpp:http:upload:0'/>"
+                                         "<x xmlns='jabber:x:data' type='result'>"
+                                         "<field var='FORM_TYPE' type='hidden'><value>urn:xmpp:http:upload:0</value></field>"
+                                         "<field var='max-file-size'><value>5242880</value></field>"
+                                         "</x>"
                                          "</query></iq>");
 
-    // supported before the discovery of the other service has finished
-    QCOMPARE(manager->support(), Support::Supported);
-    QCOMPARE(supportWithServices, QList { Support::Supported });
+    // available before the discovery of the other service has finished
+    QCOMPARE(watch.state().value(), State::Loading);
+    QCOMPARE(watch.services().value().size(), 1);
+    QCOMPARE(watch.services().value().at(0).jid(), u"upload.capulet.example"_s);
+    QCOMPARE(watch.services().value().at(0).sizeLimit(), 5242880);
+
+    test.inject(u"<iq id='" + slowId + u"' from='slow.capulet.example' type='result'>"
+                                       "<query xmlns='http://jabber.org/protocol/disco#info'/>"
+                                       "</iq>");
+    QCOMPARE(watch.state().value(), State::Loaded);
+    QCOMPARE(watch.services().value().size(), 1);
+
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
+    QCOMPARE(manager->support(), QXmppHttpUploadManager::Support::Supported);
+    QCOMPARE(manager->services().size(), 1);
+    QT_WARNING_POP
+#endif
+}
+
+void tst_QXmppHttpUploadManager::testUploadWaitsForDiscovery()
+{
+    TestClient test;
+    test.configuration().setJid(u"juliet@capulet.example"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *manager = test.addNewExtension<QXmppHttpUploadManager>();
+
+    // fails immediately without discovery
+    auto buffer = std::make_unique<QBuffer>();
+    buffer->setData("data");
+    buffer->open(QIODevice::ReadOnly);
+    auto failed = manager->uploadFile(std::move(buffer), u"a.txt"_s, QMimeDatabase().mimeTypeForName(u"text/plain"_s));
+    QVERIFY(failed->isFinished());
+    test.expectNoPacket();
+
+    test.setStreamManagementState(QXmppClient::NewStream);
+    test.simulateConnected();
+    auto itemsId = test.expectPacketRandomOrder(
+        u"<iq id='qx1' to='capulet.example' type='get'><query xmlns='http://jabber.org/protocol/disco#items'/></iq>"_s);
+
+    // waits for the running discovery
+    buffer = std::make_unique<QBuffer>();
+    buffer->setData("data");
+    buffer->open(QIODevice::ReadOnly);
+    auto upload = manager->uploadFile(std::move(buffer), u"a.txt"_s, QMimeDatabase().mimeTypeForName(u"text/plain"_s));
+    QVERIFY(!upload->isFinished());
+    test.expectNoPacket();
+
+    test.inject(u"<iq id='" + itemsId + u"' from='capulet.example' type='result'>"
+                                        "<query xmlns='http://jabber.org/protocol/disco#items'><item jid='upload.capulet.example'/></query>"
+                                        "</iq>");
+    auto infoId = test.expectPacketRandomOrder(
+        u"<iq id='qx1' to='upload.capulet.example' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
+    test.inject(u"<iq id='" + infoId + u"' from='upload.capulet.example' type='result'>"
+                                       "<query xmlns='http://jabber.org/protocol/disco#info'>"
+                                       "<identity category='store' type='file'/>"
+                                       "<feature var='urn:xmpp:http:upload:0'/>"
+                                       "</query></iq>");
+
+    test.expectPacketRandomOrder(u"<iq id='qx1' to='upload.capulet.example' type='get'>"
+                                 "<request xmlns='urn:xmpp:http:upload:0' filename='a.txt' size='4' content-type='text/plain'/>"
+                                 "</iq>"_s);
 }
 
 void tst_QXmppHttpUploadManager::testHandleStanza_data()

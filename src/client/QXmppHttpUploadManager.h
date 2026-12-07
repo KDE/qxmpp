@@ -7,6 +7,7 @@
 #define QXMPPHTTPUPLOADMANAGER_H
 
 #include "QXmppClientExtension.h"
+#include "QXmppDiscoveryManager.h"
 #include "QXmppError.h"
 
 #include <optional>
@@ -18,8 +19,6 @@ class QFileInfo;
 class QNetworkAccessManager;
 class QXmppHttpUploadServicePrivate;
 class QXmppHttpUploadSlotIq;
-template<typename T>
-class QXmppTask;
 struct QXmppHttpUploadPrivate;
 struct QXmppHttpUploadManagerPrivate;
 
@@ -88,6 +87,7 @@ public:
         \value Supported The server supports HTTP file upload.
 
         \since QXmpp 1.13
+        \deprecated since QXmpp 1.18, only used by the deprecated support().
     */
     enum class Support {
         Unknown,
@@ -100,11 +100,19 @@ public:
     explicit QXmppHttpUploadManager(QNetworkAccessManager *netManager);
     ~QXmppHttpUploadManager();
 
+    QXmpp::Disco::ServicesWatch<QXmppHttpUploadService> watchServices() const;
+
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use watchServices()")]]
     QList<QXmppHttpUploadService> services() const;
+    [[deprecated("Use watchServices()")]]
     Q_SIGNAL void servicesChanged();
 
+    [[deprecated("Use watchServices()")]]
     Support support() const;
+    [[deprecated("Use watchServices()")]]
     Q_SIGNAL void supportChanged();
+#endif
 
     std::shared_ptr<QXmppHttpUpload> uploadFile(std::unique_ptr<QIODevice> data, const QString &filename, const QMimeType &mimeType, qint64 fileSize = -1, const QString &uploadServiceJid = {});
     std::shared_ptr<QXmppHttpUpload> uploadFile(const QFileInfo &fileInfo, const QString &filename = {}, const QString &uploadServiceJid = {});

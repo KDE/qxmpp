@@ -6,7 +6,7 @@
 #include "QXmppHttpUploadManager.h"
 
 #include "QXmppClient.h"
-#include "QXmppDiscoveryManager.h"
+#include "QXmppDiscoveryManager_p.h"
 #include "QXmppHttpUploadIq.h"
 #include "QXmppTask.h"
 #include "QXmppUtils_p.h"
@@ -30,6 +30,7 @@ using namespace QXmpp::Private;
     \sa QXmppHttpUploadManager::support()
 
     \since QXmpp 1.13
+    \deprecated since QXmpp 1.18, use watchServices() instead.
 */
 
 /*!
@@ -38,6 +39,7 @@ using namespace QXmpp::Private;
     \sa QXmppHttpUploadManager::services()
 
     \since QXmpp 1.13
+    \deprecated since QXmpp 1.18, use watchServices() instead.
 */
 
 class QXmppHttpUploadServicePrivate : public QSharedData
@@ -287,60 +289,52 @@ struct QXmppHttpUploadManagerPrivate {
     {
     }
 
-    QXmppDiscoveryManager *discoveryManager() const
+    static QXmppHttpUploadService parseService(const QXmppDiscoService &discoService)
     {
-        auto *disco = q->client()->findExtension<QXmppDiscoveryManager>();
-        if (!disco) {
-            qFatal("QXmppDiscoveryManager: Missing required QXmppDiscoveryManager.");
+        QXmppHttpUploadService service;
+        service.setJid(discoService.jid);
+        if (auto form = discoService.info.dataForm(ns_http_upload)) {
+            if (auto maxSizeValue = form->fieldValue(u"max-file-size")) {
+                service.setSizeLimit(parseInt<uint64_t>(maxSizeValue->toString()));
+            }
         }
-        return disco;
+        return service;
     }
 
+    // The deprecated services() and support() need the services all the time.
     void setupWatch()
     {
-        servicesWatch = discoveryManager()->discoverServices(
-            QXmpp::Disco::Category::Store,
-            QXmpp::Disco::Type::File,
-            { staticString(ns_http_upload) });
+        servicesWatch = q->watchServices();
 
-        services.setBinding([this]() -> QList<QXmppHttpUploadService> {
-            QList<QXmppHttpUploadService> result;
-            for (const auto &s : servicesWatch->services().value()) {
-                QXmppHttpUploadService service;
-                service.setJid(s.jid);
-                if (auto form = s.info.dataForm(ns_http_upload)) {
-                    if (auto maxSizeValue = form->fieldValue(u"max-file-size")) {
-                        service.setSizeLimit(parseInt<uint64_t>(maxSizeValue->toString()));
-                    }
-                }
-                result.append(std::move(service));
-            }
-            return result;
+        services.setBinding([this] {
+            return servicesWatch.services().value();
         });
-
         support.setBinding([this]() -> QXmppHttpUploadManager::Support {
             using enum QXmppHttpUploadManager::Support;
+            using State = QXmppDiscoInfoWatch::State;
             if (!services.value().isEmpty()) {
                 return Supported;
             }
-            using State = QXmppDiscoInfoWatch::State;
-            const auto state = servicesWatch->state().value();
+            const auto state = servicesWatch.state().value();
             return state == State::Loaded || state == State::Error ? Unsupported : Unknown;
         });
 
+        QT_WARNING_PUSH
+        QT_WARNING_DISABLE_DEPRECATED
         servicesNotifier = services.addNotifier([this]() {
             Q_EMIT q->servicesChanged();
         });
         supportNotifier = support.addNotifier([this]() {
             Q_EMIT q->supportChanged();
         });
+        QT_WARNING_POP
     }
 
     QXmppHttpUploadManager *q;
     QNetworkAccessManager *netManager;
     QProperty<QXmppHttpUploadManager::Support> support { QXmppHttpUploadManager::Support::Unknown };
     QProperty<QList<QXmppHttpUploadService>> services;
-    std::optional<QXmppDiscoServicesWatch> servicesWatch;
+    QXmpp::Disco::ServicesWatch<QXmppHttpUploadService> servicesWatch;
     QPropertyNotifier servicesNotifier;
     QPropertyNotifier supportNotifier;
 };
@@ -367,9 +361,33 @@ QXmppHttpUploadManager::QXmppHttpUploadManager(QNetworkAccessManager *netManager
 }
 
 /*!
+    Returns a watch on the HTTP File Upload services of the own server.
+
+    The services are discovered as long as the watch exists, once per stream. Check the state
+    of the watch to distinguish a server without upload services from a discovery that has not
+    finished yet.
+
+    \code
+    auto watch = manager->watchServices();
+    auto services = co_await watch.resolve();
+    if (services.isEmpty()) {
+        // the server does not support HTTP File Upload
+    }
+    \endcode
+
+    \since QXmpp 1.18
+*/
+QXmpp::Disco::ServicesWatch<QXmppHttpUploadService> QXmppHttpUploadManager::watchServices() const
+{
+    return { Private::discoverServices(client(), Disco::Category::Store, Disco::Type::File, { ns_http_upload.toString() }),
+             &QXmppHttpUploadManagerPrivate::parseService };
+}
+
+/*!
     Returns all discovered HTTP File Upload services.
 
     \since QXmpp 1.13
+    \deprecated since QXmpp 1.18, use watchServices() instead.
 */
 QList<QXmppHttpUploadService> QXmppHttpUploadManager::services() const
 {
@@ -380,6 +398,8 @@ QList<QXmppHttpUploadService> QXmppHttpUploadManager::services() const
     \fn QXmppHttpUploadManager::servicesChanged()
 
     \brief Emitted when services have changed.
+
+    \deprecated since QXmpp 1.18, use watchServices() instead.
 */
 
 /*!
@@ -389,6 +409,7 @@ QList<QXmppHttpUploadService> QXmppHttpUploadManager::services() const
     discovery of other services is still running.
 
     \since QXmpp 1.13
+    \deprecated since QXmpp 1.18, use watchServices() instead.
 */
 QXmppHttpUploadManager::Support QXmppHttpUploadManager::support() const
 {
@@ -399,6 +420,8 @@ QXmppHttpUploadManager::Support QXmppHttpUploadManager::support() const
     \fn QXmppHttpUploadManager::supportChanged()
 
     \brief Emitted when support has changed.
+
+    \deprecated since QXmpp 1.18, use watchServices() instead.
 */
 
 QXmppHttpUploadManager::~QXmppHttpUploadManager() = default;
@@ -629,21 +652,26 @@ QXmppTask<QXmppHttpUploadManager::SlotResult> QXmppHttpUploadManager::requestSlo
                                                                                   const QMimeType &mimeType,
                                                                                   const QString &uploadService)
 {
-    if (support() != Support::Supported && uploadService.isEmpty()) {
-        co_return SlotResult(QXmppError {
-            u"Couldn't request upload slot: No service found."_s, {} });
-    }
-
     QXmppHttpUploadRequestIq iq;
-    if (uploadService.isEmpty()) {
-        iq.setTo(d->services.value().first().jid());
-    } else {
-        iq.setTo(uploadService);
-    }
+    iq.setTo(uploadService);
     iq.setType(QXmppIq::Get);
     iq.setFileName(fileName);
     iq.setSize(fileSize);
     iq.setContentType(mimeType);
+
+    if (iq.to().isEmpty()) {
+        // the references are not valid after co_await
+        auto servicesWatch = d->servicesWatch;
+        if (servicesWatch.state().value() == QXmppDiscoInfoWatch::State::Loading) {
+            co_await servicesWatch.resolve().withContext(this);
+        }
+        const auto services = servicesWatch.services().value();
+        if (services.isEmpty()) {
+            co_return SlotResult(QXmppError {
+                u"Couldn't request upload slot: No service found."_s, {} });
+        }
+        iq.setTo(services.first().jid());
+    }
 
     co_return parseIq<QXmppHttpUploadSlotIq>(co_await client()->sendIq(std::move(iq)));
 }
