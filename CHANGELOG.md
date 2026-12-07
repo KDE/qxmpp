@@ -143,6 +143,7 @@ Breaking changes:
  - DOAP: Bump XEP-0425 (Moderated Message Retraction) to 0.3.2 (@lnj, !866)
  - `QXmppConfiguration::TLSRequired` is the default stream security mode and Non-SASL authentication is disabled by default; on unencrypted streams SASL PLAIN, HT mechanisms, FAST tokens and Non-SASL plaintext authentication are only used with the new `QXmppConfiguration::setAllowInsecureAuthentication()`, also with `TLSDisabled` (@lnj, !878)
  - DiscoveryManager: Add `state()` and `resolve()` to `QXmppDiscoServicesWatch` and the template `QXmpp::Disco::ServicesWatch` for converted services; services are kept as stale services until a new discovery has finished; deprecate `loaded()` (@lnj, !881)
+ - BlockingManager: Add `watchReportingSupport()` for the support of XEP-0377: Spam Reporting by the own server (@lnj, !881)
 
 QXmpp 1.17.2 (November 9, 2026)
 -------------------------------

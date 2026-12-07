@@ -74,6 +74,7 @@ public:
     ~QXmppBlockingManager() override;
 
     QXmppDiscoFeatureWatch watchServerSupport() const;
+    QXmppDiscoFeatureWatch watchReportingSupport() const;
 
     bool isSubscribed() const;
     Q_SIGNAL void subscribedChanged();
