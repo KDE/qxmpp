@@ -772,7 +772,7 @@ QXmppMucManagerV2::~QXmppMucManagerV2() = default;
 */
 QXmppDiscoServicesWatch QXmppMucManagerV2::watchServices() const
 {
-    return Private::discoverServices(client(), Disco::Category::Conference, Disco::Type::Text, { ns_muc.toString() });
+    return Private::watchServices(client(), Disco::Category::Conference, Disco::Type::Text, { QXmpp::Namespace::Muc });
 }
 
 /*!

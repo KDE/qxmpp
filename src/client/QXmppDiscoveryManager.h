@@ -198,8 +198,8 @@ public:
     QXmppTask<QXmpp::Result<QXmppDiscoInfo>> info(const QString &jid, const QString &node = {}, CachePolicy fetchPolicy = CachePolicy::Relaxed);
     QXmppTask<QXmpp::Result<QList<QXmppDiscoItem>>> items(const QString &jid, const QString &node = {}, CachePolicy fetchPolicy = CachePolicy::Relaxed);
 
-    QXmppDiscoServicesWatch discoverServices(QXmpp::Disco::Category category, std::optional<QXmpp::Disco::Type> type = {}, QStringList requiredFeatures = {});
-    QXmppDiscoServicesWatch discoverServices(QString category, std::optional<QString> type = {}, QStringList requiredFeatures = {});
+    QXmppDiscoServicesWatch watchServices(QXmpp::Disco::Category category, std::optional<QXmpp::Disco::Type> type = {}, const QList<QXmpp::Namespace> &requiredFeatures = {});
+    QXmppDiscoServicesWatch watchServices(QString category, std::optional<QString> type = {}, QStringList requiredFeatures = {});
 
     QXmppDiscoInfoWatch watchInfo(const QString &jid, const QString &node = {});
     QXmppDiscoInfoWatch watchServerInfo();
@@ -218,6 +218,13 @@ public:
     void setEntityCapsStorage(std::shared_ptr<QXmppEntityCapsStorage> storage);
 
     QXmppDiscoInfo buildClientInfo() const;
+
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use watchServices()")]]
+    QXmppDiscoServicesWatch discoverServices(QXmpp::Disco::Category category, std::optional<QXmpp::Disco::Type> type = {}, QStringList requiredFeatures = {});
+    [[deprecated("Use watchServices()")]]
+    QXmppDiscoServicesWatch discoverServices(QString category, std::optional<QString> type = {}, QStringList requiredFeatures = {});
+#endif
 
 #if QXMPP_DEPRECATED_SINCE(1, 13)
     /*!

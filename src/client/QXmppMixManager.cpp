@@ -634,7 +634,7 @@ QXmppMixManager::Support QXmppMixManager::messageArchivingSupport() const
 */
 QXmpp::Disco::ServicesWatch<QXmppMixManager::Service> QXmppMixManager::watchServices() const
 {
-    return { Private::discoverServices(client(), Disco::Category::Conference, Disco::Type::Mix, { ns_mix.toString() }),
+    return { Private::watchServices(client(), Disco::Category::Conference, Disco::Type::Mix, { QXmpp::Namespace::MixCore1 }),
              [](const QXmppDiscoService &service) {
                  const auto &features = service.info.features();
                  return Service {

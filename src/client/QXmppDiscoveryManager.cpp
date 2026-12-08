@@ -653,7 +653,7 @@ QXmppDiscoServicesWatch::Data::Data()
 
     \brief Lightweight handle to a service discovery watch on the services of the own server.
 
-    Returned by QXmppDiscoveryManager::discoverServices(). Provides reactive access to the
+    Returned by QXmppDiscoveryManager::watchServices(). Provides reactive access to the
     services of the own server matching a filter. Cheap to copy, all copies share the same
     underlying state. When the last copy goes out of scope, the watch is automatically
     unregistered from the discovery manager.
@@ -826,37 +826,36 @@ QBindable<bool> QXmppDiscoServicesWatch::loaded() const
 /*!
     \brief Watches for server services matching the given identity \a category and optional \a type.
 
-    Returns a lightweight handle that provides reactive access to discovered
-    services via QBindable properties. The watch is automatically started and
-    will be populated as discovery results arrive.
-
     \a category is the identity category to filter by. \a type is the optional identity type
     to filter by. If not set, matches any \a type. \a requiredFeatures specifies features that
     discovered services must support.
 
-    Returns a watch handle. Keep it alive as long as you need updates.
+    The services of the own server are discovered once per stream as long as a services watch
+    exists. The discovery is shared by all services watches.
 
-    \since QXmpp 1.16
+    \since QXmpp 1.18
 */
-QXmppDiscoServicesWatch QXmppDiscoveryManager::discoverServices(Disco::Category category, std::optional<Disco::Type> type, QStringList requiredFeatures)
+QXmppDiscoServicesWatch QXmppDiscoveryManager::watchServices(Disco::Category category, std::optional<Disco::Type> type, const QList<QXmpp::Namespace> &requiredFeatures)
 {
     std::optional<QString> typeStr;
     if (type) {
         typeStr = Enums::toString(*type);
     }
-    return discoverServices(Enums::toString(category), std::move(typeStr), std::move(requiredFeatures));
+    return watchServices(Enums::toString(category), std::move(typeStr), transform<QStringList>(requiredFeatures, namespaceUri));
 }
 
 /*!
-    \brief Watches for server services matching the given identity category and optional type strings.
+    \overload
 
-    This overload accepts raw strings for non-standard or unregistered categories and types.
+    Watches for server services matching the given identity \a category and optional \a type
+    strings that support all of \a requiredFeatures.
 
-    \since QXmpp 1.16
+    This overload accepts raw strings for non-standard or unregistered categories, types and
+    features.
 
-    \a requiredFeatures, \a category, and \a type.
+    \since QXmpp 1.18
 */
-QXmppDiscoServicesWatch QXmppDiscoveryManager::discoverServices(QString category, std::optional<QString> type, QStringList requiredFeatures)
+QXmppDiscoServicesWatch QXmppDiscoveryManager::watchServices(QString category, std::optional<QString> type, QStringList requiredFeatures)
 {
     auto data = std::make_shared<QXmppDiscoServicesWatch::Data>();
     data->manager = this;
@@ -872,13 +871,47 @@ QXmppDiscoServicesWatch QXmppDiscoveryManager::discoverServices(QString category
     return QXmppDiscoServicesWatch(std::move(data));
 }
 
-QXmppDiscoServicesWatch QXmpp::Private::discoverServices(QXmppClient *client, Disco::Category category, std::optional<Disco::Type> type, QStringList requiredFeatures)
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+/*!
+    \brief Watches for server services matching the given identity \a category and optional \a type.
+
+    \a requiredFeatures specifies features that discovered services must support.
+
+    \since QXmpp 1.16
+    \deprecated since QXmpp 1.18, use watchServices() instead.
+*/
+QXmppDiscoServicesWatch QXmppDiscoveryManager::discoverServices(Disco::Category category, std::optional<Disco::Type> type, QStringList requiredFeatures)
+{
+    std::optional<QString> typeStr;
+    if (type) {
+        typeStr = Enums::toString(*type);
+    }
+    return watchServices(Enums::toString(category), std::move(typeStr), std::move(requiredFeatures));
+}
+
+/*!
+    \brief Watches for server services matching the given identity \a category and optional
+    \a type strings.
+
+    \a requiredFeatures specifies features that discovered services must support.
+
+    \since QXmpp 1.16
+    \deprecated since QXmpp 1.18, use watchServices() instead.
+*/
+QXmppDiscoServicesWatch QXmppDiscoveryManager::discoverServices(QString category, std::optional<QString> type, QStringList requiredFeatures)
+{
+    return watchServices(std::move(category), std::move(type), std::move(requiredFeatures));
+}
+#endif
+
+QXmppDiscoServicesWatch QXmpp::Private::watchServices(QXmppClient *client, Disco::Category category, std::optional<Disco::Type> type, const QList<QXmpp::Namespace> &requiredFeatures)
 {
     if (auto *disco = client ? client->findExtension<QXmppDiscoveryManager>() : nullptr) {
-        return disco->discoverServices(category, type, std::move(requiredFeatures));
+        return disco->watchServices(category, type, requiredFeatures);
     }
     return {};
 }
+
 /*!
     \brief Watches the service discovery information of \a jid and \a node.
 

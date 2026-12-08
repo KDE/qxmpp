@@ -240,7 +240,7 @@ QXmppDiscoFeatureWatch watchServerFeature(QXmppClient *client, QXmpp::Namespace 
 QXmppDiscoFeatureWatch watchAccountFeature(QXmppClient *client, QXmpp::Namespace feature);
 // Services watch for managers. Returns a watch that never loads if the client is null or has no
 // QXmppDiscoveryManager.
-QXmppDiscoServicesWatch discoverServices(QXmppClient *client, QXmpp::Disco::Category category, std::optional<QXmpp::Disco::Type> type, QStringList requiredFeatures);
+QXmppDiscoServicesWatch watchServices(QXmppClient *client, QXmpp::Disco::Category category, std::optional<QXmpp::Disco::Type> type, const QList<QXmpp::Namespace> &requiredFeatures);
 
 // Used by managers that know when the info of an entity changes.
 struct DiscoInfoTracking {

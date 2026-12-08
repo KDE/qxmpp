@@ -1705,20 +1705,20 @@ private:
     Q_SLOT void cachingItems();
     Q_SLOT void cachingInfo();
 
-    Q_SLOT void discoverServicesBasic();
-    Q_SLOT void discoverServicesWithType();
-    Q_SLOT void discoverServicesWithFeatures();
-    Q_SLOT void discoverServicesLifetime();
-    Q_SLOT void discoverServicesReconnect();
-    Q_SLOT void discoverServicesAfterDiscovery();
-    Q_SLOT void discoverServicesWatchAddedWhileConnected();
-    Q_SLOT void discoverServicesWatchAddedDuringDiscovery();
-    Q_SLOT void discoverServicesError();
-    Q_SLOT void discoverServicesConnectionLost();
-    Q_SLOT void discoverServicesStaleWithoutWatch();
-    Q_SLOT void discoverServicesOtherAccount();
-    Q_SLOT void discoverServicesResolve();
-    Q_SLOT void discoverServicesConverted();
+    Q_SLOT void watchServicesBasic();
+    Q_SLOT void watchServicesWithType();
+    Q_SLOT void watchServicesWithFeatures();
+    Q_SLOT void watchServicesLifetime();
+    Q_SLOT void watchServicesReconnect();
+    Q_SLOT void watchServicesAfterDiscovery();
+    Q_SLOT void watchServicesWatchAddedWhileConnected();
+    Q_SLOT void watchServicesWatchAddedDuringDiscovery();
+    Q_SLOT void watchServicesError();
+    Q_SLOT void watchServicesConnectionLost();
+    Q_SLOT void watchServicesStaleWithoutWatch();
+    Q_SLOT void watchServicesOtherAccount();
+    Q_SLOT void watchServicesResolve();
+    Q_SLOT void watchServicesConverted();
 
     Q_SLOT void watchInfo();
     Q_SLOT void watchInfoShared();
@@ -1973,13 +1973,13 @@ void tst_QXmppDiscoveryManager::cachingInfo()
     }
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesBasic()
+void tst_QXmppDiscoveryManager::watchServicesBasic()
 {
     TestClient test;
     test.configuration().setDomain(u"example.org"_s);
     auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
 
-    auto watch = disco->discoverServices(Disco::Category::Store);
+    auto watch = disco->watchServices(Disco::Category::Store);
     QCOMPARE(watch.state().value(), QXmppDiscoInfoWatch::State::Unknown);
     QVERIFY(watch.services().value().isEmpty());
 
@@ -2023,13 +2023,13 @@ void tst_QXmppDiscoveryManager::discoverServicesBasic()
     QCOMPARE(watch.services().value().size(), 1);
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesWithType()
+void tst_QXmppDiscoveryManager::watchServicesWithType()
 {
     TestClient test;
     test.configuration().setDomain(u"example.org"_s);
     auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
 
-    auto watch = disco->discoverServices(Disco::Category::Conference, Disco::Type::Mix);
+    auto watch = disco->watchServices(Disco::Category::Conference, Disco::Type::Mix);
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
@@ -2061,13 +2061,18 @@ void tst_QXmppDiscoveryManager::discoverServicesWithType()
     QCOMPARE(watch.services().value().at(0).jid, u"mix.example.org"_s);
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesWithFeatures()
+void tst_QXmppDiscoveryManager::watchServicesWithFeatures()
 {
     TestClient test;
     test.configuration().setDomain(u"example.org"_s);
     auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
 
-    auto watch = disco->discoverServices(Disco::Category::Store, {}, { u"urn:xmpp:http:upload:0"_s });
+    auto watch = disco->watchServices(Disco::Category::Store, {}, { QXmpp::Namespace::HttpUpload0 });
+    auto stringWatch = disco->watchServices(u"store"_s, u"file"_s, { u"urn:xmpp:http:upload:0"_s });
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
+    auto deprecatedWatch = disco->discoverServices(Disco::Category::Store, {}, { u"urn:xmpp:http:upload:0"_s });
+    QT_WARNING_POP
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
@@ -2098,16 +2103,19 @@ void tst_QXmppDiscoveryManager::discoverServicesWithFeatures()
     QCOMPARE(watch.state().value(), QXmppDiscoInfoWatch::State::Loaded);
     QCOMPARE(watch.services().value().size(), 1);
     QCOMPARE(watch.services().value().at(0).jid, u"store1.example.org"_s);
+    QCOMPARE(stringWatch.services().value().size(), 1);
+    QCOMPARE(stringWatch.services().value().at(0).jid, u"store1.example.org"_s);
+    QCOMPARE(deprecatedWatch.services().value().size(), 1);
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesLifetime()
+void tst_QXmppDiscoveryManager::watchServicesLifetime()
 {
     TestClient test;
     test.configuration().setDomain(u"example.org"_s);
     auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
 
     {
-        auto watch = disco->discoverServices(Disco::Category::Store);
+        auto watch = disco->watchServices(Disco::Category::Store);
         // watch goes out of scope here
     }
 
@@ -2119,13 +2127,13 @@ void tst_QXmppDiscoveryManager::discoverServicesLifetime()
     test.expectNoPacket();
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesReconnect()
+void tst_QXmppDiscoveryManager::watchServicesReconnect()
 {
     TestClient test;
     test.configuration().setDomain(u"example.org"_s);
     auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
 
-    auto watch = disco->discoverServices(Disco::Category::Conference);
+    auto watch = disco->watchServices(Disco::Category::Conference);
 
     // First connection
     test.setStreamManagementState(QXmppClient::NewStream);
@@ -2175,14 +2183,14 @@ void tst_QXmppDiscoveryManager::discoverServicesReconnect()
     QCOMPARE(watch.services().value().at(0).jid, u"muc2.example.org"_s);
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesAfterDiscovery()
+void tst_QXmppDiscoveryManager::watchServicesAfterDiscovery()
 {
     TestClient test;
     test.configuration().setDomain(u"example.org"_s);
     auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
 
     // Register a first watch and complete discovery
-    auto watch1 = disco->discoverServices(Disco::Category::Store);
+    auto watch1 = disco->watchServices(Disco::Category::Store);
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
@@ -2204,13 +2212,13 @@ void tst_QXmppDiscoveryManager::discoverServicesAfterDiscovery()
     QCOMPARE(watch1.services().value().size(), 1);
 
     // Register a new watch for the same category — should be immediately populated
-    auto watch2 = disco->discoverServices(Disco::Category::Store);
+    auto watch2 = disco->watchServices(Disco::Category::Store);
     QCOMPARE(watch2.state().value(), QXmppDiscoInfoWatch::State::Loaded);
     QCOMPARE(watch2.services().value().size(), 1);
     QCOMPARE(watch2.services().value().at(0).jid, u"upload.example.org"_s);
 
     // Register a watch for a non-matching category — should be loaded but empty
-    auto watch3 = disco->discoverServices(Disco::Category::Conference);
+    auto watch3 = disco->watchServices(Disco::Category::Conference);
     QCOMPARE(watch3.state().value(), QXmppDiscoInfoWatch::State::Loaded);
     QVERIFY(watch3.services().value().isEmpty());
 
@@ -2218,7 +2226,7 @@ void tst_QXmppDiscoveryManager::discoverServicesAfterDiscovery()
     test.expectNoPacket();
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesWatchAddedWhileConnected()
+void tst_QXmppDiscoveryManager::watchServicesWatchAddedWhileConnected()
 {
     TestClient test;
     test.configuration().setDomain(u"example.org"_s);
@@ -2230,7 +2238,7 @@ void tst_QXmppDiscoveryManager::discoverServicesWatchAddedWhileConnected()
     test.expectNoPacket();
 
     // A watch created afterwards must start discovery, not wait for the next reconnect.
-    auto watch = disco->discoverServices(Disco::Category::Conference);
+    auto watch = disco->watchServices(Disco::Category::Conference);
     QCOMPARE(watch.state().value(), QXmppDiscoInfoWatch::State::Loading);
 
     test.expect(u"<iq id='qx1' to='example.org' type='get'><query xmlns='http://jabber.org/protocol/disco#items'/></iq>"_s);
@@ -2250,7 +2258,7 @@ void tst_QXmppDiscoveryManager::discoverServicesWatchAddedWhileConnected()
     QCOMPARE(watch.services().value().size(), 1);
     QCOMPARE(watch.services().value().at(0).jid, u"muc.example.org"_s);
 
-    auto watch2 = disco->discoverServices(Disco::Category::Conference);
+    auto watch2 = disco->watchServices(Disco::Category::Conference);
     QCOMPARE(watch2.state().value(), QXmppDiscoInfoWatch::State::Loaded);
     QCOMPARE(watch2.services().value().size(), 1);
     test.expectNoPacket();
@@ -2298,7 +2306,7 @@ static void discoverMucService(TestClient &test)
     test.inject(mucServiceInfoResponse(u"qx1"_s, u"muc.example.org"_s));
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesWatchAddedDuringDiscovery()
+void tst_QXmppDiscoveryManager::watchServicesWatchAddedDuringDiscovery()
 {
     using State = QXmppDiscoInfoWatch::State;
 
@@ -2306,7 +2314,7 @@ void tst_QXmppDiscoveryManager::discoverServicesWatchAddedDuringDiscovery()
     test.configuration().setDomain(u"example.org"_s);
     auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
 
-    auto watch = disco->discoverServices(Disco::Category::Conference);
+    auto watch = disco->watchServices(Disco::Category::Conference);
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
 
@@ -2317,7 +2325,7 @@ void tst_QXmppDiscoveryManager::discoverServicesWatchAddedDuringDiscovery()
     test.inject(mucServiceInfoResponse(mucId, u"muc.example.org"_s));
 
     // services found before the watch has been created are included
-    auto watch2 = disco->discoverServices(Disco::Category::Conference);
+    auto watch2 = disco->watchServices(Disco::Category::Conference);
     QCOMPARE(watch2.state().value(), State::Loading);
     QCOMPARE(serviceJids(watch2), QStringList { u"muc.example.org"_s });
     test.expectNoPacket();
@@ -2328,7 +2336,7 @@ void tst_QXmppDiscoveryManager::discoverServicesWatchAddedDuringDiscovery()
     QCOMPARE(serviceJids(watch), serviceJids(watch2));
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesError()
+void tst_QXmppDiscoveryManager::watchServicesError()
 {
     using State = QXmppDiscoInfoWatch::State;
 
@@ -2336,7 +2344,7 @@ void tst_QXmppDiscoveryManager::discoverServicesError()
     test.configuration().setDomain(u"example.org"_s);
     auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
 
-    auto watch = disco->discoverServices(Disco::Category::Conference);
+    auto watch = disco->watchServices(Disco::Category::Conference);
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
     discoverMucService(test);
@@ -2360,7 +2368,7 @@ void tst_QXmppDiscoveryManager::discoverServicesError()
 #endif
 
     // not repeated in the same stream
-    auto watch2 = disco->discoverServices(Disco::Category::Conference);
+    auto watch2 = disco->watchServices(Disco::Category::Conference);
     QCOMPARE(watch2.state().value(), State::Error);
     test.expectNoPacket();
 
@@ -2373,7 +2381,7 @@ void tst_QXmppDiscoveryManager::discoverServicesError()
     QCOMPARE(serviceJids(watch), QStringList { u"muc.example.org"_s });
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesConnectionLost()
+void tst_QXmppDiscoveryManager::watchServicesConnectionLost()
 {
     using State = QXmppDiscoInfoWatch::State;
 
@@ -2381,7 +2389,7 @@ void tst_QXmppDiscoveryManager::discoverServicesConnectionLost()
     test.configuration().setDomain(u"example.org"_s);
     auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
 
-    auto watch = disco->discoverServices(Disco::Category::Conference);
+    auto watch = disco->watchServices(Disco::Category::Conference);
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
     test.expect(servicesItemsRequest());
@@ -2426,7 +2434,7 @@ void tst_QXmppDiscoveryManager::discoverServicesConnectionLost()
     QCOMPARE(serviceJids(watch), QStringList { u"muc.example.org"_s });
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesStaleWithoutWatch()
+void tst_QXmppDiscoveryManager::watchServicesStaleWithoutWatch()
 {
     using State = QXmppDiscoInfoWatch::State;
 
@@ -2435,7 +2443,7 @@ void tst_QXmppDiscoveryManager::discoverServicesStaleWithoutWatch()
     auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
 
     {
-        auto watch = disco->discoverServices(Disco::Category::Conference);
+        auto watch = disco->watchServices(Disco::Category::Conference);
         test.setStreamManagementState(QXmppClient::NewStream);
         test.simulateConnected();
         discoverMucService(test);
@@ -2447,7 +2455,7 @@ void tst_QXmppDiscoveryManager::discoverServicesStaleWithoutWatch()
     test.expectNoPacket();
 
     // the services of the previous stream are used until they have been discovered again
-    auto watch = disco->discoverServices(Disco::Category::Conference);
+    auto watch = disco->watchServices(Disco::Category::Conference);
     QCOMPARE(watch.state().value(), State::Stale);
     QCOMPARE(serviceJids(watch), QStringList { u"muc.example.org"_s });
     test.expect(servicesItemsRequest());
@@ -2456,7 +2464,7 @@ void tst_QXmppDiscoveryManager::discoverServicesStaleWithoutWatch()
     QVERIFY(watch.services().value().isEmpty());
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesOtherAccount()
+void tst_QXmppDiscoveryManager::watchServicesOtherAccount()
 {
     using State = QXmppDiscoInfoWatch::State;
 
@@ -2464,7 +2472,7 @@ void tst_QXmppDiscoveryManager::discoverServicesOtherAccount()
     test.configuration().setDomain(u"example.org"_s);
     auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
 
-    auto watch = disco->discoverServices(Disco::Category::Conference);
+    auto watch = disco->watchServices(Disco::Category::Conference);
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
     discoverMucService(test);
@@ -2478,7 +2486,7 @@ void tst_QXmppDiscoveryManager::discoverServicesOtherAccount()
     test.expect(u"<iq id='qx1' to='example.net' type='get'><query xmlns='http://jabber.org/protocol/disco#items'/></iq>"_s);
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesResolve()
+void tst_QXmppDiscoveryManager::watchServicesResolve()
 {
     TestClient test;
     test.configuration().setDomain(u"example.org"_s);
@@ -2490,7 +2498,7 @@ void tst_QXmppDiscoveryManager::discoverServicesResolve()
     QVERIFY(unconnected.result().isEmpty());
 
     // keeps the services discovered without other copies of the watch
-    auto task = disco->discoverServices(Disco::Category::Conference).resolve();
+    auto task = disco->watchServices(Disco::Category::Conference).resolve();
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
     test.expect(servicesItemsRequest());
@@ -2503,7 +2511,7 @@ void tst_QXmppDiscoveryManager::discoverServicesResolve()
     QCOMPARE(task.result().at(0).jid, u"muc.example.org"_s);
 
     // stale services are returned immediately
-    auto watch = disco->discoverServices(Disco::Category::Conference);
+    auto watch = disco->watchServices(Disco::Category::Conference);
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
     auto staleTask = watch.resolve();
@@ -2511,7 +2519,7 @@ void tst_QXmppDiscoveryManager::discoverServicesResolve()
     QCOMPARE(staleTask.result().size(), 1);
 }
 
-void tst_QXmppDiscoveryManager::discoverServicesConverted()
+void tst_QXmppDiscoveryManager::watchServicesConverted()
 {
     using State = QXmppDiscoInfoWatch::State;
 
@@ -2519,7 +2527,7 @@ void tst_QXmppDiscoveryManager::discoverServicesConverted()
     test.configuration().setDomain(u"example.org"_s);
     auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
 
-    Disco::ServicesWatch<QString> watch(disco->discoverServices(Disco::Category::Conference), [](const QXmppDiscoService &service) {
+    Disco::ServicesWatch<QString> watch(disco->watchServices(Disco::Category::Conference), [](const QXmppDiscoService &service) {
         return service.jid;
     });
     auto task = watch.resolve();

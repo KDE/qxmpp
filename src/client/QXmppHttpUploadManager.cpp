@@ -379,7 +379,7 @@ QXmppHttpUploadManager::QXmppHttpUploadManager(QNetworkAccessManager *netManager
 */
 QXmpp::Disco::ServicesWatch<QXmppHttpUploadService> QXmppHttpUploadManager::watchServices() const
 {
-    return { Private::discoverServices(client(), Disco::Category::Store, Disco::Type::File, { ns_http_upload.toString() }),
+    return { Private::watchServices(client(), Disco::Category::Store, Disco::Type::File, { Namespace::HttpUpload0 }),
              &QXmppHttpUploadManagerPrivate::parseService };
 }
 
