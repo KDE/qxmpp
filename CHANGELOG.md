@@ -142,7 +142,7 @@ Breaking changes:
  - Deprecate `QXmppMessageModeration::reason()`/`setReason()`, use `QXmppMessageRetraction::reason()` or `QXmppMessageRetracted::reason()` (@lnj, !866)
  - DOAP: Bump XEP-0425 (Moderated Message Retraction) to 0.3.2 (@lnj, !866)
  - `QXmppConfiguration::TLSRequired` is the default stream security mode and Non-SASL authentication is disabled by default; on unencrypted streams SASL PLAIN, HT mechanisms, FAST tokens and Non-SASL plaintext authentication are only used with the new `QXmppConfiguration::setAllowInsecureAuthentication()`, also with `TLSDisabled` (@lnj, !878)
- - DiscoveryManager: Add `state()` and `resolve()` to `QXmppDiscoServicesWatch` and the template `QXmpp::Disco::ServicesWatch` for converted services; services are kept as stale services until a new discovery has finished; deprecate `loaded()`; rename `discoverServices()` to `watchServices()`, which takes the features as `QXmpp::Namespace` (@lnj, !881)
+ - DiscoveryManager: Add `state()`, `resolve()` and `refresh()` to `QXmppDiscoServicesWatch` and the template `QXmpp::Disco::ServicesWatch` for converted services; services are kept as stale services until a new discovery has finished; deprecate `loaded()`; rename `discoverServices()` to `watchServices()`, which takes the features as `QXmpp::Namespace` (@lnj, !881)
  - BlockingManager: Add `watchReportingSupport()` for the support of XEP-0377: Spam Reporting by the own server (@lnj, !881)
  - HttpUploadManager: Add `watchServices()`; deprecate `services()`, `servicesChanged()`, `support()` and `supportChanged()`; uploads wait for a running service discovery (@lnj, !881)
  - MixManager: Add `watchServices()`; deprecate `services()` and `servicesChanged()` (@lnj, !881)

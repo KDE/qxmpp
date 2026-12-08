@@ -182,6 +182,8 @@ public:
     // services of the running discovery
     QList<QXmppDiscoService> pendingServices;
     bool discoveryRunning = false;
+    // the caches are bypassed until a discovery has finished
+    bool servicesRefreshRequested = false;
     // incremented when a discovery is started or aborted, responses of older ones are ignored
     uint64_t discoveryGeneration = 0;
     bool clientConnected = false;
@@ -224,6 +226,7 @@ public:
 
     std::vector<std::shared_ptr<QXmppDiscoServicesWatch::Data>> lockServicesWatches();
     void discoverServices();
+    void refreshServices();
     void processServiceInfo(uint64_t generation, const QString &jid, const QXmppDiscoInfo &info);
     void finishDiscovery(uint64_t generation);
     void abortDiscovery();

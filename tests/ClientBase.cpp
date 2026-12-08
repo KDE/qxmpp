@@ -1715,6 +1715,9 @@ private:
     Q_SLOT void watchServicesWatchAddedDuringDiscovery();
     Q_SLOT void watchServicesError();
     Q_SLOT void watchServicesConnectionLost();
+    Q_SLOT void watchServicesRefresh();
+    Q_SLOT void watchServicesRefreshAfterError();
+    Q_SLOT void watchServicesRefreshWhileDisconnected();
     Q_SLOT void watchServicesStaleWithoutWatch();
     Q_SLOT void watchServicesOtherAccount();
     Q_SLOT void watchServicesResolve();
@@ -2431,6 +2434,113 @@ void tst_QXmppDiscoveryManager::watchServicesConnectionLost()
     QCOMPARE(watch.state().value(), State::Stale);
     test.simulateDisconnected();
     QCOMPARE(watch.state().value(), State::Stale);
+    QCOMPARE(serviceJids(watch), QStringList { u"muc.example.org"_s });
+}
+
+void tst_QXmppDiscoveryManager::watchServicesRefresh()
+{
+    using State = QXmppDiscoInfoWatch::State;
+
+    TestClient test;
+    test.configuration().setDomain(u"example.org"_s);
+    auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
+
+    auto watch = disco->watchServices(Disco::Category::Conference);
+    Disco::ServicesWatch<QString> convertedWatch(disco->watchServices(Disco::Category::Conference), &QXmppDiscoService::jid);
+    test.setStreamManagementState(QXmppClient::NewStream);
+    test.simulateConnected();
+    discoverMucService(test);
+    QCOMPARE(watch.state().value(), State::Loaded);
+
+    // the cached items and info are not used and the services are kept until the end
+    watch.refresh();
+    QCOMPARE(watch.state().value(), State::Stale);
+    QCOMPARE(convertedWatch.state().value(), State::Stale);
+    test.expect(servicesItemsRequest());
+
+    // a refresh during a discovery does not start another one
+    convertedWatch.refresh();
+    test.expectNoPacket();
+
+    test.inject(servicesItemsResponse({ u"muc.example.org"_s, u"chat.example.org"_s }));
+    auto id1 = test.expectPacketRandomOrder(serviceInfoRequest(u"muc.example.org"_s));
+    auto id2 = test.expectPacketRandomOrder(serviceInfoRequest(u"chat.example.org"_s));
+    test.inject(mucServiceInfoResponse(id1, u"muc.example.org"_s));
+    QCOMPARE(watch.state().value(), State::Stale);
+    QCOMPARE(serviceJids(watch), QStringList { u"muc.example.org"_s });
+
+    test.inject(mucServiceInfoResponse(id2, u"chat.example.org"_s));
+    QCOMPARE(watch.state().value(), State::Loaded);
+    QCOMPARE(serviceJids(watch).size(), 2);
+    QCOMPARE(convertedWatch.state().value(), State::Loaded);
+    QCOMPARE(convertedWatch.services().value().size(), 2);
+}
+
+void tst_QXmppDiscoveryManager::watchServicesRefreshAfterError()
+{
+    using State = QXmppDiscoInfoWatch::State;
+
+    TestClient test;
+    test.configuration().setDomain(u"example.org"_s);
+    auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
+
+    auto watch = disco->watchServices(Disco::Category::Conference);
+    test.setStreamManagementState(QXmppClient::NewStream);
+    test.simulateConnected();
+    test.expect(servicesItemsRequest());
+    test.inject(u"<iq id='qx1' from='example.org' type='error'>"
+                "<error type='wait'><resource-constraint xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
+                "</iq>"_s);
+    QCOMPARE(watch.state().value(), State::Error);
+
+    // the discovery is retried
+    watch.refresh();
+    QCOMPARE(watch.state().value(), State::Loading);
+    discoverMucService(test);
+    QCOMPARE(watch.state().value(), State::Loaded);
+    QCOMPARE(serviceJids(watch), QStringList { u"muc.example.org"_s });
+
+    // a watch without manager does nothing
+    QXmppDiscoServicesWatch unconnectedWatch;
+    unconnectedWatch.refresh();
+    QCOMPARE(unconnectedWatch.state().value(), State::Unknown);
+    test.expectNoPacket();
+}
+
+void tst_QXmppDiscoveryManager::watchServicesRefreshWhileDisconnected()
+{
+    using State = QXmppDiscoInfoWatch::State;
+
+    TestClient test;
+    test.configuration().setDomain(u"example.org"_s);
+    auto *disco = test.addNewExtension<QXmppDiscoveryManager>();
+
+    auto watch = disco->watchServices(Disco::Category::Conference);
+    test.setStreamManagementState(QXmppClient::NewStream);
+    test.simulateConnected();
+    discoverMucService(test);
+    test.simulateDisconnected();
+
+    // the discovery starts once the client is connected
+    watch.refresh();
+    QCOMPARE(watch.state().value(), State::Stale);
+    test.expectNoPacket();
+
+    test.setStreamManagementState(QXmppClient::ResumedStream);
+    test.simulateConnected();
+    test.expect(servicesItemsRequest());
+
+    // the refresh is repeated if the connection is lost, the pending request is reused
+    test.simulateDisconnected();
+    QCOMPARE(watch.state().value(), State::Stale);
+    test.setStreamManagementState(QXmppClient::ResumedStream);
+    test.simulateConnected();
+    test.expectNoPacket();
+    test.inject(servicesItemsResponse({ u"muc.example.org"_s }));
+    test.expect(serviceInfoRequest(u"muc.example.org"_s));
+    QCOMPARE(watch.state().value(), State::Stale);
+    test.inject(mucServiceInfoResponse(u"qx1"_s, u"muc.example.org"_s));
+    QCOMPARE(watch.state().value(), State::Loaded);
     QCOMPARE(serviceJids(watch), QStringList { u"muc.example.org"_s });
 }
 

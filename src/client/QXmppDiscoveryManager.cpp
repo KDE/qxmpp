@@ -743,6 +743,26 @@ QXmppTask<QList<QXmppDiscoService>> QXmppDiscoServicesWatch::resolve() const
 }
 
 /*!
+    Discovers the services of the own server again, bypassing the caches.
+
+    Services that have been discovered before are kept in the state Stale until the new
+    discovery has finished. After an error the discovery is retried. If a discovery is already
+    running, its results are used. If the client is not connected, the discovery is started
+    once it is connected.
+
+    The discovery is shared by all services watches of the manager, so all of them are
+    refreshed.
+
+    \since QXmpp 1.18
+*/
+void QXmppDiscoServicesWatch::refresh()
+{
+    if (d->manager) {
+        QXmppDiscoveryManagerPrivate::get(d->manager)->refreshServices();
+    }
+}
+
+/*!
     Returns whether all discovery queries have completed.
 
     \deprecated since QXmpp 1.18, use state() instead. This is \c true in the states Loaded
@@ -815,6 +835,12 @@ QBindable<bool> QXmppDiscoServicesWatch::loaded() const
     \fn template<typename T> QXmppTask<QList<T>> QXmpp::Disco::ServicesWatch<T>::resolve() const
 
     Returns the services, as soon as they are known, see QXmppDiscoServicesWatch::resolve().
+*/
+
+/*!
+    \fn template<typename T> void QXmpp::Disco::ServicesWatch<T>::refresh()
+
+    Discovers the services again, see QXmppDiscoServicesWatch::refresh().
 */
 
 /*!
@@ -1686,6 +1712,7 @@ void QXmppDiscoveryManagerPrivate::discoverServices()
 
     discoveryRunning = true;
     const auto generation = ++discoveryGeneration;
+    const auto cachePolicy = servicesRefreshRequested ? QXmppDiscoveryManager::CachePolicy::Strict : QXmppDiscoveryManager::CachePolicy::Relaxed;
     pendingServices.clear();
     if (servicesState == Unknown) {
         Qt::beginPropertyUpdateGroup();
@@ -1696,7 +1723,7 @@ void QXmppDiscoveryManagerPrivate::discoverServices()
         Qt::endPropertyUpdateGroup();
     }
 
-    q->items(q->client()->configuration().domain()).then(q, [this, generation](auto &&result) {
+    q->items(q->client()->configuration().domain(), {}, cachePolicy).then(q, [this, generation, cachePolicy](auto &&result) {
         if (generation != discoveryGeneration) {
             return;
         }
@@ -1704,6 +1731,7 @@ void QXmppDiscoveryManagerPrivate::discoverServices()
             if (getError(result).isStanzaError()) {
                 Qt::beginPropertyUpdateGroup();
                 discoveryRunning = false;
+                servicesRefreshRequested = false;
                 discoveredServices.clear();
                 discoveredServicesDomain = q->client()->configuration().domain();
                 setServicesState(Error);
@@ -1726,7 +1754,7 @@ void QXmppDiscoveryManagerPrivate::discoverServices()
 
         auto remaining = std::make_shared<qsizetype>(items.size());
         for (const auto &item : items) {
-            q->info(item.jid()).then(q, [this, generation, jid = item.jid(), remaining](auto &&infoResult) {
+            q->info(item.jid(), {}, cachePolicy).then(q, [this, generation, jid = item.jid(), remaining](auto &&infoResult) {
                 if (generation != discoveryGeneration) {
                     return;
                 }
@@ -1740,6 +1768,25 @@ void QXmppDiscoveryManagerPrivate::discoverServices()
             });
         }
     });
+}
+
+void QXmppDiscoveryManagerPrivate::refreshServices()
+{
+    using enum QXmppDiscoInfoWatch::State;
+
+    if (discoveryRunning) {
+        return;
+    }
+    servicesRefreshRequested = true;
+    if (servicesState == Loaded || servicesState == Error) {
+        Qt::beginPropertyUpdateGroup();
+        setServicesState(servicesState == Loaded ? Stale : Unknown);
+        for (const auto &data : lockServicesWatches()) {
+            updateServices(*data);
+        }
+        Qt::endPropertyUpdateGroup();
+    }
+    discoverServices();
 }
 
 void QXmppDiscoveryManagerPrivate::processServiceInfo(uint64_t generation, const QString &jid, const QXmppDiscoInfo &info)
@@ -1771,6 +1818,7 @@ void QXmppDiscoveryManagerPrivate::finishDiscovery(uint64_t generation)
         return;
     }
     discoveryRunning = false;
+    servicesRefreshRequested = false;
     discoveredServices = std::exchange(pendingServices, {});
     discoveredServicesDomain = q->client()->configuration().domain();
 

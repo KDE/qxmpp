@@ -100,6 +100,7 @@ public:
     QBindable<QList<QXmppDiscoService>> services() const;
 
     QXmppTask<QList<QXmppDiscoService>> resolve() const;
+    void refresh();
 
 #if QXMPP_DEPRECATED_SINCE(1, 18)
     [[deprecated("Use state()")]]
@@ -153,6 +154,8 @@ public:
         co_await data->watch.resolve();
         co_return data->services.value();
     }
+
+    void refresh() { d->watch.refresh(); }
 
     QXmppDiscoServicesWatch discoServicesWatch() const { return d->watch; }
 
