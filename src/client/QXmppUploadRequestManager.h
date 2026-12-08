@@ -16,6 +16,7 @@ class QFileInfo;
 template<typename T>
 class QXmppTask;
 class QMimeType;
+class QXmppDiscoveryIq;
 class QXmppHttpUploadRequestIq;
 class QXmppHttpUploadSlotIq;
 class QXmppUploadServicePrivate;
