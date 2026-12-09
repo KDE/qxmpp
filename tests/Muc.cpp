@@ -4124,11 +4124,12 @@ void tst_QXmppMuc::roomFeatureProperties()
     QVERIFY(!room.isPersistent().value());
     QVERIFY(!room.isPasswordProtected().value());
     QVERIFY(!room.hasArchive().value());
+    QVERIFY(room.name().value().isEmpty());
 
     // Inject disco#info with all room feature flags set
     test.inject(u"<iq id='qx1' type='result' from='coven@chat.shakespeare.lit'>"
                 "<query xmlns='http://jabber.org/protocol/disco#info'>"
-                "<identity category='conference' type='text'/>"
+                "<identity category='conference' name='A Dark Cave' type='text'/>"
                 "<feature var='muc_nonanonymous'/>"
                 "<feature var='muc_membersonly'/>"
                 "<feature var='muc_moderated'/>"
@@ -4145,6 +4146,7 @@ void tst_QXmppMuc::roomFeatureProperties()
     QVERIFY(room.isPersistent().value());
     QVERIFY(room.isPasswordProtected().value());
     QVERIFY(room.hasArchive().value());
+    QCOMPARE(room.name().value(), u"A Dark Cave"_s);
 }
 
 void tst_QXmppMuc::roomFeatureStatus172_173()

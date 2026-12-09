@@ -184,6 +184,8 @@ struct MucRoomData {
     QProperty<bool> hasArchive;
     // XEP-0425: whether the room supports moderated message retraction (disco feature).
     QProperty<bool> supportsModeration;
+    // Name of the conference identity
+    QProperty<QString> name;
     // Room info fields populated from muc#roominfo (re-fetched on status code 104)
     QProperty<std::optional<QXmppMucRoomInfo>> roomInfo;
     // Room config — populated when subscribeToRoomConfig(true) is called, re-fetched on status 104
@@ -2078,6 +2080,9 @@ void QXmppMucManagerV2Private::fetchRoomInfo(const QString &roomJid)
             data.isPersistent = features.contains(muc_feat_persistent);
             data.isPasswordProtected = features.contains(muc_feat_passwordprotected);
             data.hasArchive = features.contains(ns_mam);
+            const auto identities = info.identities();
+            const auto identity = std::ranges::find(identities, u"conference"_s, &QXmppDiscoIdentity::category);
+            data.name = identity != identities.end() ? identity->name() : QString();
             if (data.avatarHashes.value() != oldHashes) {
                 data.avatarOutdated = true;
             }
@@ -3227,6 +3232,23 @@ QXmppTask<QXmpp::Result<>> QXmppMucRoomV2::setAvatar(std::optional<QXmpp::Muc::A
         vCardIq.setPhoto(newAvatar->data);
     }
     return m_data->manager->client()->sendGenericIq(std::move(vCardIq));
+}
+
+/*!
+    Returns the natural-language name of the room.
+
+    The name is populated from the \c conference identity of the \c disco\#info response
+    (XEP-0045 §6.4). It is fetched automatically on join and re-fetched whenever a status code
+    104 (room configuration changed) is received. It is set via QXmppMucRoomConfig::setName().
+    Services may announce the localpart of the room JID if the room has no name.
+
+    Returns an empty string until the \c disco\#info response has arrived.
+
+    \since QXmpp 1.18
+*/
+QBindable<QString> QXmppMucRoomV2::name() const
+{
+    return &m_data->name;
 }
 
 /*!
