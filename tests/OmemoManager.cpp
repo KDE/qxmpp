@@ -2673,6 +2673,7 @@ private:
     Q_SLOT void watchAgain();
     Q_SLOT void watchSupportedVersions();
     Q_SLOT void watchSubscriptions();
+    Q_SLOT void watchNullJid();
     Q_SLOT void watchRosterContact_data();
     Q_SLOT void watchRosterContact();
     Q_SLOT void republishOnLogin();
@@ -3464,6 +3465,24 @@ void tst_OmemoManager2::watchSubscriptions()
     QVERIFY(server.subscribers(CONTACT_JID, V0_DEVICE_LIST).isEmpty());
     QVERIFY(server.subscribers(CONTACT_JID, V2_DEVICE_LIST).isEmpty());
     QVERIFY(storage->allData().result().subscriptions.isEmpty());
+}
+
+// Requests without a JID would be sent to the own account.
+void tst_OmemoManager2::watchNullJid()
+{
+    Account account;
+    expectVariant<Success>(account.setUp());
+    account.service.resetRequestCounts();
+
+    auto watch = account.manager->watchDevices(Jid());
+    account.service.process();
+    QCOMPARE(account.service.requestCount(u"subscribe"_s), 0);
+    QCOMPARE(account.service.requestCount(u"items"_s), 0);
+    QVERIFY(account.storage->allData().result().subscriptions.isEmpty());
+    QVERIFY(std::ranges::none_of(account.storage->allData().result().devices, [](const auto &device) { return device.jid.isEmpty(); }));
+    QVERIFY(watch.jid().isNull());
+    QCOMPARE(watch.state().value(), DeviceWatch::State::Error);
+    QVERIFY(watch.devices().value().isEmpty());
 }
 
 void tst_OmemoManager2::watchRosterContact_data()

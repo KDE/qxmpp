@@ -749,6 +749,15 @@ void OmemoManagerPrivate::disconnected()
 
 DeviceWatch OmemoManagerPrivate::watch(const QString &jid)
 {
+    // Requests without a JID would be sent to the own account, whose devices would be stored for
+    // an empty JID.
+    if (jid.isEmpty()) {
+        q->warning(u"Could not watch the devices of a null JID"_s);
+        auto data = std::make_shared<DeviceWatch::Data>();
+        data->state = DeviceWatch::State::Error;
+        return DeviceWatch(data);
+    }
+
     if (auto data = watches.value(jid).lock()) {
         return DeviceWatch(data);
     }
@@ -1738,6 +1747,9 @@ QBindable<QString> DeviceWatch::authenticationUri() const
 
     A chat should keep a watch while it is open. A watch can also be used to show the keys of a
     contact, e.g. to authenticate them.
+
+    If \a jid is null, the returned watch has no devices and its state is
+    \l {QXmpp::Omemo::DeviceWatch::State}{DeviceWatch::State::Error}.
 */
 DeviceWatch OmemoManager::watchDevices(const Jid &jid)
 {
