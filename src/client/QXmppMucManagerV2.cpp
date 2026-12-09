@@ -849,9 +849,9 @@ static std::variant<Jid, QXmppError> parseRoomJid(const QString &jid)
     MIX channel, a MUC service, an ordinary account — or if no such room exists
     (\c item-not-found). Any other failure, such as a timeout, resolves to a QXmppError.
 
-    Use this to tell a MUC room from a MIX channel before joining. For the room's details,
-    query QXmppDiscoveryManager::info() directly; the same response carries the
-    \c muc\#roominfo form and the \c muc_* feature flags.
+    Use this to tell a MUC room from a MIX channel (QXmppMixManager::isMixChannel()) before
+    joining. For the room's details, query QXmppDiscoveryManager::info() directly; the same
+    response carries the \c muc\#roominfo form and the \c muc_* feature flags.
 
     \code
     muc->isMucRoom(u"room@conference.example.org"_s).then(this, [](auto result) {

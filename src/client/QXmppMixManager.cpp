@@ -636,6 +636,39 @@ QList<QXmppMixManager::Service> QXmppMixManager::services() const
 */
 
 /*!
+    Returns whether \a jid is a MIX channel, determined via \xep{0030}{Service Discovery}
+    (\xep{0369}{Mediated Information eXchange (MIX)} §6.3).
+
+    The task resolves to \c false for other entities, e.g. MUC rooms, and for channels that do
+    not exist. Other errors, e.g. timeouts, resolve to a QXmppError. Together with
+    QXmppMucManagerV2::isMucRoom(), it tells whether a JID can be joined at all.
+
+    \since QXmpp 1.18
+*/
+QXmppTask<Result<bool>> QXmppMixManager::isMixChannel(const QString &jid)
+{
+    // services have the same identity and feature (XEP-0369 §6.1)
+    if (jidLocalpart(jid).isEmpty()) {
+        co_return false;
+    }
+
+    auto result = co_await d->discoveryManager->info(jid).withContext(this);
+    if (auto *error = std::get_if<QXmppError>(&result)) {
+        if (auto stanzaError = error->value<QXmppStanza::Error>();
+            stanzaError && stanzaError->condition() == QXmppStanza::Error::ItemNotFound) {
+            co_return false;
+        }
+        co_return std::move(*error);
+    }
+
+    const auto &info = std::get<QXmppDiscoInfo>(result);
+    co_return info.features().contains(ns_mix) &&
+        std::ranges::any_of(info.identities(), [](const auto &identity) {
+            return identity.category() == u"conference" && identity.type() == u"mix";
+        });
+}
+
+/*!
     Creates a MIX channel.
 
     If no channel ID is passed, the channel is created with an ID provided by the MIX service.

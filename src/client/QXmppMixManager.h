@@ -88,6 +88,7 @@ public:
     QList<Service> services() const;
     Q_SIGNAL void servicesChanged();
 
+    QXmppTask<QXmpp::Result<bool>> isMixChannel(const QString &jid);
     QXmppTask<CreationResult> createChannel(const QString &serviceJid, const QString &channelId = {});
 
     QXmppTask<ChannelJidResult> requestChannelJids(const QString &serviceJid);

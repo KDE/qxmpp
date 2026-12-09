@@ -56,6 +56,7 @@ private:
     Q_SLOT void testPrepareJoinIq();
     Q_SLOT void testHandlePubSubEvent();
     Q_SLOT void testHandlePubSubEventWithoutItems();
+    Q_SLOT void testIsMixChannel();
     Q_SLOT void testCreateChannel();
     Q_SLOT void testCreateChannelWithId();
     Q_SLOT void testRequestChannelJids();
@@ -603,6 +604,57 @@ void tst_QXmppMixManager::testHandlePubSubEvent()
 
     QCOMPARE(channelConfigurationUpdatedSpy.first().at(1).value<QXmppMixConfigItem>().ownerJids(), jids);
     QCOMPARE(channelInformationUpdatedSpy.first().at(1).value<QXmppMixInfoItem>().name(), channelName);
+}
+
+void tst_QXmppMixManager::testIsMixChannel()
+{
+    auto isMixChannel = [](const QString &jid, const QString &response) {
+        auto tester = Tester();
+        auto &client = tester.client;
+        auto task = tester.manager->isMixChannel(jid);
+        if (response.isEmpty()) {
+            client.expectNoPacket();
+        } else {
+            client.expect(u"<iq id='qx1' to='"_s + jid + u"' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
+            client.inject(u"<iq id='qx1' from='"_s + jid + u"' "_s + response + u"</iq>"_s);
+        }
+        return expectFutureVariant<bool>(task);
+    };
+
+    // XEP-0369 §6.3
+    QVERIFY(isMixChannel(u"coven@mix.shakespeare.example"_s,
+                         u"type='result'><query xmlns='http://jabber.org/protocol/disco#info'>"
+                         u"<identity category='conference' name='A Dark Cave' type='mix'/>"
+                         u"<feature var='http://jabber.org/protocol/disco#info'/>"
+                         u"<feature var='urn:xmpp:mix:core:1'/>"
+                         u"<feature var='urn:xmpp:mam:2'/>"
+                         u"</query>"_s));
+    // also a MUC room
+    QVERIFY(isMixChannel(u"coven@mix.shakespeare.example"_s,
+                         u"type='result'><query xmlns='http://jabber.org/protocol/disco#info'>"
+                         u"<identity category='conference' type='text'/>"
+                         u"<identity category='conference' type='mix'/>"
+                         u"<feature var='http://jabber.org/protocol/muc'/>"
+                         u"<feature var='urn:xmpp:mix:core:1'/>"
+                         u"</query>"_s));
+    // a MUC room
+    QVERIFY(!isMixChannel(u"coven@chat.shakespeare.example"_s,
+                          u"type='result'><query xmlns='http://jabber.org/protocol/disco#info'>"
+                          u"<identity category='conference' type='text'/>"
+                          u"<feature var='http://jabber.org/protocol/muc'/>"
+                          u"</query>"_s));
+    // deleted
+    QVERIFY(!isMixChannel(u"coven@mix.shakespeare.example"_s,
+                          u"type='error'><error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"_s));
+    // the service
+    QVERIFY(!isMixChannel(u"mix.shakespeare.example"_s, {}));
+
+    // other errors
+    auto tester = Tester();
+    auto task = tester.manager->isMixChannel(u"coven@mix.shakespeare.example"_s);
+    tester.client.ignore();
+    tester.client.inject(u"<iq id='qx1' from='coven@mix.shakespeare.example' type='error'><error type='wait'><resource-constraint xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
+    expectFutureVariant<QXmppError>(task);
 }
 
 void tst_QXmppMixManager::testCreateChannel()
