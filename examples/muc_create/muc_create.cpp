@@ -146,7 +146,7 @@ private:
             return;
         }
 
-        qDebug() << "Default room name from the service:" << config->name();
+        qDebug() << "Default room name from the service:" << config->name().value_or(QString());
 
         auto newConfig = *config;
         newConfig.setName(QStringLiteral("Example Room"));

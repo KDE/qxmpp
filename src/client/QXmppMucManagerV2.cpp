@@ -385,8 +385,8 @@ struct MucRoomData {
     {
         if (config.isPasswordProtected() == false) {
             joinOptions.password.clear();
-        } else if (!config.password().isEmpty()) {
-            joinOptions.password = config.password();
+        } else if (const auto password = config.password(); password && !password->isEmpty()) {
+            joinOptions.password = *password;
         }
     }
 

@@ -5086,21 +5086,34 @@ void tst_QXmppMuc::roomConfigOfferedFields()
 <x xmlns='jabber:x:data' type='form'>
 <field type='hidden' var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field>
 <field type='text-single' var='muc#roomconfig_roomname'><value>The Coven</value></field>
+<field type='text-single' var='muc#roomconfig_roomdesc'/>
+<field var='muc#roomconfig_moderatedroom'/>
 <field type='boolean' var='mam'><value>0</value></field>
 </x>)");
     auto config = QXmppMucRoomConfig::fromDataForm(form);
     QVERIFY(config);
     QCOMPARE(config->enableArchiving(), std::optional(false));
+    // offered without value
+    QCOMPARE(config->description(), std::optional(QString()));
+    QCOMPARE(config->isModerated(), std::optional(false));
+    // not offered
+    QCOMPARE(config->language(), std::nullopt);
+    QCOMPARE(config->isPublic(), std::nullopt);
 
     // only the offered fields with the names of the service
     config->setEnableArchiving(true);
     config->setEnableLogging(true);
+    config->setName(QString());
     const auto fields = config->toDataForm().fields();
-    QCOMPARE(fields.size(), 3);
+    QCOMPARE(fields.size(), 5);
     QCOMPARE(fields.at(0).key(), u"FORM_TYPE"_s);
+    // empty values clear the field
     QCOMPARE(fields.at(1).key(), u"muc#roomconfig_roomname"_s);
-    QCOMPARE(fields.at(2).key(), u"mam"_s);
-    QCOMPARE(fields.at(2).value(), QVariant(true));
+    QCOMPARE(fields.at(1).value(), QVariant(QString()));
+    QCOMPARE(fields.at(2).key(), u"muc#roomconfig_roomdesc"_s);
+    QCOMPARE(fields.at(3).key(), u"muc#roomconfig_moderatedroom"_s);
+    QCOMPARE(fields.at(4).key(), u"mam"_s);
+    QCOMPARE(fields.at(4).value(), QVariant(true));
 
     // all fields without a form of the service
     QXmppMucRoomConfig newConfig;

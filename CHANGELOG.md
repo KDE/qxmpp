@@ -139,6 +139,7 @@ Breaking changes:
  - MucManagerV2: `removedFromRoom()` is no longer emitted with `ConnectionLost` when the connection is lost or a room is ghosted, but only when rejoining fails or after `QXmppClient::disconnectFromServer()` (@lnj)
  - MucManagerV2: `QXmppMucManagerV2::sendDirectInvitation()` and `QXmppMucRoomV2::inviteUser()` have been removed, use `QXmppMucRoomV2::sendDirectInvitation()` and `sendMediatedInvitation()` (@lnj, !876)
  - MucManagerV2: `handleMessage()` is private now, messages are handled via the `QXmpp::Messages::Received` hook (@lnj, !876)
+ - MUC: All fields of `QXmppMucRoomConfig` are `std::optional` now, `std::nullopt` marks fields not offered by the service; empty values are submitted and clear the field, which was not possible before (@lnj, !883)
  - MucManagerV2: `requestUniqueRoomName()` has been removed, `createRoom()` requests a unique room ID if none is passed (@lnj, !883)
  - MUC: `QXmpp::Muc::Item::nick()` is a `std::optional<QString>` now, an empty nickname unsets the reserved nickname of a member (@lnj, !876)
  - MucManagerV2: `invitationReceived()`, `invitationDeclined()` and `messageRetracted()` have the message as additional parameter, e.g. for checking the sender of a retraction (@lnj, !876)
