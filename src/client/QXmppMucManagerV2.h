@@ -76,6 +76,17 @@ public:
     /*! Emitted when \a participant leaves the room at \a roomJid for the given \a reason. */
     Q_SIGNAL void participantLeft(const QString &roomJid, const QXmppMucParticipant &participant, QXmpp::Muc::LeaveReason reason);
     /*!
+        Emitted when the room at \a roomJid announces a new affiliation of a user who is not in
+        the room (\xep{0045}{Multi-User Chat} §9, §10), e.g. Muc::Affiliation::None after a ban
+        has been removed. \a item contains the bare JID and the affiliation.
+
+        Services are not required to send these. Use QXmppMucRoomV2::requestAffiliationList()
+        for the current lists and QXmppMucParticipant::affiliation() for occupants.
+
+        \since QXmpp 1.18
+    */
+    Q_SIGNAL void affiliationChanged(const QString &roomJid, const QXmpp::Muc::Item &item);
+    /*!
         Emitted when we are forcibly removed from the room at \a roomJid (kicked, banned, etc.)
         for the given \a reason.
 

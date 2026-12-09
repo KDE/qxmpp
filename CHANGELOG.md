@@ -114,6 +114,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - MucManagerV2: Add `QXmppMucRoomV2::hasArchive()` telling whether the room provides a MAM archive (@lnj, !876)
  - MucManagerV2: Use the password set via `QXmppMucRoomV2::setRoomConfig()` or received while watching the room configuration for rejoining the room, it was only the one of `joinRoom()` (@lnj, !876)
  - MucManagerV2: Ignore mediated invitations not sent by a room, invitation declines and voice requests sent by occupants instead of the room, and room destructions and anonymity changes (status codes 172 and 173) sent by other occupants, they could fake them (@lnj, !876)
+ - MucManagerV2: Add `affiliationChanged()` for affiliation changes of users not in the room announced by the room, e.g. removed bans (@lnj, !883)
  - MixManager: Add `isMixChannel()`, e.g. to tell together with `QXmppMucManagerV2::isMucRoom()` whether a JID can be joined (@lnj, !883)
  - DOAP: Bump XEP-0045 (Multi-User Chat) to 1.35.6 (@lnj, !876)
 

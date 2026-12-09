@@ -604,6 +604,7 @@ static QDateTime sentTime(const QXmppMessage &message)
     Use setRole() to change a participant's role (e.g. kick or grant/revoke voice) and
     setAffiliation() to change a user's persistent affiliation (e.g. ban or grant membership).
     Use requestAffiliationList() to retrieve the full list of users with a given affiliation.
+    affiliationChanged() reports affiliation changes of users not in the room.
 
     \code
     // Kick a participant
@@ -1134,10 +1135,18 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
             }
             // Affiliation changes of users not in the room (XEP-0045 §9.3 ff.)
             if (const auto &ue = message.mucUserQuery(); ue && !ue->items().isEmpty()) {
-                for (const auto &item : ue->items()) {
-                    if (const auto affiliation = item.affiliation()) {
-                        data.updateAffiliation(item.jid(), *affiliation);
+                QList<Muc::Item> changes;
+                for (auto item : ue->items()) {
+                    const auto jid = jidBare(item.jid());
+                    if (const auto affiliation = item.affiliation(); affiliation && !jid.isEmpty()) {
+                        data.updateAffiliation(jid, *affiliation);
+                        item.setJid(jid);
+                        changes.append(std::move(item));
                     }
+                }
+                // handlers may leave the room
+                for (const auto &item : std::as_const(changes)) {
+                    Q_EMIT affiliationChanged(bareFrom, item);
                 }
                 return true;
             }

@@ -174,6 +174,7 @@ private:
     Q_SLOT void invitePasswordUnknown();
     Q_SLOT void invitePasswordFromRoomConfig();
     Q_SLOT void inviteBanned();
+    Q_SLOT void affiliationChanged();
     Q_SLOT void requestReservedNickname();
     Q_SLOT void requestReservedNicknameNone();
     Q_SLOT void requestRegistrationForm();
@@ -6011,6 +6012,41 @@ void tst_QXmppMuc::inviteBanned()
     task = room2.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
     expectInvitation(test2, directInvitation);
     test2.expectNoPacket();
+}
+
+void tst_QXmppMuc::affiliationChanged()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinRoomAs(test, muc, u"owner"_s);
+    QSignalSpy spy(muc, &QXmppMucManagerV2::affiliationChanged);
+
+    // ban removed (XEP-0045 §9.2)
+    QXmppMessage message;
+    parsePacket(message,
+                "<message from='coven@chat.shakespeare.lit' id='unban1'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item jid='hecate@shakespeare.lit/broom' role='none' affiliation='none'/>"
+                "</x>"
+                "</message>");
+    QVERIFY(handleMessage(muc, message));
+    QCOMPARE(spy.size(), 1);
+    QCOMPARE(spy.at(0).at(0).toString(), u"coven@chat.shakespeare.lit"_s);
+    auto item = spy.at(0).at(1).value<Muc::Item>();
+    QCOMPARE(item.jid(), u"hecate@shakespeare.lit"_s);
+    QCOMPARE(item.affiliation(), std::optional(Muc::Affiliation::None));
+
+    // only from the room itself
+    parsePacket(message,
+                "<message from='coven@chat.shakespeare.lit/firstwitch'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item jid='hecate@shakespeare.lit' affiliation='outcast'/>"
+                "</x>"
+                "</message>");
+    handleMessage(muc, message);
+    QCOMPARE(spy.size(), 1);
 }
 
 void tst_QXmppMuc::canInvite()
