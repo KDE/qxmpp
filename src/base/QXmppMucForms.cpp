@@ -497,18 +497,39 @@ struct QXmppMucRoomConfigPrivate : QSharedData {
     std::optional<int> maxUsers;
     QStringList owners;
     QStringList admins;
+    // fields of the form of the service, only those are serialized
+    std::optional<QSet<QString>> offeredFields;
 };
 
 /*!
     Tries to parse \a form into a QXmppMucRoomConfig.
+
+    The parsed configuration only serializes the fields offered by \a form.
 */
 std::optional<QXmppMucRoomConfig> QXmppMucRoomConfig::fromDataForm(const QXmppDataForm &form)
 {
     if (auto parsed = QXmppMucRoomConfig();
         QXmppDataFormBase::fromDataForm(form, parsed)) {
+        QSet<QString> fields;
+        for (const auto &field : form.constFields()) {
+            fields.insert(field.key());
+        }
+        parsed.d->offeredFields = std::move(fields);
         return parsed;
     }
     return std::nullopt;
+}
+
+// Whether the configuration has been parsed from the form of a service.
+bool QXmppMucRoomConfig::hasOfferedFields() const
+{
+    return d->offeredFields.has_value();
+}
+
+// Serializes only the fields offered by the service of serviceConfig.
+void QXmppMucRoomConfig::setOfferedFields(const QXmppMucRoomConfig &serviceConfig)
+{
+    d->offeredFields = serviceConfig.d->offeredFields;
 }
 
 /*! Constructs an empty room configuration. */
@@ -562,7 +583,7 @@ bool QXmppMucRoomConfig::parseField(const QXmppDataForm::Field &field)
         d->allowPrivateMessages = Enums::fromString<AllowPrivateMessages>(value.toString());
     } else if (key == u"muc#roomconfig_enablelogging") {
         d->enableLogging = parseBool(value);
-    } else if (key == u"muc#roomconfig_enablearchiving") {
+    } else if (key == u"muc#roomconfig_enablearchiving" || key == u"mam") {
         d->enableArchiving = parseBool(value);
     } else if (key == u"muc#roomconfig_maxusers") {
         const auto str = value.toString();
@@ -629,6 +650,18 @@ void QXmppMucRoomConfig::serializeForm(QXmppDataForm &f) const
     }
     serializeEmptyable(f, Type::JidMultiField, u"muc#roomconfig_roomowners", d->owners);
     serializeEmptyable(f, Type::JidMultiField, u"muc#roomconfig_roomadmins", d->admins);
+
+    // Some services reject unknown fields, e.g. ejabberd, which calls archiving "mam".
+    if (const auto &offered = d->offeredFields) {
+        auto fields = f.constFields();
+        for (auto &field : fields) {
+            if (field.key() == u"muc#roomconfig_enablearchiving" && !offered->contains(field.key()) && offered->contains(u"mam"_s)) {
+                field.setKey(u"mam"_s);
+            }
+        }
+        fields.removeIf([&](const auto &field) { return !offered->contains(field.key()); });
+        f.setFields(fields);
+    }
 }
 
 /*!
@@ -980,7 +1013,7 @@ void QXmppMucRoomConfig::setEnableLogging(std::optional<bool> value)
 
     In contrast to enableLogging(), this is not about public logs of the room.
 
-    Corresponds to \c muc#roomconfig_enablearchiving.
+    Corresponds to \c muc#roomconfig_enablearchiving, or \c mam on ejabberd.
 
     \since QXmpp 1.18
 */
