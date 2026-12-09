@@ -234,6 +234,7 @@ private:
     Q_SLOT void roomInfoForm();
     // muc#roomconfig form
     Q_SLOT void roomConfigForm();
+    Q_SLOT void roomConfigOfferedFields();
 };
 
 static QString roomConfigRequestXml(const QString &roomJid = u"coven@chat.shakespeare.lit"_s)
@@ -1271,7 +1272,8 @@ static QXmppMucRoomV2 joinedRoom(TestClient &test, QXmppMucManagerV2 *muc,
 // Returns the room handle in Creating state.
 static QXmppMucRoomV2 createdRoom(TestClient &test, QXmppMucManagerV2 *muc,
                                   const QString &roomJid = u"newroom@chat.shakespeare.lit"_s,
-                                  const QString &nick = u"thirdwitch"_s)
+                                  const QString &nick = u"thirdwitch"_s,
+                                  const QString &configForm = roomConfigResultXml())
 {
     auto createTask = muc->createRoom(jidDomain(roomJid), nick, jidLocalpart(roomJid));
     test.ignore();  // presence
@@ -1288,7 +1290,7 @@ static QXmppMucRoomV2 createdRoom(TestClient &test, QXmppMucManagerV2 *muc,
                     .toUtf8());
     test.injectPresence(selfPresence);
     test.ignore();  // config form IQ get
-    test.inject(roomConfigResultXml());
+    test.inject(configForm);
     return expectFutureVariant<QXmppMucRoomV2>(createTask);
 }
 
@@ -4472,12 +4474,24 @@ void tst_QXmppMuc::setRoomConfigCreation()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
 
-    auto room = createdRoom(test, muc);
+    // like ejabberd
+    auto room = createdRoom(test, muc, u"newroom@chat.shakespeare.lit"_s, u"thirdwitch"_s,
+                            u"<iq id='qx1' type='result'>"
+                            "<query xmlns='http://jabber.org/protocol/muc#owner'>"
+                            "<x xmlns='jabber:x:data' type='form'>"
+                            "<field type='hidden' var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field>"
+                            "<field type='text-single' var='muc#roomconfig_roomname'><value/></field>"
+                            "<field type='boolean' var='mam'><value>0</value></field>"
+                            "</x>"
+                            "</query></iq>"_s);
     QVERIFY(!room.joined().value());
+    QCOMPARE(room.roomConfig().value()->enableArchiving(), std::optional(false));
 
     // Submit config — room should become joined after IQ result
     QXmppMucRoomConfig config;
     config.setName(u"New Room"_s);
+    config.setEnableArchiving(true);
+    config.setEnableLogging(true);
     auto task = room.setRoomConfig(config);
     test.expect(u"<iq id='qx1' to='newroom@chat.shakespeare.lit' type='set'>"
                 "<query xmlns='http://jabber.org/protocol/muc#owner'>"
@@ -4487,6 +4501,9 @@ void tst_QXmppMuc::setRoomConfigCreation()
                 "</field>"
                 "<field type='text-single' var='muc#roomconfig_roomname'>"
                 "<value>New Room</value>"
+                "</field>"
+                "<field type='boolean' var='mam'>"
+                "<value>true</value>"
                 "</field>"
                 "</x>"
                 "</query></iq>"_s);
@@ -5057,6 +5074,38 @@ void tst_QXmppMuc::selfPingMultipleRoomsSingleTimer()
     QVERIFY(muc->d->testSelfPingInFlight(u"coven@chat.shakespeare.lit"_s));
     QVERIFY(muc->d->testSelfPingInFlight(u"forest@chat.shakespeare.lit"_s));
     test.ignore();  // forest ping IQ
+}
+
+void tst_QXmppMuc::roomConfigOfferedFields()
+{
+    // the form of ejabberd
+    QXmppDataForm form;
+    parsePacket(form, R"(
+<x xmlns='jabber:x:data' type='form'>
+<field type='hidden' var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field>
+<field type='text-single' var='muc#roomconfig_roomname'><value>The Coven</value></field>
+<field type='boolean' var='mam'><value>0</value></field>
+</x>)");
+    auto config = QXmppMucRoomConfig::fromDataForm(form);
+    QVERIFY(config);
+    QCOMPARE(config->enableArchiving(), std::optional(false));
+
+    // only the offered fields with the names of the service
+    config->setEnableArchiving(true);
+    config->setEnableLogging(true);
+    const auto fields = config->toDataForm().fields();
+    QCOMPARE(fields.size(), 3);
+    QCOMPARE(fields.at(0).key(), u"FORM_TYPE"_s);
+    QCOMPARE(fields.at(1).key(), u"muc#roomconfig_roomname"_s);
+    QCOMPARE(fields.at(2).key(), u"mam"_s);
+    QCOMPARE(fields.at(2).value(), QVariant(true));
+
+    // all fields without a form of the service
+    QXmppMucRoomConfig newConfig;
+    newConfig.setEnableArchiving(true);
+    newConfig.setEnableLogging(true);
+    QCOMPARE(newConfig.toDataForm().fields().size(), 3);
+    QCOMPARE(newConfig.toDataForm().fields().at(2).key(), u"muc#roomconfig_enablearchiving"_s);
 }
 
 void tst_QXmppMuc::roomConfigForm()
@@ -5865,6 +5914,19 @@ void tst_QXmppMuc::invitePasswordFromRoomConfig()
     config.setPasswordProtected(true);
     config.setPassword(u"cauldronburn"_s);
     auto configTask = room.setRoomConfig(config);
+    // the form is requested first
+    static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
+    auto injectForm = [&](const QString &password) {
+        const auto request = test.takePacket();
+        QVERIFY2(request.contains(u"muc#owner"_s) && request.contains(u"type=\"get\""_s), qPrintable(request));
+        test.inject(u"<iq id='"_s + idRegex.match(request).captured(1) + u"' from='coven@chat.shakespeare.lit' type='result'>"
+                                                                         u"<query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='form'>"
+                                                                         u"<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/muc#roomconfig</value></field>"
+                                                                         u"<field var='muc#roomconfig_passwordprotectedroom' type='boolean'><value>1</value></field>"
+                                                                         u"<field var='muc#roomconfig_roomsecret' type='text-private'><value>"_s +
+                    password + u"</value></field></x></query></iq>"_s);
+    };
+    injectForm(u"old"_s);
     answerIq(test, u"muc#roomconfig_roomsecret"_s);
     expectFutureVariant<QXmpp::Success>(configTask);
 
@@ -5873,14 +5935,7 @@ void tst_QXmppMuc::invitePasswordFromRoomConfig()
 
     // also a configuration received while watching it
     auto requestTask = room.requestRoomConfig();
-    static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
-    const auto request = test.takePacket();
-    test.inject(u"<iq id='"_s + idRegex.match(request).captured(1) + u"' from='coven@chat.shakespeare.lit' type='result'>"
-                                                                     u"<query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='form'>"
-                                                                     u"<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/muc#roomconfig</value></field>"
-                                                                     u"<field var='muc#roomconfig_passwordprotectedroom' type='boolean'><value>1</value></field>"
-                                                                     u"<field var='muc#roomconfig_roomsecret' type='text-private'><value>newsecret</value></field>"
-                                                                     u"</x></query></iq>"_s);
+    injectForm(u"newsecret"_s);
     expectFutureVariant<QXmppMucRoomConfig>(requestTask);
     task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
     QVERIFY(test.takePacket().contains(u"password=\"newsecret\""_s));

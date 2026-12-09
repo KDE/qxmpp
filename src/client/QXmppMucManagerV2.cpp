@@ -3837,6 +3837,9 @@ QXmppTask<Result<QXmppMucRoomConfig>> QXmppMucRoomV2::requestRoomConfig(bool wat
     discovery info has been received, like joinRoom(), and joined() is \c true. In the \c Joined
     state this updates an existing room's configuration.
 
+    Fields the service does not offer are left out. If the configuration form has not been
+    retrieved yet, it is requested first.
+
     \since QXmpp 1.16
 */
 QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &config)
@@ -3848,12 +3851,32 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &conf
         co_return QXmppError { u"Room is not in Creating or Joined state."_s };
     }
 
-    auto form = config.toDataForm();
-    form.setType(QXmppDataForm::Submit);
     // config may be gone when the coroutine resumes
-    const auto submittedConfig = config;
-
+    auto submittedConfig = config;
     const bool wasCreating = (data->state == Creating);
+
+    // configurations not received from the service get its offered fields
+    if (!submittedConfig.hasOfferedFields()) {
+        if (!data->roomConfig.value()) {
+            auto formResult = co_await data->manager->d->sendOwnerFormRequest(data->roomJid).withContext(data->manager);
+            if (auto *error = std::get_if<QXmppError>(&formResult)) {
+                co_return std::move(*error);
+            }
+            if (data->state != (wasCreating ? Creating : Joined)) {
+                co_return QXmppError { u"The room has been left"_s, SendError::Disconnected };
+            }
+            if (const auto &form = std::get<MucOwnerQuery>(formResult).form) {
+                data->roomConfig = QXmppMucRoomConfig::fromDataForm(*form);
+            }
+        }
+        if (const auto &serviceConfig = data->roomConfig.value()) {
+            submittedConfig.setOfferedFields(*serviceConfig);
+        }
+    }
+
+    auto form = submittedConfig.toDataForm();
+    form.setType(QXmppDataForm::Submit);
+
     auto result = co_await data->manager->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = jidOrNull(data->roomJid), .payload = MucOwnerQuery { .form = std::move(form) } }).withContext(data->manager);
     if (std::holds_alternative<Success>(result)) {
         data->updatePassword(submittedConfig);

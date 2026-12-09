@@ -195,6 +195,10 @@ protected:
     void serializeForm(QXmppDataForm &) const override;
 
 private:
+    bool hasOfferedFields() const;
+    void setOfferedFields(const QXmppMucRoomConfig &serviceConfig);
+
+    friend class QXmppMucRoomV2;
     QSharedDataPointer<QXmppMucRoomConfigPrivate> d;
 };
 
