@@ -12,6 +12,10 @@ if(NOT ECM_FOUND)
         "(provides ECMGenerateQDoc).")
 endif()
 
+# ECMGenerateQDoc needs the KDE_INSTALL_* variables. KDEInstallDirs also forces
+# CMAKE_INSTALL_PREFIX to the ECM prefix if the user did not set one. That must
+# not happen here: src/ already computed its install paths with the old prefix.
+set(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT OFF)
 include(KDEInstallDirs)
 include(ECMQueryQt)
 
