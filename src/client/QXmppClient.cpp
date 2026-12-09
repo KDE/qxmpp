@@ -735,6 +735,15 @@ QXmppTask<SendResult> QXmppClient::send(QXmppStanza &&stanza, const std::optiona
     return d->stream->streamAckManager().send(stanza);
 }
 
+/// \cond
+// Sends a packet synchronously like the deprecated sendPacket(), used by managers with a
+// synchronous API. It is not inline, so the header can be used without the deprecated API.
+bool QXmppClient::sendLegacy(const QXmppNonza &packet)
+{
+    return d->stream->streamAckManager().sendPacketCompat(packet);
+}
+/// \endcond
+
 /*!
     Sends the \a message via the message pipeline (see QXmpp::Messages) like send().
 

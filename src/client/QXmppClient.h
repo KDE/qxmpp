@@ -504,13 +504,7 @@ public:
     Q_SLOT void sendMessage(const QString &bareJid, const QString &message);
 #endif
 
-    bool sendLegacy(const QXmppNonza &s)
-    {
-        QT_WARNING_PUSH
-        QT_WARNING_DISABLE_DEPRECATED
-        return sendPacket(s);
-        QT_WARNING_POP
-    }
+    bool sendLegacy(const QXmppNonza &s);
     QString sendLegacyId(const QXmppStanza &s) { return sendLegacy(s) ? s.id() : QString(); }
 
 private:
