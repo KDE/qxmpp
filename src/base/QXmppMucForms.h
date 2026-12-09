@@ -135,14 +135,14 @@ public:
     QXmppMucRoomConfig();
     QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(QXmppMucRoomConfig)
 
-    QString name() const;
-    void setName(const QString &name);
+    std::optional<QString> name() const;
+    void setName(const std::optional<QString> &name);
 
-    QString description() const;
-    void setDescription(const QString &description);
+    std::optional<QString> description() const;
+    void setDescription(const std::optional<QString> &description);
 
-    QString language() const;
-    void setLanguage(const QString &language);
+    std::optional<QString> language() const;
+    void setLanguage(const std::optional<QString> &language);
 
     std::optional<bool> isPublic() const;
     void setPublic(std::optional<bool> value);
@@ -159,8 +159,8 @@ public:
     std::optional<bool> isPasswordProtected() const;
     void setPasswordProtected(std::optional<bool> value);
 
-    QString password() const;
-    void setPassword(const QString &password);
+    std::optional<QString> password() const;
+    void setPassword(const std::optional<QString> &password);
 
     std::optional<WhoCanDiscoverJids> whoCanDiscoverJids() const;
     void setWhoCanDiscoverJids(std::optional<WhoCanDiscoverJids> value);
@@ -183,11 +183,11 @@ public:
     std::optional<int> maxUsers() const;
     void setMaxUsers(std::optional<int> value);
 
-    QStringList owners() const;
-    void setOwners(const QStringList &owners);
+    std::optional<QStringList> owners() const;
+    void setOwners(const std::optional<QStringList> &owners);
 
-    QStringList admins() const;
-    void setAdmins(const QStringList &admins);
+    std::optional<QStringList> admins() const;
+    void setAdmins(const std::optional<QStringList> &admins);
 
 protected:
     QString formType() const override;

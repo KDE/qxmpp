@@ -474,20 +474,25 @@ void QXmppMucVoiceRequest::setRequestAllow(std::optional<bool> allow)
     see QXmppMucManagerV2::createRoom()) and during subsequent reconfiguration
     (see QXmppMucRoomV2::requestRoomConfig() / QXmppMucRoomV2::setRoomConfig()).
 
+    Fields that are \c std::nullopt are not offered by the service in configurations received from
+    it, and are not submitted in other configurations. Empty values are submitted and clear the
+    field. whoCanDiscoverJids() and allowPrivateMessages() are also \c std::nullopt for values
+    unknown to QXmpp.
+
     \since QXmpp 1.16
 
 */
 
 struct QXmppMucRoomConfigPrivate : QSharedData {
-    QString name;
-    QString description;
-    QString language;
+    std::optional<QString> name;
+    std::optional<QString> description;
+    std::optional<QString> language;
     std::optional<bool> isPublic;
     std::optional<bool> isPersistent;
     std::optional<bool> isMembersOnly;
     std::optional<bool> isModerated;
     std::optional<bool> isPasswordProtected;
-    QString password;
+    std::optional<QString> password;
     std::optional<QXmppMucRoomConfig::WhoCanDiscoverJids> whoCanDiscoverJids;
     std::optional<bool> canOccupantsChangeSubject;
     std::optional<bool> canMembersInvite;
@@ -495,8 +500,8 @@ struct QXmppMucRoomConfigPrivate : QSharedData {
     std::optional<bool> enableLogging;
     std::optional<bool> enableArchiving;
     std::optional<int> maxUsers;
-    QStringList owners;
-    QStringList admins;
+    std::optional<QStringList> owners;
+    std::optional<QStringList> admins;
     // fields of the form of the service, only those are serialized
     std::optional<QSet<QString>> offeredFields;
 };
@@ -554,6 +559,10 @@ bool QXmppMucRoomConfig::parseField(const QXmppDataForm::Field &field)
 
     const auto key = field.key();
     const auto value = field.value();
+    // boolean fields without value are false (XEP-0004 §3.3)
+    const auto parseBool = [&](const QVariant &value) {
+        return value.toString().isEmpty() ? std::optional(false) : QXmppDataFormBase::parseBool(value);
+    };
 
     if (key == u"muc#roomconfig_roomname") {
         d->name = value.toString();
@@ -609,15 +618,15 @@ bool QXmppMucRoomConfig::parseField(const QXmppDataForm::Field &field)
 void QXmppMucRoomConfig::serializeForm(QXmppDataForm &f) const
 {
     using Type = QXmppDataForm::Field::Type;
-    serializeEmptyable(f, Type::TextSingleField, u"muc#roomconfig_roomname", d->name);
-    serializeEmptyable(f, Type::TextSingleField, u"muc#roomconfig_roomdesc", d->description);
-    serializeEmptyable(f, Type::TextSingleField, u"muc#roomconfig_lang", d->language);
+    serializeOptional(f, Type::TextSingleField, u"muc#roomconfig_roomname", d->name);
+    serializeOptional(f, Type::TextSingleField, u"muc#roomconfig_roomdesc", d->description);
+    serializeOptional(f, Type::TextSingleField, u"muc#roomconfig_lang", d->language);
     serializeOptional(f, Type::BooleanField, u"muc#roomconfig_publicroom", d->isPublic);
     serializeOptional(f, Type::BooleanField, u"muc#roomconfig_persistentroom", d->isPersistent);
     serializeOptional(f, Type::BooleanField, u"muc#roomconfig_membersonly", d->isMembersOnly);
     serializeOptional(f, Type::BooleanField, u"muc#roomconfig_moderatedroom", d->isModerated);
     serializeOptional(f, Type::BooleanField, u"muc#roomconfig_passwordprotectedroom", d->isPasswordProtected);
-    serializeEmptyable(f, Type::TextPrivateField, u"muc#roomconfig_roomsecret", d->password);
+    serializeOptional(f, Type::TextPrivateField, u"muc#roomconfig_roomsecret", d->password);
     if (d->whoCanDiscoverJids.has_value()) {
         const QString val = (*d->whoCanDiscoverJids == WhoCanDiscoverJids::Anyone) ? u"anyone"_s : u"moderators"_s;
         serializeValue(f, Type::ListSingleField, u"muc#roomconfig_whois"_s, val);
@@ -648,8 +657,8 @@ void QXmppMucRoomConfig::serializeForm(QXmppDataForm &f) const
         const QString val = (*d->maxUsers == 0) ? u"none"_s : QString::number(*d->maxUsers);
         serializeValue(f, Type::ListSingleField, u"muc#roomconfig_maxusers"_s, val);
     }
-    serializeEmptyable(f, Type::JidMultiField, u"muc#roomconfig_roomowners", d->owners);
-    serializeEmptyable(f, Type::JidMultiField, u"muc#roomconfig_roomadmins", d->admins);
+    serializeOptional(f, Type::JidMultiField, u"muc#roomconfig_roomowners", d->owners);
+    serializeOptional(f, Type::JidMultiField, u"muc#roomconfig_roomadmins", d->admins);
 
     // Some services reject unknown fields, e.g. ejabberd, which calls archiving "mam".
     if (const auto &offered = d->offeredFields) {
@@ -672,7 +681,7 @@ void QXmppMucRoomConfig::serializeForm(QXmppDataForm &f) const
 
 
 */
-QString QXmppMucRoomConfig::name() const
+std::optional<QString> QXmppMucRoomConfig::name() const
 {
     return d->name;
 }
@@ -683,7 +692,7 @@ QString QXmppMucRoomConfig::name() const
 
 
 */
-void QXmppMucRoomConfig::setName(const QString &name)
+void QXmppMucRoomConfig::setName(const std::optional<QString> &name)
 {
     d->name = name;
 }
@@ -696,7 +705,7 @@ void QXmppMucRoomConfig::setName(const QString &name)
 
 
 */
-QString QXmppMucRoomConfig::description() const
+std::optional<QString> QXmppMucRoomConfig::description() const
 {
     return d->description;
 }
@@ -707,7 +716,7 @@ QString QXmppMucRoomConfig::description() const
 
 
 */
-void QXmppMucRoomConfig::setDescription(const QString &description)
+void QXmppMucRoomConfig::setDescription(const std::optional<QString> &description)
 {
     d->description = description;
 }
@@ -720,7 +729,7 @@ void QXmppMucRoomConfig::setDescription(const QString &description)
 
 
 */
-QString QXmppMucRoomConfig::language() const
+std::optional<QString> QXmppMucRoomConfig::language() const
 {
     return d->language;
 }
@@ -731,7 +740,7 @@ QString QXmppMucRoomConfig::language() const
 
 
 */
-void QXmppMucRoomConfig::setLanguage(const QString &language)
+void QXmppMucRoomConfig::setLanguage(const std::optional<QString> &language)
 {
     d->language = language;
 }
@@ -869,7 +878,7 @@ void QXmppMucRoomConfig::setPasswordProtected(std::optional<bool> value)
 
 
 */
-QString QXmppMucRoomConfig::password() const
+std::optional<QString> QXmppMucRoomConfig::password() const
 {
     return d->password;
 }
@@ -880,7 +889,7 @@ QString QXmppMucRoomConfig::password() const
 
 
 */
-void QXmppMucRoomConfig::setPassword(const QString &password)
+void QXmppMucRoomConfig::setPassword(const std::optional<QString> &password)
 {
     d->password = password;
 }
@@ -1067,7 +1076,7 @@ void QXmppMucRoomConfig::setMaxUsers(std::optional<int> value)
 
 
 */
-QStringList QXmppMucRoomConfig::owners() const
+std::optional<QStringList> QXmppMucRoomConfig::owners() const
 {
     return d->owners;
 }
@@ -1078,7 +1087,7 @@ QStringList QXmppMucRoomConfig::owners() const
 
 
 */
-void QXmppMucRoomConfig::setOwners(const QStringList &owners)
+void QXmppMucRoomConfig::setOwners(const std::optional<QStringList> &owners)
 {
     d->owners = owners;
 }
@@ -1091,7 +1100,7 @@ void QXmppMucRoomConfig::setOwners(const QStringList &owners)
 
 
 */
-QStringList QXmppMucRoomConfig::admins() const
+std::optional<QStringList> QXmppMucRoomConfig::admins() const
 {
     return d->admins;
 }
@@ -1102,7 +1111,7 @@ QStringList QXmppMucRoomConfig::admins() const
 
 
 */
-void QXmppMucRoomConfig::setAdmins(const QStringList &admins)
+void QXmppMucRoomConfig::setAdmins(const std::optional<QStringList> &admins)
 {
     d->admins = admins;
 }
