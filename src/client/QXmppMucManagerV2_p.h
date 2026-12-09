@@ -91,6 +91,7 @@ struct QXmppMucManagerV2Private {
     QXmppTask<void> fetchAffiliations(QString roomJid, uint64_t generation);
     bool isJoined(const QXmpp::Private::MucRoomData &data) const;
     QXmppTask<QXmpp::Result<>> grantMembership(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString inviteeJid);
+    QXmppTask<QXmpp::Result<>> admitInvitee(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString inviteeJid);
     QXmppTask<QXmpp::Result<QXmppMessage>> sendDirectInvitation(const QXmpp::Private::MucRoomData &data, const QString &to, QXmpp::Muc::DirectInvitation invitation, QXmppMessage message);
     QXmppTask<QXmpp::Result<QXmppMessage>> sendMediatedInvitation(const QXmpp::Private::MucRoomData &data, QXmpp::Muc::Invite invite, QXmppMessage message);
     QXmppTask<QXmpp::Result<QXmppMessage>> sendInvitation(QXmppMessage message);

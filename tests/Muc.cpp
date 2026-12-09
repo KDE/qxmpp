@@ -173,6 +173,7 @@ private:
     Q_SLOT void inviteAsMember();
     Q_SLOT void invitePasswordUnknown();
     Q_SLOT void invitePasswordFromRoomConfig();
+    Q_SLOT void inviteBanned();
     Q_SLOT void requestReservedNickname();
     Q_SLOT void requestReservedNicknameNone();
     Q_SLOT void requestRegistrationForm();
@@ -5662,6 +5663,19 @@ static void injectLeavePresence(TestClient &test)
 static const auto grantHecateMembership = u"<query xmlns=\"http://jabber.org/protocol/muc#admin\"><item affiliation=\"member\" jid=\"hecate@shakespeare.lit\"/></query>"_s;
 static const auto membersOnlyInfo = u"<feature var='muc_nonanonymous'/><feature var='muc_membersonly'/>"_s;
 
+// Answers the request of the ban list.
+static void answerOutcasts(TestClient &test, const QStringList &jids = {})
+{
+    static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
+    const auto request = test.takePacket();
+    QVERIFY2(request.contains(u"<item affiliation=\"outcast\"/>"_s) && request.contains(u"type=\"get\""_s), qPrintable(request));
+    QString items;
+    for (const auto &jid : jids) {
+        items += u"<item affiliation='outcast' jid='"_s + jid + u"'/>"_s;
+    }
+    test.inject(u"<iq id='"_s + idRegex.match(request).captured(1) + u"' from='coven@chat.shakespeare.lit' type='result'><query xmlns='http://jabber.org/protocol/muc#admin'>"_s + items + u"</query></iq>"_s);
+}
+
 void tst_QXmppMuc::sendDirectInvitation()
 {
     TestClient test(true);
@@ -5892,6 +5906,7 @@ void tst_QXmppMuc::invitePasswordUnknown()
     message.setId(u"invitation1"_s);
     message.setBody(u"Join us!"_s);
     auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s, message);
+    answerOutcasts(test);
     QCOMPARE(expectInvitation(test, mediatedInvitation).id(), u"invitation1"_s);
     test.expectNoPacket();
     acknowledgeSent(test);
@@ -5931,6 +5946,7 @@ void tst_QXmppMuc::invitePasswordFromRoomConfig()
     expectFutureVariant<QXmpp::Success>(configTask);
 
     auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    answerOutcasts(test);
     QVERIFY(test.takePacket().contains(u"password=\"cauldronburn\""_s));
 
     // also a configuration received while watching it
@@ -5938,6 +5954,7 @@ void tst_QXmppMuc::invitePasswordFromRoomConfig()
     injectForm(u"newsecret"_s);
     expectFutureVariant<QXmppMucRoomConfig>(requestTask);
     task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    answerOutcasts(test);
     QVERIFY(test.takePacket().contains(u"password=\"newsecret\""_s));
 
     // no password anymore
@@ -5947,8 +5964,53 @@ void tst_QXmppMuc::invitePasswordFromRoomConfig()
     answerIq(test, u"muc#roomconfig_passwordprotectedroom"_s);
     expectFutureVariant<QXmpp::Success>(configTask);
     task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    answerOutcasts(test);
     QVERIFY(!test.takePacket().contains(u"password"_s));
     test.expectNoPacket();
+}
+
+void tst_QXmppMuc::inviteBanned()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinRoomAs(test, muc, u"admin"_s);
+
+    // admins unban invitees in open rooms
+    auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
+    answerOutcasts(test, { u"crone1@shakespeare.lit"_s, u"hecate@shakespeare.lit"_s });
+    QVERIFY(!task.isFinished());
+    answerIq(test, u"<query xmlns=\"http://jabber.org/protocol/muc#admin\"><item affiliation=\"none\" jid=\"hecate@shakespeare.lit\"/></query>"_s);
+    expectInvitation(test, directInvitation);
+    test.expectNoPacket();
+
+    // not banned
+    task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
+    answerOutcasts(test, { u"crone1@shakespeare.lit"_s });
+    expectInvitation(test, directInvitation);
+    test.expectNoPacket();
+
+    // the ban could not be removed
+    task = room.sendDirectInvitation(u"crone1@shakespeare.lit"_s);
+    answerOutcasts(test, { u"crone1@shakespeare.lit"_s });
+    static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
+    const auto packet = test.takePacket();
+    QVERIFY(packet.contains(u"affiliation=\"none\""_s));
+    test.inject(u"<iq id='"_s + idRegex.match(packet).captured(1) + u"' from='coven@chat.shakespeare.lit' type='error'>"
+                                                                    u"<error type='cancel'><not-allowed xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
+    expectFutureVariant<QXmppError>(task);
+    test.expectNoPacket();
+
+    // others can not see bans in open rooms
+    TestClient test2(true);
+    test2.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test2.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc2 = test2.addNewExtension<QXmppMucManagerV2>();
+    auto room2 = joinRoomAs(test2, muc2, u"member"_s);
+    task = room2.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
+    expectInvitation(test2, directInvitation);
+    test2.expectNoPacket();
 }
 
 void tst_QXmppMuc::canInvite()

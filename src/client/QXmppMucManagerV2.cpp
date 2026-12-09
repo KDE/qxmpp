@@ -663,7 +663,7 @@ static QDateTime sentTime(const QXmppMessage &message)
         via QXmppMucRoomV2::sendDirectInvitation(). They contain the password of the room if one
         has been used for joining. In members-only rooms, the invitee is granted membership
         first, which requires QXmppMucRoomV2::canSetAffiliations(). This also unbans banned
-        users, so user interfaces should ask for a confirmation before inviting them.
+        users, as admins and owners do in open rooms.
     \li Mediated invitations (\xep{0045}{Multi-User Chat} §7.8.2) are sent via the room with
         QXmppMucRoomV2::sendMediatedInvitation(). The room forwards them to the invitee and adds
         the password of password-protected rooms. In members-only rooms, services commonly grant
@@ -2540,6 +2540,42 @@ QXmppTask<Result<>> QXmppMucManagerV2Private::grantMembership(std::shared_ptr<Mu
     co_return Success();
 }
 
+// Grants membership of members-only rooms, unbans invitees of open rooms.
+QXmppTask<Result<>> QXmppMucManagerV2Private::admitInvitee(std::shared_ptr<MucRoomData> data, QString inviteeJid)
+{
+    if (data->isMembersOnly.value()) {
+        co_return co_await grantMembership(data, inviteeJid).withContext(q);
+    }
+    if (!data->canSetAffiliations.value()) {
+        co_return Success();
+    }
+
+    Muc::Item query;
+    query.setAffiliation(Muc::Affiliation::Outcast);
+    auto outcasts = co_await q->client()->sendIq(Iq::Get<MucAdminQuery> { .to = jidOrNull(data->roomJid), .payload = MucAdminQuery { .items = { query } } }).withContext(q);
+    if (!isJoined(*data)) {
+        co_return QXmppError { u"The room has been left"_s, SendError::Disconnected };
+    }
+    // invite anyway
+    auto *adminQuery = std::get_if<MucAdminQuery>(&outcasts);
+    if (!adminQuery || std::ranges::none_of(adminQuery->items, [&](const auto &item) { return jidBare(item.jid()) == inviteeJid; })) {
+        co_return Success();
+    }
+
+    Muc::Item item;
+    item.setJid(inviteeJid);
+    item.setAffiliation(Muc::Affiliation::None);
+    auto result = co_await q->client()->sendIq(Iq::Set<MucAdminQuery> { .to = jidOrNull(data->roomJid), .payload = MucAdminQuery { .items = { item } } }).withContext(q);
+    if (auto *error = std::get_if<QXmppError>(&result)) {
+        co_return QXmppError { u"Could not unban the invitee: "_s + error->description, std::move(error->error) };
+    }
+    if (!isJoined(*data)) {
+        co_return QXmppError { u"The room has been left"_s, SendError::Disconnected };
+    }
+    data->updateAffiliation(inviteeJid, Muc::Affiliation::None);
+    co_return Success();
+}
+
 QXmppTask<Result<QXmppMessage>> QXmppMucManagerV2Private::sendDirectInvitation(const MucRoomData &data, const QString &to, Muc::DirectInvitation invitation, QXmppMessage message)
 {
     invitation.setJid(data.roomJid);
@@ -3608,7 +3644,8 @@ QXmppTask<SendResult> QXmppMucRoomV2::answerVoiceRequest(const QXmppMucVoiceRequ
 
     The kind of invitation is selected like this, so that the invitee can enter the room:
     \list
-    \li In open rooms, a direct invitation (\xep{0249}{Direct MUC Invitations}) is sent.
+    \li In open rooms, a direct invitation (\xep{0249}{Direct MUC Invitations}) is sent. Admins
+        and owners unban the invitee first, like sendDirectInvitation().
     \li In members-only rooms, admins and owners grant membership to the invitee first, also if
         they are banned, and send a direct invitation, like sendDirectInvitation().
     \li Members that are allowed to invite others to members-only rooms can not grant membership
@@ -3619,10 +3656,9 @@ QXmppTask<SendResult> QXmppMucRoomV2::answerVoiceRequest(const QXmppMucVoiceRequ
         mediated invitation is sent. The room adds the password.
     \endlist
 
-    Users that are banned from members-only rooms become members if admins or owners invite
-    them. User interfaces should ask for a confirmation before inviting them. Banned users can
-    be retrieved via requestAffiliationList() with Muc::Affiliation::Outcast. In open rooms,
-    banned users are not unbanned and can not enter the room.
+    Banned users are unbanned if admins or owners invite them, in members-only rooms they
+    become members. User interfaces should ask for a confirmation before inviting them. Banned
+    users can be retrieved via requestAffiliationList() with Muc::Affiliation::Outcast.
 
     The optional \a message is used for the direct invitation like with sendDirectInvitation().
     If only a mediated invitation is sent, only its ID and origin ID are used, because the room
@@ -3657,8 +3693,8 @@ QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::invite(QString jid, QString reas
     // the room grants membership and adds the password
     const auto sendsMediated = (membersOnly && !grantsMembership) || passwordUnknown;
 
-    if (grantsMembership) {
-        if (auto result = co_await d->grantMembership(data, inviteeJid); hasError(result)) {
+    if (data->canSetAffiliations.value()) {
+        if (auto result = co_await d->admitInvitee(data, inviteeJid); hasError(result)) {
             co_return getError(std::move(result));
         }
     }
@@ -3704,11 +3740,12 @@ QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::invite(QString jid, QString reas
     The room must be joined. In members-only rooms, the invitee is granted membership before the
     invitation is sent, unless they are a member, admin or owner already, so that they can enter
     the room. This requires canSetAffiliations(). The task fails if membership can not be
-    granted.
+    granted or a ban can not be removed.
 
-    Users that are banned from members-only rooms become members this way. User interfaces
-    should ask for a confirmation before inviting them. Banned users can be retrieved via
-    requestAffiliationList() with Muc::Affiliation::Outcast.
+    Banned users are unbanned this way if canSetAffiliations() is \c true, in members-only
+    rooms they become members. User interfaces should ask for a confirmation before inviting
+    them. Banned users can be retrieved via requestAffiliationList() with
+    Muc::Affiliation::Outcast.
 
     The task returns the sent message. The ID and origin ID of the message are generated if not
     set in \a message. invite() selects the kind of invitation automatically.
@@ -3725,12 +3762,12 @@ QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::sendDirectInvitation(QString to,
         co_return QXmppError { u"Room is not joined."_s };
     }
 
-    if (data->isMembersOnly.value()) {
+    if (data->isMembersOnly.value() || data->canSetAffiliations.value()) {
         const auto inviteeJid = jidBare(to);
         if (inviteeJid.isEmpty()) {
             co_return QXmppError { u"Invalid JID of the invitee."_s };
         }
-        if (auto result = co_await d->grantMembership(data, inviteeJid); hasError(result)) {
+        if (auto result = co_await d->admitInvitee(data, inviteeJid); hasError(result)) {
             co_return getError(std::move(result));
         }
     }
