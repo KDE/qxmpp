@@ -74,6 +74,7 @@ private:
     Q_SLOT void joinRoomAlreadyInProgress();
     Q_SLOT void joinRoomWithHistoryMessages();
     Q_SLOT void joinRoomPresenceError();
+    Q_SLOT void joinRoomUnrelatedPresenceError();
     Q_SLOT void joinRoomDuplicateNickname();
     Q_SLOT void joinRoomDuplicateOccupantId();
     Q_SLOT void joinRoomNicknameModifiedByService();
@@ -265,6 +266,15 @@ static QString roomConfigResultXml(const QString &name = {})
 }
 
 // The join completes only after the room's disco#info result (the first IQ, id qx1).
+// Like TestClient::expect() for the presences joining, changing the nickname and leaving, which
+// get generated IDs. Returns the ID for the error replies.
+static QString expectPresence(TestClient &test, QString &&packet)
+{
+    auto id = test.expectPacketRandomOrder(std::move(packet));
+    test.resetIdCount();
+    return id;
+}
+
 static void injectRoomInfo(TestClient &test, const QString &roomJid = u"coven@chat.shakespeare.lit"_s, const QString &features = {})
 {
     test.inject(u"<iq id='qx1' from='" + roomJid + u"' type='result'>"
@@ -795,7 +805,7 @@ void tst_QXmppMuc::joinRoom()
     // the room JID is used in its canonical form
     auto task = muc->joinRoom(u"Coven@Chat.Shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     // Inject self-presence (status 110): transitions JoiningOccupantPresences → JoiningRoomHistory
     QXmppPresence selfPresence;
@@ -831,7 +841,8 @@ void tst_QXmppMuc::joinRoomWithHistory()
 
     auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, historyOpts);
     test.ignore();  // disco#info IQ
-    test.expect(
+    expectPresence(
+        test,
         u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'>"
         u"<history maxstanzas=\"20\"/></x></presence>"_s);
 
@@ -864,7 +875,7 @@ void tst_QXmppMuc::joinRoomWithPassword()
 
     auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, std::nullopt, u"cauldronburn"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'><password>cauldronburn</password></x></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'><password>cauldronburn</password></x></presence>"_s);
 
     QXmppPresence selfPresence;
     parsePacket(selfPresence,
@@ -896,7 +907,7 @@ void tst_QXmppMuc::joinRoomTimeout()
 
     auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     // Don't inject any response, let the timer expire
     QTRY_VERIFY_WITH_TIMEOUT(task.isFinished(), 5000);
@@ -918,7 +929,7 @@ void tst_QXmppMuc::joinRoomTimerStopped()
 
     auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     // Inject self-presence (status 110)
     QXmppPresence selfPresence;
@@ -957,7 +968,7 @@ void tst_QXmppMuc::joinRoomAlreadyInProgress()
     // First join — not yet completed
     auto task1 = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
     QVERIFY(!task1.isFinished());
 
     // Second join while first is still in progress must fail immediately
@@ -998,7 +1009,7 @@ void tst_QXmppMuc::joinRoomWithHistoryMessages()
 
     auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     QString historyRoomJid;
     QStringList historyBodies;
@@ -1056,7 +1067,7 @@ void tst_QXmppMuc::joinRoomPresenceError()
 
     auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    auto presenceId = expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     // The service rejects the join, e.g. because a password is required.
     QXmppPresence errorPresence;
@@ -1068,6 +1079,7 @@ void tst_QXmppMuc::joinRoomPresenceError()
                 "<text xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'>Password required</text>"
                 "</error>"
                 "</presence>");
+    errorPresence.setId(presenceId);
     test.injectPresence(errorPresence);
 
     QVERIFY(task.isFinished());
@@ -1080,6 +1092,58 @@ void tst_QXmppMuc::joinRoomPresenceError()
     QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
 }
 
+void tst_QXmppMuc::joinRoomUnrelatedPresenceError()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+
+    auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    test.ignore();  // disco#info IQ
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+
+    // e.g. the room bounces a pending subscription request resent by the server
+    QXmppPresence errorPresence;
+    parsePacket(errorPresence,
+                "<presence from='coven@chat.shakespeare.lit' to='hag66@shakespeare.lit' type='error'>"
+                "<error type='cancel'>"
+                "<service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>"
+                "</error>"
+                "</presence>");
+    test.injectPresence(errorPresence);
+    errorPresence.setId(u"other"_s);
+    test.injectPresence(errorPresence);
+    QVERIFY(!task.isFinished());
+
+    QXmppPresence selfPresence;
+    parsePacket(selfPresence,
+                "<presence from='coven@chat.shakespeare.lit/thirdwitch'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item affiliation='none' role='participant'/>"
+                "<status code='110'/>"
+                "</x>"
+                "</presence>");
+    test.injectPresence(selfPresence);
+    test.injectPresence(errorPresence);
+
+    QXmppMessage subjectMsg;
+    parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Cauldron</subject></message>");
+    tst_QXmppMuc::handleMessage(muc, subjectMsg);
+    injectRoomInfo(test);
+    auto room = expectFutureVariant<QXmppMucRoomV2>(task);
+    QVERIFY(room.joined().value());
+
+    // nor do they fail a nickname change or leaving
+    auto nickTask = room.setNickname(u"oldhag"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/oldhag'/>"_s);
+    auto leaveTask = room.leave();
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
+    test.injectPresence(errorPresence);
+    QVERIFY(!nickTask.isFinished());
+    QVERIFY(!leaveTask.isFinished());
+}
+
 void tst_QXmppMuc::joinRoomDuplicateNickname()
 {
     TestClient test(true);
@@ -1089,7 +1153,7 @@ void tst_QXmppMuc::joinRoomDuplicateNickname()
 
     auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     auto injectFirstWitch = [&]() {
         QXmppPresence presence;
@@ -1124,7 +1188,7 @@ void tst_QXmppMuc::joinRoomDuplicateOccupantId()
 
     auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     // Occupant IDs are only honoured once the room advertises XEP-0421.
     test.inject(u"<iq id='qx1' from='coven@chat.shakespeare.lit' type='result'>"
@@ -1171,7 +1235,7 @@ void tst_QXmppMuc::joinRoomNicknameModifiedByService()
 
     auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     // Status 210 announces that the service assigned a different nickname.
     QXmppPresence selfPresence;
@@ -1206,7 +1270,7 @@ void tst_QXmppMuc::joinRoomNicknameModifiedWithoutStatus210()
 
     auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     // Same as above but without status 210 — an unannounced rename is rejected.
     QXmppPresence selfPresence;
@@ -2060,7 +2124,7 @@ void tst_QXmppMuc::sendPrivateMessage()
     // Join the room — firstwitch is already in the room
     auto joinTask = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     QXmppPresence firstWitchPresence;
     parsePacket(firstWitchPresence,
@@ -2161,7 +2225,7 @@ void tst_QXmppMuc::changeNickname()
     QVERIFY(!nickTask.isFinished());
 
     // Verify presence sent to new nick
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/oldhag'/>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/oldhag'/>"_s);
 
     // Inject unavailable presence with 303 (old nick goes away, new nick in item)
     QXmppPresence unavail;
@@ -2192,7 +2256,7 @@ void tst_QXmppMuc::changeNicknameTimeout()
 
     // Change nickname but never receive the server confirmation
     auto nickTask = room.setNickname(u"oldhag"_s);
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/oldhag'/>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/oldhag'/>"_s);
     QVERIFY(!nickTask.isFinished());
 
     // Wait for timeout
@@ -2215,7 +2279,7 @@ void tst_QXmppMuc::changeNicknamePresenceError()
     auto roomJid = u"coven@chat.shakespeare.lit"_s;
 
     auto nickTask = room.setNickname(u"oldhag"_s);
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/oldhag'/>"_s);
+    auto presenceId = expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/oldhag'/>"_s);
     QVERIFY(!nickTask.isFinished());
 
     // The service rejects the new nickname because someone else already uses it.
@@ -2228,6 +2292,7 @@ void tst_QXmppMuc::changeNicknamePresenceError()
                 "<text xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'>Nickname is taken</text>"
                 "</error>"
                 "</presence>");
+    errorPresence.setId(presenceId);
     test.injectPresence(errorPresence);
 
     QVERIFY(nickTask.isFinished());
@@ -2256,7 +2321,7 @@ void tst_QXmppMuc::participantNicknameChange()
     // Join room with firstwitch already present
     auto joinTask = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     QXmppPresence firstWitchPresence;
     parsePacket(firstWitchPresence,
@@ -2841,7 +2906,7 @@ void tst_QXmppMuc::leaveRoom()
 
     // Leave the room
     auto leaveTask = room.leave();
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
 
     QVERIFY(!leaveTask.isFinished());
 
@@ -2872,7 +2937,7 @@ void tst_QXmppMuc::leaveRoomTimeout()
 
     // Leave the room
     auto leaveTask = room.leave();
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
     QVERIFY(!leaveTask.isFinished());
 
     // Wait for timeout
@@ -2894,7 +2959,7 @@ void tst_QXmppMuc::leaveRoomPresenceError()
     auto roomJid = u"coven@chat.shakespeare.lit"_s;
 
     auto leaveTask = room.leave();
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
+    auto presenceId = expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
     QVERIFY(!leaveTask.isFinished());
 
     // The service answers the unavailable presence with an error instead of
@@ -2907,6 +2972,7 @@ void tst_QXmppMuc::leaveRoomPresenceError()
                 "<text xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'>Backend unavailable</text>"
                 "</error>"
                 "</presence>");
+    errorPresence.setId(presenceId);
     test.injectPresence(errorPresence);
 
     QVERIFY(leaveTask.isFinished());
@@ -2917,7 +2983,7 @@ void tst_QXmppMuc::leaveRoomPresenceError()
 
     // The failed attempt released the promise slot, so leaving can be retried.
     auto retryTask = room.leave();
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
     QVERIFY(!retryTask.isFinished());
 }
 
@@ -3236,7 +3302,7 @@ void tst_QXmppMuc::rejoinFails()
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
-    test.expectPacketRandomOrder(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    auto presenceId = test.expectPacketRandomOrder(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     // banned meanwhile
     QXmppPresence error;
@@ -3244,6 +3310,7 @@ void tst_QXmppMuc::rejoinFails()
                 "<presence from='coven@chat.shakespeare.lit/thirdwitch' type='error'>"
                 "<error type='auth'><forbidden xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
                 "</presence>");
+    error.setId(presenceId);
     test.injectPresence(error);
 
     QCOMPARE(reason, Muc::LeaveReason::Banned);
@@ -4274,9 +4341,9 @@ void tst_QXmppMuc::createRoom()
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
 
     auto task = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s, u"newroom"_s);
-    test.expect(u"<presence to='newroom@chat.shakespeare.lit/thirdwitch'>"
-                "<x xmlns='http://jabber.org/protocol/muc'/>"
-                "</presence>"_s);
+    expectPresence(test, u"<presence to='newroom@chat.shakespeare.lit/thirdwitch'>"
+                         "<x xmlns='http://jabber.org/protocol/muc'/>"
+                         "</presence>"_s);
 
     // Server creates locked room, sends status 201 + 110
     QXmppPresence selfPresence;
@@ -4354,7 +4421,7 @@ void tst_QXmppMuc::createRoomNotAllowed()
 
     auto createRoom = [&](const QString &errorText) {
         auto task = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s, u"coven"_s);
-        test.ignore();  // presence
+        auto presenceId = expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
         QXmppPresence errorPresence;
         parsePacket(errorPresence,
@@ -4365,6 +4432,7 @@ void tst_QXmppMuc::createRoomNotAllowed()
                                    "%1</error></presence>")
                         .arg(errorText)
                         .toUtf8());
+        errorPresence.setId(presenceId);
         test.injectPresence(errorPresence);
 
         return expectFutureVariant<QXmppError>(task);
@@ -4441,9 +4509,9 @@ void tst_QXmppMuc::createRoomUnique()
                 "</unique></iq>"_s);
 
     // From here on, the regular createRoom flow kicks in at newroom@chat.shakespeare.lit.
-    test.expect(u"<presence to='newroom@chat.shakespeare.lit/thirdwitch'>"
-                "<x xmlns='http://jabber.org/protocol/muc'/>"
-                "</presence>"_s);
+    expectPresence(test, u"<presence to='newroom@chat.shakespeare.lit/thirdwitch'>"
+                         "<x xmlns='http://jabber.org/protocol/muc'/>"
+                         "</presence>"_s);
 
     QXmppPresence selfPresence;
     parsePacket(selfPresence,
@@ -4711,7 +4779,7 @@ void tst_QXmppMuc::destroyRoomWithoutReason()
     // the room can be created again
     auto createTask = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s, u"coven"_s);
     QVERIFY(!createTask.isFinished());
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 }
 
 void tst_QXmppMuc::destroyRoomFromTemporaryHandle()
@@ -4988,7 +5056,7 @@ void tst_QXmppMuc::selfPingSkippedDuringNickChange()
 
     // Begin a nickname change — this sets nickChangePromise on the room.
     auto nickTask = room.setNickname(u"newnick"_s);
-    test.expect(u"<presence to='coven@chat.shakespeare.lit/newnick'/>"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/newnick'/>"_s);
 
     // Trigger scheduler — self-ping must NOT be sent for this room.
     muc->d->testForceDueForSelfPing(roomJid);

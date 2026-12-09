@@ -166,6 +166,11 @@ struct MucRoomData {
     std::unique_ptr<QTimer, DeleteLaterDeleter> nickChangeTimer;
     std::optional<QXmppPromise<Result<>>> leavePromise;
     std::unique_ptr<QTimer, DeleteLaterDeleter> leaveTimer;
+    // IDs of the presences joining, changing the nickname and leaving: only errors with these IDs
+    // are replies to them (RFC 6120 §8.3.1), the room also bounces e.g. subscription requests
+    QString joinPresenceId;
+    QString nickChangePresenceId;
+    QString leavePresenceId;
     // destroyRoom() is waiting for the result; the destroy presence is then not reported
     bool destroying = false;
     // XEP-0410: MUC Self-Ping
@@ -1061,8 +1066,10 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoomAtJid(const QStri
     roomData->createPromise = std::move(promise);
 
     QXmppPresence p;
+    p.setId(generateSequentialStanzaId());
     p.setTo(jid + u'/' + nickname);
     p.setMucSupported(true);
+    roomData->joinPresenceId = p.id();
     client()->send(std::move(p));
 
     // start timeout timer (reuse join timeout)
@@ -1455,7 +1462,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
             // e.g. leave() before the own presence
             handleSelfUnavailable(roomJid, data, presence);
             return;
-        } else if (presence.type() == QXmppPresence::Error) {
+        } else if (presence.type() == QXmppPresence::Error && (presence.id() == data.joinPresenceId || (data.leavePromise && presence.id() == data.leavePresenceId))) {
             auto error = presence.error();
             auto text = error.text().isEmpty() ? Enums::toString(error.condition()) : error.text();
             auto description = (data.createPromise ? u"Cannot create MUC: "_s : u"Cannot join MUC: "_s) + text;
@@ -1520,13 +1527,13 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                 Q_EMIT q->participantJoined(roomJid, QXmppMucParticipant(newParticipant));
             }
         } else if (presence.type() == QXmppPresence::Error) {
-            if (data.leavePromise) {
+            if (data.leavePromise && presence.id() == data.leavePresenceId) {
                 auto error = presence.error();
                 auto promise = std::move(*data.leavePromise);
                 data.leavePromise.reset();
                 data.leaveTimer.reset();
                 promise.finish(QXmppError { error.text(), std::move(error) });
-            } else if (data.nickChangePromise) {
+            } else if (data.nickChangePromise && presence.id() == data.nickChangePresenceId) {
                 auto error = presence.error();
                 auto promise = std::move(*data.nickChangePromise);
                 data.nickChangePromise.reset();
@@ -1944,8 +1951,10 @@ void QXmppMucManagerV2Private::startJoin(MucRoomData &data, const std::optional<
     fetchRoomInfo(data.roomJid);
 
     QXmppPresence p;
+    p.setId(generateSequentialStanzaId());
     p.setTo(data.roomJid + u'/' + data.nickname.value());
     p.setMucSupported(true);
+    data.joinPresenceId = p.id();
     p.setMucHistory(history);
     p.setMucPassword(data.joinOptions.password);
     q->client()->send(std::move(p));
@@ -3378,7 +3387,9 @@ QXmppTask<Result<>> QXmppMucRoomV2::setNickname(const QString &newNick)
     data.nickChangePromise = std::move(promise);
 
     QXmppPresence p;
+    p.setId(generateSequentialStanzaId());
     p.setTo(m_data->roomJid + u'/' + newNick);
+    data.nickChangePresenceId = p.id();
     m_data->manager->client()->send(std::move(p));
 
     auto *timer = new QTimer();
@@ -3437,8 +3448,10 @@ QXmppTask<Result<>> QXmppMucRoomV2::leave()
     }
 
     QXmppPresence p;
+    p.setId(generateSequentialStanzaId());
     p.setTo(m_data->roomJid + u'/' + data.nickname.value());
     p.setType(QXmppPresence::Unavailable);
+    data.leavePresenceId = p.id();
 
     auto sendResult = m_data->manager->client()->send(std::move(p));
     // Check if send failed immediately

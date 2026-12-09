@@ -2097,7 +2097,7 @@ void tst_QXmppMixManager::testMucRoomWithChannelJid()
     // after leaving the room, the channel is handled by the MIX manager although the handle of the
     // room still exists
     auto leaveTask = room.leave();
-    client.expect(u"<presence to='coven@mix.shakespeare.example/thirdwitch' type='unavailable'/>"_s);
+    client.expect(u"<presence id='qx1' to='coven@mix.shakespeare.example/thirdwitch' type='unavailable'/>"_s);
     QXmppPresence leavePresence;
     parsePacket(leavePresence, "<presence from='coven@mix.shakespeare.example/thirdwitch' type='unavailable'>"
                                "<x xmlns='http://jabber.org/protocol/muc#user'>"
