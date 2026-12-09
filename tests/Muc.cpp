@@ -186,8 +186,8 @@ private:
     Q_SLOT void createRoomNotAllowed();
     Q_SLOT void createRoomOccupantId_data();
     Q_SLOT void createRoomOccupantId();
-    Q_SLOT void requestUniqueRoomName();
-    Q_SLOT void requestUniqueRoomNameEmpty();
+    Q_SLOT void requestUniqueRoomId();
+    Q_SLOT void requestUniqueRoomIdEmpty();
     Q_SLOT void createRoomUnique();
     Q_SLOT void setRoomConfigCreation();
     Q_SLOT void setRoomConfigCreationDisconnected();
@@ -4377,14 +4377,14 @@ void tst_QXmppMuc::createRoomNotAllowed()
     QCOMPARE(error.description, u"Cannot create MUC: not-allowed"_s);
 }
 
-void tst_QXmppMuc::requestUniqueRoomName()
+void tst_QXmppMuc::requestUniqueRoomId()
 {
     TestClient test(true);
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
 
-    auto task = muc->requestUniqueRoomName(u"chat.shakespeare.lit"_s);
+    auto task = muc->requestUniqueRoomId(u"chat.shakespeare.lit"_s);
     QVERIFY(!task.isFinished());
     test.expect(u"<iq id='qx1' to='chat.shakespeare.lit' type='get'>"
                 "<unique xmlns='http://jabber.org/protocol/muc#unique'/>"
@@ -4400,14 +4400,14 @@ void tst_QXmppMuc::requestUniqueRoomName()
              u"6d9423a55f4d9db8b0a2bf3acdf6fe47f48a66a4@chat.shakespeare.lit"_s);
 }
 
-void tst_QXmppMuc::requestUniqueRoomNameEmpty()
+void tst_QXmppMuc::requestUniqueRoomIdEmpty()
 {
     TestClient test(true);
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
 
-    auto task = muc->requestUniqueRoomName(u"chat.shakespeare.lit"_s);
+    auto task = muc->requestUniqueRoomId(u"chat.shakespeare.lit"_s);
     test.expect(u"<iq id='qx1' to='chat.shakespeare.lit' type='get'>"
                 "<unique xmlns='http://jabber.org/protocol/muc#unique'/>"
                 "</iq>"_s);

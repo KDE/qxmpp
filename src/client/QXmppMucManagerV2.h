@@ -68,10 +68,9 @@ public:
                                                       std::optional<QXmpp::Muc::HistoryOptions> history,
                                                       const QString &password = {});
     QXmppTask<QXmpp::Result<bool>> isMucRoom(const QString &jid);
-    QXmppTask<QXmpp::Result<QString>> requestUniqueRoomName(QString serviceJid);
     QXmppTask<QXmpp::Result<QXmppMucRoomV2>> createRoom(QString serviceJid,
                                                         QString nickname,
-                                                        std::optional<QString> roomName = std::nullopt);
+                                                        std::optional<QString> roomId = std::nullopt);
     /*! Emitted when \a participant joins the room at \a roomJid. */
     Q_SIGNAL void participantJoined(const QString &roomJid, const QXmppMucParticipant &participant);
     /*! Emitted when \a participant leaves the room at \a roomJid for the given \a reason. */
@@ -172,6 +171,7 @@ protected:
 
 private:
     bool handleMessage(const QXmppMessage &);
+    QXmppTask<QXmpp::Result<QString>> requestUniqueRoomId(QString serviceJid);
     QXmppTask<QXmpp::Result<QXmppMucRoomV2>> createRoomAtJid(const QString &roomJid, const QString &nickname);
 
     friend class QXmppMucManagerV2Private;

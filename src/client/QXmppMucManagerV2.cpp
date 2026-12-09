@@ -899,15 +899,8 @@ QXmppTask<Result<bool>> QXmppMucManagerV2::isMucRoom(const QString &jid)
     co_return false;
 }
 
-/*!
-    Requests a unique room localpart from the MUC \a serviceJid (\xep{0307}{Unique Room Names for Multi-User Chat}).
-
-    Returns the full room JID (\c localpart@serviceJid) which can be passed to createRoom().
-    Fails if the service does not support \xep{0307}{Unique Room Names for Multi-User Chat} or returns an empty name.
-
-    \since QXmpp 1.16
-*/
-QXmppTask<Result<QString>> QXmppMucManagerV2::requestUniqueRoomName(QString serviceJid)
+// XEP-0307: Unique Room Names for Multi-User Chat
+QXmppTask<Result<QString>> QXmppMucManagerV2::requestUniqueRoomId(QString serviceJid)
 {
     auto service = parseJidArgument(serviceJid);
     if (auto *error = std::get_if<QXmppError>(&service)) {
@@ -916,7 +909,7 @@ QXmppTask<Result<QString>> QXmppMucManagerV2::requestUniqueRoomName(QString serv
     auto result = co_await client()->sendIq(Iq::Get<MucUniqueQuery> { .to = std::get<Jid>(service) }).withContext(this);
     if (auto *q = std::get_if<MucUniqueQuery>(&result)) {
         if (q->name.isEmpty()) {
-            co_return QXmppError { u"MUC service did not return a unique room name."_s };
+            co_return QXmppError { u"MUC service did not return a unique room ID."_s };
         }
         co_return q->name + u'@' + serviceJid;
     }
@@ -997,8 +990,10 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &req
 
     Creates a new reserved (locked) MUC room on \a serviceJid with the given \a nickname.
 
-    If \a roomName is set, the room is created at \c roomName@serviceJid. If \a roomName is
-    unset, createRoom() asks the service for a unique localpart via XEP-0307 (muc\#unique);
+    If \a roomId is set, the room is created at \c roomId@serviceJid. The room ID is the
+    localpart of the room JID, not the natural-language name of the room, which is set via
+    QXmppMucRoomConfig::setName(). If \a roomId is unset, createRoom() asks the service for a
+    unique room ID via \xep{0307}{Unique Room Names for Multi-User Chat};
     if that query fails for any reason (service does not support XEP-0307, IQ error, …), it
     falls back to a client-generated UUID localpart so creation still succeeds against any
     compliant MUC service.
@@ -1021,13 +1016,13 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &req
 */
 QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoom(QString serviceJid,
                                                                 QString nickname,
-                                                                std::optional<QString> roomName)
+                                                                std::optional<QString> roomId)
 {
     QString roomJid;
-    if (roomName) {
-        roomJid = *roomName + u'@' + serviceJid;
+    if (roomId) {
+        roomJid = *roomId + u'@' + serviceJid;
     } else {
-        auto unique = co_await requestUniqueRoomName(serviceJid).withContext(this);
+        auto unique = co_await requestUniqueRoomId(serviceJid).withContext(this);
         if (auto *jid = std::get_if<QString>(&unique)) {
             roomJid = *jid;
         } else {
