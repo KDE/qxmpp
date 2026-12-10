@@ -454,6 +454,50 @@ struct FileSharing::Sending::Data {
 */
 
 /*!
+    Returns the data of the first thumbnail of \a fileShare contained in \a dataBlobs, e.g. for a
+    received message its QXmppMessage::bitsOfBinaryData().
+
+    \since QXmpp 1.18
+*/
+std::optional<QByteArray> FileSharing::thumbnailData(const QXmppFileShare &fileShare, const QXmppBitsOfBinaryDataList &dataBlobs)
+{
+    const auto thumbnails = fileShare.metadata().thumbnails();
+    for (const auto &thumbnail : thumbnails) {
+        if (const auto blob = dataBlobs.find(QXmppBitsOfBinaryContentId::fromCidUrl(thumbnail.uri()))) {
+            return blob->data();
+        }
+    }
+    return {};
+}
+
+/*!
+    Adds a thumbnail with \a data of type \a mimeType and \a size in pixels to \a file, e.g. an
+    earlier upload sent via QXmpp::FileSharing::FileToSend.
+
+    \since QXmpp 1.18
+*/
+void FileSharing::addThumbnail(QXmppFileUpload::FileResult &file, const QByteArray &data, const QMimeType &mimeType, QSize size)
+{
+    auto blob = QXmppBitsOfBinaryData::fromByteArray(data);
+    blob.setContentType(mimeType);
+
+    QXmppThumbnail thumbnail;
+    thumbnail.setMediaType(mimeType);
+    thumbnail.setUri(blob.cid().toCidUrl());
+    if (!size.isEmpty()) {
+        thumbnail.setWidth(uint32_t(size.width()));
+        thumbnail.setHeight(uint32_t(size.height()));
+    }
+
+    auto metadata = file.fileShare.metadata();
+    auto thumbnails = metadata.thumbnails();
+    thumbnails.append(std::move(thumbnail));
+    metadata.setThumbnails(thumbnails);
+    file.fileShare.setMetadata(metadata);
+    file.dataBlobs.append(std::move(blob));
+}
+
+/*!
     \struct QXmpp::FileSharing::FileToSend
     \inmodule QXmpp
 

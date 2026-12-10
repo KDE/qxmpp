@@ -12,6 +12,7 @@
 // Encrypted file sharing requires OpenSSL, so those tests are guarded by
 // WITH_ENCRYPTION.
 
+#include "QXmppBitsOfBinaryContentId.h"
 #include "QXmppClient.h"
 #include "QXmppDiscoveryManager.h"
 #include "QXmppE2eeProvider.h"
@@ -26,6 +27,7 @@
 #include "QXmppMessages.h"
 #include "QXmppOutOfBandUrl.h"
 #include "QXmppServer.h"
+#include "QXmppThumbnail.h"
 #include "QXmppTransferManager.h"
 #include "QXmppUploadRequestManager.h"
 
@@ -1382,6 +1384,7 @@ private:
     Q_SLOT void attachSourcesCancel();
     Q_SLOT void attachFiles();
     Q_SLOT void attachFilesInvalid();
+    Q_SLOT void thumbnails();
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
 
@@ -2002,6 +2005,21 @@ void tst_QXmppFileSharingManager::attachFilesInvalid()
 
     QVERIFY(httpProvider->pending.empty());
     client->expectNoPacket();
+}
+
+void tst_QXmppFileSharingManager::thumbnails()
+{
+    QXmppFileUpload::FileResult file;
+    QVERIFY(!FileSharing::thumbnailData(file.fileShare, file.dataBlobs));
+    const auto jpeg = QMimeDatabase().mimeTypeForName(u"image/jpeg"_s);
+    FileSharing::addThumbnail(file, "thumbnail"_ba, jpeg, QSize(30, 20));
+    QCOMPARE(unwrap(FileSharing::thumbnailData(file.fileShare, file.dataBlobs)), "thumbnail"_ba);
+    const auto thumbnail = file.fileShare.metadata().thumbnails().constFirst();
+    QCOMPARE(unwrap(thumbnail.width()), 30u);
+    QCOMPARE(unwrap(thumbnail.height()), 20u);
+    QCOMPARE(thumbnail.mediaType(), jpeg);
+    // not sent by the sender
+    QVERIFY(!FileSharing::thumbnailData(file.fileShare, {}));
 }
 
 void tst_QXmppFileSharingManager::receiveOutOfBandData()

@@ -203,6 +203,9 @@ private:
     std::shared_ptr<Data> d;
 };
 
+QXMPP_EXPORT std::optional<QByteArray> thumbnailData(const QXmppFileShare &fileShare, const QXmppBitsOfBinaryDataList &dataBlobs);
+QXMPP_EXPORT void addThumbnail(QXmppFileUpload::FileResult &file, const QByteArray &data, const QMimeType &mimeType, QSize size = {});
+
 }  // namespace QXmpp::FileSharing
 
 class QXMPP_EXPORT QXmppFileSharingManager : public QXmppClientExtension
