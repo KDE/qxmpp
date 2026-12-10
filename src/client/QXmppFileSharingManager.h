@@ -145,6 +145,38 @@ class QXmppFileSharingManager;
 
 namespace QXmpp::FileSharing {
 
+struct MetadataThumbnail {
+    QByteArray data;
+    QMimeType mimeType;
+    QSize size;
+};
+
+class QXMPP_EXPORT MetadataRequest
+{
+public:
+    explicit MetadataRequest(const QString &filePath);
+
+    QString filePath() const;
+
+    std::optional<QSize> dimensions() const;
+    void setDimensions(std::optional<QSize> dimensions);
+
+    std::optional<uint32_t> length() const;
+    void setLength(std::optional<uint32_t> length);
+
+    QList<MetadataThumbnail> thumbnails() const;
+    void addThumbnail(const QByteArray &data, const QMimeType &mimeType, QSize size);
+
+private:
+    struct Data;
+    std::shared_ptr<Data> d;
+};
+
+struct GenerateMetadata {
+    static constexpr QStringView Name = u"org.qxmpp.file-sharing.generate-metadata";
+    using Signature = QXmppTask<void>(MetadataRequest request);
+};
+
 enum class UploadFileName {
     Random,
     RandomWithExtension,
@@ -227,6 +259,44 @@ private:
     std::shared_ptr<Data> d;
 };
 
+enum class Integrity {
+    Unverified,
+    Authenticated,
+    HashVerified,
+};
+
+struct Downloaded {
+    QString filePath;
+    Integrity integrity = Integrity::Unverified;
+};
+
+class QXMPP_EXPORT Download
+{
+public:
+    enum class State {
+        Downloading,
+        Finished,
+        Cancelled,
+        Failed,
+    };
+
+    using Result = std::variant<Downloaded, QXmpp::Cancelled, QXmppError>;
+
+    QBindable<State> state() const;
+    QBindable<quint64> bytesTransferred() const;
+    QBindable<quint64> bytesTotal() const;
+
+    void cancel();
+    QXmppTask<Result> result() const;
+
+private:
+    friend class ::QXmppFileSharingManager;
+    struct Data;
+    Download();
+
+    std::shared_ptr<Data> d;
+};
+
 struct ReceivedFiles {
     QList<QXmppFileShare> files;
     bool bodyIsUrl = false;
@@ -239,9 +309,11 @@ QXMPP_EXPORT ReceivedFiles receivedFiles(const QXmppMessage &message, bool bodyO
 class QXMPP_EXPORT QXmppFileSharingManager : public QXmppClientExtension
 {
 public:
+#if QXMPP_DEPRECATED_SINCE(1, 18)
     /*!
         \inmodule QXmpp
         \inheaderfile QXmppFileSharingManager.h
+        \deprecated [1.18] Use the hook QXmpp::FileSharing::GenerateMetadata.
         \brief Thumbnail image provided by the metadata generator.
     */
     struct MetadataThumbnail {
@@ -254,6 +326,7 @@ public:
     /*!
         \inmodule QXmpp
         \inheaderfile QXmppFileSharingManager.h
+        \deprecated [1.18] Use the hook QXmpp::FileSharing::GenerateMetadata.
         \brief Result produced by the metadata generator for a file to be shared.
     */
     struct MetadataGeneratorResult {
@@ -264,11 +337,15 @@ public:
     };
 
     using MetadataGenerator = std::function<QFuture<std::shared_ptr<MetadataGeneratorResult>>(std::unique_ptr<QIODevice>)>;
+#endif
 
     QXmppFileSharingManager();
     ~QXmppFileSharingManager();
 
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use QXmpp::FileSharing::GenerateMetadata")]]
     void setMetadataGenerator(MetadataGenerator &&generator);
+#endif
 
     bool fallbacksEnabled() const;
     void setFallbacksEnabled(bool enabled);
@@ -292,17 +369,23 @@ public:
                                                 const QString &filePath,
                                                 const std::optional<QString> &description = {});
 
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use downloadFile(fileShare, directory)")]]
     std::shared_ptr<QXmppFileDownload> downloadFile(const QXmppFileShare &fileShare,
                                                     std::unique_ptr<QIODevice> output);
+#endif
+    QXmpp::FileSharing::Download downloadFile(const QXmppFileShare &fileShare, const QString &directory);
 
     QXmpp::FileSharing::Sending sendFiles(QXmppMessage message, QList<QXmpp::FileSharing::FileToSend> files, QXmpp::FileSharing::SendMode mode = QXmpp::FileSharing::SendMode::UploadFirst, QXmppSendStanzaParams params = {});
     QXmpp::FileSharing::Sending attachFiles(const QXmppMessage &message, QList<QXmpp::FileSharing::FileToSend> files, QXmppSendStanzaParams params = {});
 
 private:
     friend class QXmppEncryptedFileSharingProvider;
+    friend struct QXmpp::Private::FileSending;
 
     void internalRegisterProvider(std::type_index, std::shared_ptr<QXmppFileSharingProvider> provider);
     std::shared_ptr<QXmppFileSharingProvider> providerForSource(const std::any &source) const;
+    void downloadNextSource(std::shared_ptr<QXmpp::FileSharing::Download::Data> download, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error);
     QXmpp::FileSharing::Sending startSending(QXmppMessage &&message, QList<QXmpp::FileSharing::FileToSend> &&files, QXmppSendStanzaParams &&params, QXmpp::FileSharing::SendMode mode, bool messageSent);
     QXmppTask<void> sendFilesTask(std::shared_ptr<QXmpp::FileSharing::Sending::Data> sending, QXmppMessage message, QXmppSendStanzaParams params, QXmpp::FileSharing::SendMode mode, bool messageSent);
 

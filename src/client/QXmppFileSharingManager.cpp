@@ -15,6 +15,7 @@
 #include "QXmppFallback.h"
 #include "QXmppFileMetadata.h"
 #include "QXmppFileShare.h"
+#include "QXmppFileSharingManager_p.h"
 #include "QXmppHashing_p.h"
 #include "QXmppHttpFileSource.h"
 #include "QXmppJid.h"
@@ -37,6 +38,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -45,6 +47,7 @@
 #include <QMimeDatabase>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QRegularExpression>
 #include <QTimer>
 
 using namespace std::chrono_literals;
@@ -121,7 +124,6 @@ class QXmppFileUploadPrivate
 {
 public:
     std::shared_ptr<QXmppFileSharingProvider::Upload> providerUpload;
-    QFuture<std::shared_ptr<MetadataGeneratorResult>> metadataFuture;
     QFuture<HashingResultPtr> hashesFuture;
     std::optional<QXmppError> error;
     QXmppFileMetadata metadata;
@@ -134,13 +136,134 @@ public:
     bool success = false;
     // the file has been uploaded, the metadata may still be generated
     bool uploaded = false;
+    // the hashes have been calculated
+    bool hashed = false;
+    // the handlers of QXmpp::FileSharing::GenerateMetadata have finished
+    bool metadataGenerated = false;
+    // the generated metadata is not waited for anymore
+    bool metadataTimedOut = false;
     // the metadata including the hashes has been generated, the file may still be uploaded
     bool metadataReady = false;
     // called once the metadata is ready
     std::vector<std::function<void()>> metadataHandlers;
     // the name of the file in the URL, see QXmppFileSharingManager::setUploadFileName()
     QString uploadFileName;
+
+    void setGeneratedMetadata(const FileSharing::MetadataRequest &request);
 };
+
+void QXmppFileUploadPrivate::setGeneratedMetadata(const FileSharing::MetadataRequest &request)
+{
+    if (const auto dimensions = request.dimensions()) {
+        metadata.setWidth(dimensions->width());
+        metadata.setHeight(dimensions->height());
+    }
+    if (const auto length = request.length()) {
+        metadata.setLength(*length);
+    }
+
+    const auto thumbnails = request.thumbnails();
+    for (const auto &thumbnail : thumbnails) {
+        appendThumbnail(metadata, dataBlobs, thumbnail.data, thumbnail.mimeType, thumbnail.size);
+    }
+}
+
+namespace QXmpp::FileSharing {
+
+struct MetadataRequest::Data {
+    QString filePath;
+    std::optional<QSize> dimensions;
+    std::optional<uint32_t> length;
+    QList<MetadataThumbnail> thumbnails;
+};
+
+/*!
+    \struct QXmpp::FileSharing::GenerateMetadata
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+    \ingroup qxmpp-hook-list
+
+    Asynchronous hook run for each file being uploaded via QXmppFileSharingManager. Handlers set
+    e.g. the dimensions and thumbnails of the file.
+
+    The handlers are run one after another while the file is uploaded. The message with the file is
+    not sent before all of them have finished, since metadata can not be added to it later. Once the
+    file has been uploaded and hashed, they are waited for at most 10 seconds. After that, the file
+    is sent without the metadata set by the handlers. Each handler should still finish at some
+    point, also on errors. Sending can be cancelled in the meantime.
+
+    \code
+    client->hooks(this).add<QXmpp::FileSharing::GenerateMetadata>([](QXmpp::FileSharing::MetadataRequest request) {
+        request.setDimensions(QImageReader(request.filePath()).size());
+    });
+    \endcode
+
+    \include hook-usage.qdocinc QXmpp::FileSharing::GenerateMetadata
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \class QXmpp::FileSharing::MetadataRequest
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+    \brief Metadata of a file, set by handlers of QXmpp::FileSharing::GenerateMetadata.
+
+    Copies share the same data, so asynchronous handlers can keep one. Changes have no effect
+    after the file has been sent.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \struct QXmpp::FileSharing::MetadataThumbnail
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+    \brief Thumbnail of a file being sent.
+
+    \since QXmpp 1.18
+*/
+
+/*! Creates a request for the file at \a filePath. */
+MetadataRequest::MetadataRequest(const QString &filePath)
+    : d(std::make_shared<Data>(Data { filePath, {}, {}, {} }))
+{
+}
+
+/*! Returns the path of the file. */
+QString MetadataRequest::filePath() const { return d->filePath; }
+
+/*! Returns the dimensions of the image or video in pixels. */
+std::optional<QSize> MetadataRequest::dimensions() const { return d->dimensions; }
+
+/*! Sets the \a dimensions of the image or video in pixels. Invalid ones are ignored. */
+void MetadataRequest::setDimensions(std::optional<QSize> dimensions)
+{
+    d->dimensions = dimensions && !dimensions->isEmpty() ? dimensions : std::nullopt;
+}
+
+/*! Returns the duration of the audio or video in milliseconds. */
+std::optional<uint32_t> MetadataRequest::length() const { return d->length; }
+
+/*! Sets the duration of the audio or video to \a length in milliseconds. */
+void MetadataRequest::setLength(std::optional<uint32_t> length) { d->length = length; }
+
+/*! Returns the thumbnails. */
+QList<MetadataThumbnail> MetadataRequest::thumbnails() const { return d->thumbnails; }
+
+/*!
+    Adds a thumbnail with \a data of type \a mimeType and \a size in pixels.
+
+    Only JPEG thumbnails of up to 8 KiB are sent via \xep{0454}{OMEMO Media Sharing}.
+*/
+void MetadataRequest::addThumbnail(const QByteArray &data, const QMimeType &mimeType, QSize size)
+{
+    if (!data.isEmpty()) {
+        d->thumbnails.append({ data, mimeType, size });
+    }
+}
+
+}  // namespace QXmpp::FileSharing
 
 /*!
     \class QXmppFileUpload
@@ -215,11 +338,10 @@ void QXmppFileUpload::cancel()
     if (d->providerUpload) {
         d->providerUpload->cancel();
     }
-    d->metadataFuture.cancel();
     d->hashesFuture.cancel();
 
-    // the handlers of cancelled futures are not called
-    if (!d->providerUpload && !d->finished) {
+    // The handlers of cancelled futures are not called and those of the metadata may take long.
+    if ((!d->providerUpload || d->uploaded) && !d->finished) {
         d->cancelled = true;
         reportFinished();
     }
@@ -286,7 +408,6 @@ void QXmppFileUpload::reportFinished()
     if (!d->finished) {
         d->finished = true;
         // not needed anymore if the upload has failed
-        d->metadataFuture.cancel();
         d->hashesFuture.cancel();
         Q_EMIT finished();
     }
@@ -532,6 +653,154 @@ struct FileSharing::Sending::Data {
 */
 
 /*!
+    \struct QXmpp::FileSharing::Downloaded
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+
+    \brief A file downloaded by QXmpp::FileSharing::Download.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \variable QXmpp::FileSharing::Downloaded::filePath
+    \brief The path of the downloaded file.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::Downloaded::integrity
+    \brief How the integrity of the file has been verified.
+*/
+
+/*!
+    \enum QXmpp::FileSharing::Integrity
+
+    How the integrity of a downloaded file has been verified. Files whose verification fails are not
+    downloaded, so this only tells what could be verified.
+
+    \value Unverified The file has neither a strong hash nor an authenticated encryption, it may
+    have been changed e.g. by the server storing it.
+    \value Authenticated The file has been encrypted with AES-GCM and its authentication tag has been
+    verified, so only somebody knowing the key can have created it. Unlike a hash, the tag does not
+    bind the sender to the content: a malicious sender can create data that is valid for several
+    keys.
+    \value HashVerified A strong hash of the file in the message has been verified.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \class QXmpp::FileSharing::Download
+    \inmodule QXmpp
+
+    \brief Downloads a file, see QXmppFileSharingManager::downloadFile().
+
+    Cheap to copy, all copies share the same state. The file is downloaded also if no copy is left.
+
+    The QBindable objects returned by its functions are valid while a copy of the handle exists or
+    the file is being downloaded. Notifiers added to them may outlive them.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \enum QXmpp::FileSharing::Download::State
+
+    \value Downloading The file is being downloaded, decrypted or verified.
+    \value Finished The file has been downloaded, see result().
+    \value Cancelled The download has been cancelled.
+    \value Failed The file could not be downloaded, see result().
+*/
+
+/*!
+    \typedef QXmpp::FileSharing::Download::Result
+
+    Contains QXmpp::FileSharing::Downloaded, QXmpp::Cancelled or QXmppError.
+*/
+
+struct FileSharing::Download::Data {
+    QProperty<State> state { State::Downloading };
+    QProperty<quint64> bytesTransferred { 0 };
+    QProperty<quint64> bytesTotal { 0 };
+    SharedResult<Result> result;
+    // name and directory of the resulting file
+    QDir directory;
+    QString fileName;
+    // used until the file is complete
+    QString partialFilePath;
+    std::function<void()> cancelTransfer;
+
+    ~Data() { removePartialFile(); }
+
+    void removePartialFile()
+    {
+        if (!partialFilePath.isEmpty()) {
+            QFile::remove(partialFilePath);
+        }
+    }
+
+    void finish(Result &&value)
+    {
+        if (result.get()) {
+            return;
+        }
+        if (!std::holds_alternative<Downloaded>(value)) {
+            removePartialFile();
+        }
+        state = std::visit(
+            overloaded {
+                [](const Downloaded &) { return State::Finished; },
+                [](const Cancelled &) { return State::Cancelled; },
+                [](const QXmppError &) { return State::Failed; },
+            },
+            value);
+        result.finish(std::move(value));
+    }
+};
+
+FileSharing::Download::Download()
+    : d(std::make_shared<Data>())
+{
+}
+
+/*! Returns the state of the download. */
+QBindable<FileSharing::Download::State> FileSharing::Download::state() const
+{
+    return &d->state;
+}
+
+/*! Returns the number of bytes that have been downloaded. */
+QBindable<quint64> FileSharing::Download::bytesTransferred() const
+{
+    return &d->bytesTransferred;
+}
+
+/*! Returns the number of bytes to be downloaded or 0 if unknown. */
+QBindable<quint64> FileSharing::Download::bytesTotal() const
+{
+    return &d->bytesTotal;
+}
+
+/*! Cancels the download. Nothing is left in the directory. */
+void FileSharing::Download::cancel()
+{
+    auto data = d;
+    if (data->result.get()) {
+        return;
+    }
+    data->finish(Cancelled());
+    if (auto cancelTransfer = std::exchange(data->cancelTransfer, {})) {
+        cancelTransfer();
+    }
+}
+
+/*! Returns the result of the download. */
+QXmppTask<FileSharing::Download::Result> FileSharing::Download::result() const
+{
+    return d->result.task();
+}
+
+/*!
     Adds a thumbnail with \a data of type \a mimeType and \a size in pixels, e.g. to an earlier
     upload sent via QXmpp::FileSharing::FileToSend.
 
@@ -542,6 +811,88 @@ void FileSharing::Uploaded::addThumbnail(const QByteArray &data, const QMimeType
     auto metadata = fileShare.metadata();
     appendThumbnail(metadata, dataBlobs, data, mimeType, size);
     fileShare.setMetadata(metadata);
+}
+
+// Creates a name for a downloaded file. The name in the metadata is set by the sender, so it must
+// not contain a path, hide the file or pretend to have another extension.
+static QString createFileName(const QXmppFileMetadata &metadata)
+{
+    // Most file systems allow 255 bytes, a number may be added.
+    constexpr qsizetype MaxFileNameSize = 200;
+
+    QString name;
+    const auto originalName = metadata.filename().value_or(QString());
+    for (const auto c : originalName) {
+        if (c == u'/' || c == u'\\') {
+            name.clear();
+        } else if (c.category() != QChar::Other_Control && c.category() != QChar::Other_Format && !QStringView(u"<>:\"|?*").contains(c)) {
+            name.append(c);
+        }
+    }
+    while (name.startsWith(u'.') || name.startsWith(u' ')) {
+        name.removeFirst();
+    }
+    // not supported by Windows
+    while (name.endsWith(u'.') || name.endsWith(u' ')) {
+        name.chop(1);
+    }
+    static const QRegularExpression reservedName(u"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\\.|$)"_s, QRegularExpression::CaseInsensitiveOption);
+    if (reservedName.match(name).hasMatch()) {
+        name.prepend(u'_');
+    }
+    if (name.isEmpty()) {
+        name = u"file"_s;
+    }
+
+    // The application opening the file is usually chosen by the extension.
+    QString extension;
+    if (const auto mediaType = metadata.mediaType(); mediaType && mediaType->isValid() && !mediaType->isDefault()) {
+        const auto suffixes = mediaType->suffixes();
+        const bool hasSuffix = std::ranges::any_of(suffixes, [&](const QString &suffix) {
+            return name.endsWith(u'.' + suffix, Qt::CaseInsensitive);
+        });
+        if (!hasSuffix && !suffixes.isEmpty()) {
+            extension = u'.' + mediaType->preferredSuffix();
+        }
+    }
+    if (extension.isEmpty()) {
+        if (const auto suffix = QFileInfo(name).suffix(); !suffix.isEmpty() && suffix.size() < name.size() - 1) {
+            extension = u'.' + suffix;
+            name.chop(extension.size());
+        }
+    }
+    // a long "extension" is not one
+    if (extension.toUtf8().size() > MaxFileNameSize / 2) {
+        name += extension;
+        extension.clear();
+    }
+    while (name.toUtf8().size() + extension.toUtf8().size() > MaxFileNameSize) {
+        // whole code points
+        name.chop(name.size() > 1 && name.back().isLowSurrogate() ? 2 : 1);
+    }
+    return name + extension;
+}
+
+// Moves a file to a name not used yet in the directory. Returns the path.
+static std::optional<QString> moveToUniqueName(const QString &filePath, const QDir &directory, const QString &fileName)
+{
+    const auto suffix = QFileInfo(fileName).suffix();
+    const auto extension = suffix.isEmpty() ? QString() : u'.' + suffix;
+    const auto baseName = fileName.chopped(extension.size());
+
+    constexpr int MaxAttempts = 10000;
+    for (int i = 0; i < MaxAttempts; i++) {
+        const auto target = directory.absoluteFilePath(i == 0 ? fileName : baseName + u" ("_s + QString::number(i) + u')' + extension);
+        // does not replace a file
+        if (QFile::rename(filePath, target)) {
+            return target;
+        }
+        if (!QFileInfo::exists(target)) {
+            // the file name is not the reason
+            return {};
+        }
+    }
+    return {};
 }
 
 /*!
@@ -982,6 +1333,9 @@ struct SendingEvents {
 
 }  // namespace
 
+// how long the generated metadata is waited for after uploading and hashing a file
+constexpr auto MetadataTimeout = 10s;
+
 class QXmppFileSharingManagerPrivate
 {
 public:
@@ -989,9 +1343,9 @@ public:
     FileSharing::UploadFileName uploadFileName = FileSharing::UploadFileName::RandomWithExtension;
     // files being sent
     std::vector<std::weak_ptr<SendingEvents>> sendings;
-    MetadataGenerator metadataGenerator = [](std::unique_ptr<QIODevice>) -> QFuture<std::shared_ptr<MetadataGeneratorResult>> {
-        return makeReadyFuture(std::make_shared<MetadataGeneratorResult>());
-    };
+    // deprecated, replaced by the GenerateMetadata hook
+    MetadataGenerator metadataGenerator;
+    std::chrono::milliseconds metadataTimeout = MetadataTimeout;
     std::unordered_map<std::type_index, std::shared_ptr<QXmppFileSharingProvider>> providers;
 };
 
@@ -1045,7 +1399,11 @@ public:
     sending.result().then(this, [](QXmpp::FileSharing::Sending::Result &&result) { ... });
     \endcode
 
+    Handlers of the hook QXmpp::FileSharing::GenerateMetadata add e.g. thumbnails to the files.
+
     \section1 Receiving files
+
+    downloadFile() downloads a file into a directory.
 
     QXmpp::FileSharing::receivedFiles() returns the files of a received message, also those sent
     via \xep{0066}{Out of Band Data} by clients without stateless file sharing.
@@ -1072,6 +1430,7 @@ QXmppFileSharingManager::~QXmppFileSharingManager()
 
 /*!
     \typedef QXmppFileSharingManager::MetadataGenerator
+    \deprecated [1.18] Use the hook QXmpp::FileSharing::GenerateMetadata.
 
     The function signature of a metadata \a generator function
 
@@ -1135,6 +1494,8 @@ void QXmppFileSharingManager::setUploadFileName(FileSharing::UploadFileName uplo
 }
 
 /*!
+    \deprecated [1.18] Use the hook QXmpp::FileSharing::GenerateMetadata.
+
     \brief Register a function that is called when metadata needs to be gererated for a file.
 
     The function is passed a QIODevice, so if you need the path of the file on disk,
@@ -1180,7 +1541,7 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
         return device;
     };
 
-    auto metadataIoDevice = openFile();
+    auto metadataIoDevice = d->metadataGenerator ? openFile() : nullptr;
     auto hashesIoDevice = openFile();
     auto uploadIoDevice = openFile();
 
@@ -1189,17 +1550,51 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
         return upload;
     }
 
-    upload->d->metadataFuture = d->metadataGenerator(std::move(metadataIoDevice));
     upload->d->hashesFuture = calculateHashes(std::move(hashesIoDevice), hashAlgorithms());
     // nothing waits for the result anymore
     connect(this, &QObject::destroyed, upload.get(), [upload = upload.get()] { upload->d->hashesFuture.cancel(); });
+
+    // The metadata is generated independently of the upload, so it can be sent before the file
+    // has been uploaded.
+    auto completeMetadata = [weakUpload = std::weak_ptr(upload)]() {
+        auto upload = weakUpload.lock();
+        if (!upload || upload->d->finished || upload->d->metadataReady || !upload->d->hashed ||
+            !(upload->d->metadataGenerated || upload->d->metadataTimedOut)) {
+            return;
+        }
+        upload->d->metadataReady = true;
+        for (auto &handler : std::exchange(upload->d->metadataHandlers, {})) {
+            handler();
+        }
+        if (upload->d->uploaded) {
+            upload->d->success = true;
+            upload->reportFinished();
+        }
+    };
+    // The generated metadata is only waited for a limited time once everything else is done.
+    auto startMetadataTimeout = [this, weakUpload = std::weak_ptr(upload), completeMetadata]() {
+        auto upload = weakUpload.lock();
+        if (!upload || upload->d->finished || upload->d->metadataReady || upload->d->metadataGenerated ||
+            !upload->d->hashed || !upload->d->uploaded) {
+            return;
+        }
+        QTimer::singleShot(d->metadataTimeout, this, [this, weakUpload, completeMetadata]() {
+            auto upload = weakUpload.lock();
+            if (!upload || upload->d->finished || upload->d->metadataReady) {
+                return;
+            }
+            warning(u"Generating the metadata of an uploaded file has timed out, it is sent without it"_s);
+            upload->d->metadataTimedOut = true;
+            completeMetadata();
+        });
+    };
 
     auto onProgress = [upload](quint64 sent, quint64 total) {
         upload->d->bytesSent = sent;
         upload->d->bytesTotal = total;
         Q_EMIT upload->progressChanged();
     };
-    auto onFinished = [upload](QXmppFileSharingProvider::UploadResult uploadResult) {
+    auto onFinished = [upload, startMetadataTimeout](QXmppFileSharingProvider::UploadResult uploadResult) {
         // free memory
         upload->d->providerUpload.reset();
         if (upload->d->finished) {
@@ -1211,6 +1606,8 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
             if (upload->d->metadataReady) {
                 upload->d->success = true;
                 upload->reportFinished();
+            } else {
+                startMetadataTimeout();
             }
         } else if (std::holds_alternative<Cancelled>(uploadResult)) {
             upload->d->cancelled = true;
@@ -1221,72 +1618,59 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
         }
     };
 
-    // The metadata is generated independently of the upload, so it can be sent before the file
-    // has been uploaded.
     // The handlers don't keep the upload alive, so destroying it stops hashing the file.
-    awaitResult(upload->d->metadataFuture, this, [this, weakUpload = std::weak_ptr(upload)](std::shared_ptr<MetadataGeneratorResult> result) {
+    awaitResult(upload->d->hashesFuture, this, [weakUpload = std::weak_ptr(upload), completeMetadata, startMetadataTimeout](HashingResultPtr hashResult) {
         auto upload = weakUpload.lock();
         if (!upload || upload->d->finished) {
             return;
         }
-        if (result->dimensions) {
-            upload->d->metadata.setWidth(result->dimensions->width());
-            upload->d->metadata.setHeight(result->dimensions->height());
+        auto &hashValue = hashResult->result;
+        if (auto *hashes = std::get_if<std::vector<QXmppHash>>(&hashValue)) {
+            upload->d->metadata.setHashes(transform<QList<QXmppHash>>(std::move(*hashes), [](auto &&hash) { return hash; }));
+            upload->d->hashed = true;
+            completeMetadata();
+            startMetadataTimeout();
+            return;
         }
-        if (result->length) {
-            upload->d->metadata.setLength(*result->length);
+        if (std::holds_alternative<Cancelled>(hashValue)) {
+            upload->d->cancelled = true;
+        } else if (auto *error = std::get_if<QXmppError>(&hashValue)) {
+            upload->d->error = std::move(*error);
         }
-
-        if (!result->thumbnails.empty()) {
-            QList<QXmppThumbnail> thumbnails;
-            thumbnails.reserve(result->thumbnails.size());
-            upload->d->dataBlobs.reserve(result->thumbnails.size());
-
-            for (const auto &metadataThumb : result->thumbnails) {
-                auto bobData = QXmppBitsOfBinaryData::fromByteArray(metadataThumb.data);
-                bobData.setContentType(metadataThumb.mimeType);
-
-                QXmppThumbnail thumbnail;
-                thumbnail.setHeight(metadataThumb.height);
-                thumbnail.setWidth(metadataThumb.width);
-                thumbnail.setMediaType(metadataThumb.mimeType);
-                thumbnail.setUri(bobData.cid().toCidUrl());
-
-                thumbnails.append(std::move(thumbnail));
-                upload->d->dataBlobs.append(std::move(bobData));
-            }
-            upload->d->metadata.setThumbnails(thumbnails);
+        if (auto providerUpload = upload->d->providerUpload) {
+            providerUpload->cancel();
         }
-
-        awaitResult(upload->d->hashesFuture, this, [weakUpload](HashingResultPtr hashResult) {
-            auto upload = weakUpload.lock();
-            if (!upload || upload->d->finished) {
-                return;
-            }
-            auto &hashValue = hashResult->result;
-            if (auto *hashes = std::get_if<std::vector<QXmppHash>>(&hashValue)) {
-                upload->d->metadata.setHashes(transform<QList<QXmppHash>>(std::move(*hashes), [](auto &&hash) { return hash; }));
-                upload->d->metadataReady = true;
-                for (auto &handler : std::exchange(upload->d->metadataHandlers, {})) {
-                    handler();
-                }
-                if (upload->d->uploaded) {
-                    upload->d->success = true;
-                    upload->reportFinished();
-                }
-                return;
-            }
-            if (std::holds_alternative<Cancelled>(hashValue)) {
-                upload->d->cancelled = true;
-            } else if (auto *error = std::get_if<QXmppError>(&hashValue)) {
-                upload->d->error = std::move(*error);
-            }
-            if (auto providerUpload = upload->d->providerUpload) {
-                providerUpload->cancel();
-            }
-            upload->reportFinished();
-        });
+        upload->reportFinished();
     });
+
+    auto onMetadata = [weakUpload = std::weak_ptr(upload), completeMetadata](const FileSharing::MetadataRequest &request) {
+        auto upload = weakUpload.lock();
+        if (!upload || upload->d->finished || upload->d->metadataTimedOut) {
+            return;
+        }
+        upload->d->setGeneratedMetadata(request);
+        upload->d->metadataGenerated = true;
+        completeMetadata();
+    };
+
+    FileSharing::MetadataRequest request(fileInfo.absoluteFilePath());
+    auto runHook = [this, onMetadata, request]() {
+        hooks().run<FileSharing::GenerateMetadata>(request).then(this, [onMetadata, request]() { onMetadata(request); });
+    };
+    if (!d->metadataGenerator) {
+        runHook();
+    } else {
+        awaitResult(d->metadataGenerator(std::move(metadataIoDevice)), this, [request, runHook](std::shared_ptr<MetadataGeneratorResult> result) mutable {
+            if (result) {
+                request.setDimensions(result->dimensions);
+                request.setLength(result->length);
+                for (const auto &thumbnail : std::as_const(result->thumbnails)) {
+                    request.addThumbnail(thumbnail.data, thumbnail.mimeType, QSize(int(thumbnail.width), int(thumbnail.height)));
+                }
+            }
+            runHook();
+        });
+    }
 
     // the provider uploads the file with this name
     auto uploadMetadata = upload->d->metadata;
@@ -1359,6 +1743,8 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
         connect(this, &QObject::destroyed, download.get(), [download = download.get()] { download->d->hashesFuture.cancel(); });
 
         await(download->d->hashesFuture, this, [download](HashVerificationResultPtr hashResult) {
+            // The file must be closed, e.g. for renaming or removing it on Windows.
+            hashResult->data.reset();
             // cancelled after the result has been reported
             if (download->d->finished) {
                 return;
@@ -1402,6 +1788,114 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
     }
 
     return download;
+}
+
+/*!
+    Downloads a file into \a directory, which is created if needed.
+
+    The file is named as in the metadata of \a fileShare. A number is added if such a file already
+    exists and characters that are not allowed are removed. The file does not appear before it has
+    been downloaded, decrypted and verified completely.
+
+    If the file has several sources, the next one is used if downloading fails.
+
+    \code
+    auto download = manager->downloadFile(message.sharedFiles().constFirst(), directory);
+    m_progressNotifier = download.bytesTransferred().addNotifier([] { ... });
+    download.result().then(this, [](QXmpp::FileSharing::Download::Result &&result) { ... });
+    \endcode
+
+    \since QXmpp 1.18
+*/
+FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare &fileShare, const QString &directory)
+{
+    FileSharing::Download download;
+    auto &data = *download.d;
+    data.bytesTotal = fileShare.metadata().size().value_or(0);
+    data.directory = QDir(directory);
+    data.fileName = createFileName(fileShare.metadata());
+
+    if (!data.directory.mkpath(u"."_s)) {
+        data.finish(QXmppError { u"The directory for the file could not be created"_s, {} });
+        return download;
+    }
+    data.partialFilePath = data.directory.absoluteFilePath(u'.' + QXmppUtils::generateStanzaHash(16) + u".part"_s);
+
+    QList<std::any> sources;
+    fileShare.visitSources([&](const std::any &source) {
+        if (providerForSource(source)) {
+            sources.append(source);
+        }
+        return false;
+    });
+    downloadNextSource(download.d, fileShare, std::move(sources), QXmppError { u"The file has no source that can be downloaded"_s, {} });
+    return download;
+}
+
+// Downloads a file from the first source, or the next one if that fails.
+void QXmppFileSharingManager::downloadNextSource(std::shared_ptr<FileSharing::Download::Data> data, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error)
+{
+    if (sources.isEmpty()) {
+        data->finish(std::move(*error));
+        return;
+    }
+
+    auto output = std::make_unique<QFile>(data->partialFilePath);
+    if (!output->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        data->finish(QXmppError::fromFileDevice(*output));
+        return;
+    }
+
+    QXmppFileShare source;
+    source.setMetadata(fileShare.metadata());
+    source.addSource(sources.takeFirst());
+    // the deprecated function is still used internally
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
+    auto transfer = downloadFile(source, std::move(output));
+    QT_WARNING_POP
+
+    std::weak_ptr<QXmppFileDownload> weakTransfer = transfer;
+    auto onFinished = [this, data, weakTransfer, fileShare, sources]() {
+        const auto transfer = weakTransfer.lock();
+        data->cancelTransfer = {};
+        if (data->result.get()) {
+            // cancelled
+            data->removePartialFile();
+            return;
+        }
+        const auto result = transfer->result();
+        if (auto *downloaded = std::get_if<QXmppFileDownload::Downloaded>(&result)) {
+            if (auto filePath = moveToUniqueName(data->partialFilePath, data->directory, data->fileName)) {
+                const auto integrity = downloaded->hashVerificationResult == QXmppFileDownload::HashVerified ? FileSharing::Integrity::HashVerified : FileSharing::Integrity::Unverified;
+                data->finish(FileSharing::Downloaded { *filePath, integrity });
+            } else {
+                data->finish(QXmppError { u"The downloaded file could not be renamed"_s, {} });
+            }
+        } else if (auto *error = std::get_if<QXmppError>(&result)) {
+            downloadNextSource(data, fileShare, sources, *error);
+        } else {
+            data->finish(Cancelled());
+        }
+    };
+    if (transfer->isFinished()) {
+        onFinished();
+        return;
+    }
+
+    connect(transfer.get(), &QXmppFileDownload::progressChanged, this, [weakTransfer, data]() {
+        if (const auto transfer = weakTransfer.lock()) {
+            data->bytesTransferred = transfer->bytesTransferred();
+            if (transfer->bytesTotal() > 0) {
+                data->bytesTotal = transfer->bytesTotal();
+            }
+        }
+    });
+    connect(transfer.get(), &QXmppFileDownload::finished, this, onFinished);
+    // also keeps the transfer alive
+    data->cancelTransfer = [transfer] {
+        transfer->cancel();
+    };
 }
 
 /*!
@@ -1500,6 +1994,11 @@ constexpr auto MeasuringDuration = 250ms;
 struct QXmpp::Private::FileSending {
     using SendingFile = FileSharing::SendingFile;
     using SendingFiles = QList<SendingFile>;
+
+    static void setMetadataTimeout(QXmppFileSharingManager &manager, std::chrono::milliseconds timeout)
+    {
+        manager.d->metadataTimeout = timeout;
+    }
 
     static bool isFinished(const SendingFile &file)
     {
@@ -1649,6 +2148,11 @@ struct QXmpp::Private::FileSending {
         return fileMessage;
     }
 };
+
+void QXmpp::Private::setMetadataTimeout(QXmppFileSharingManager &manager, std::chrono::milliseconds timeout)
+{
+    FileSending::setMetadataTimeout(manager, timeout);
+}
 
 QXmppTask<void> QXmppFileSharingManager::sendFilesTask(std::shared_ptr<FileSharing::Sending::Data> sending, QXmppMessage message, QXmppSendStanzaParams params, FileSharing::SendMode mode, bool messageSent)
 {
