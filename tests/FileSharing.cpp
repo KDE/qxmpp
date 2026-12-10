@@ -32,6 +32,7 @@
 #include "QXmppUploadRequestManager.h"
 
 #ifdef WITH_ENCRYPTION
+#include "QXmppEncryptedFileSharingProvider.h"
 #include "QXmppFileEncryption.h"
 
 #include <openssl/err.h>
@@ -824,12 +825,35 @@ void tst_QXmppFileEncryption::basic()
     QByteArray data =
         "This is an example text message";
     QByteArray key = "12345678901234567890123456789012";
-    QByteArray iv = "data";
+    QByteArray iv = "1234567890123456";
 
     auto encrypted = process(data, Aes256CbcPkcs7, Encode, key, iv);
     qDebug() << data.size() << "->" << encrypted.size();
     auto decrypted = process(encrypted, Aes256CbcPkcs7, Decode, key, iv);
     QCOMPARE(decrypted, data);
+
+    // received sources may be invalid
+    QXmppEncryptedFileSharingProvider provider(nullptr, nullptr);
+    bool failed = false;
+    auto buffer = std::make_unique<QBuffer>();
+    buffer->open(QIODevice::WriteOnly);
+    provider.downloadFile(std::any(QXmppEncryptedFileSource()), std::move(buffer), [](quint64, quint64) {}, [&](QXmppFileSharingProvider::DownloadResult &&result) { failed = std::holds_alternative<QXmppError>(result); });
+    QVERIFY(failed);
+
+    // too short keys and IVs are not read beyond their end
+    QVERIFY(process(data, Aes256CbcPkcs7, Encode, key, "short").isEmpty());
+    QVERIFY(process(data, Aes256CbcPkcs7, Encode, "short", iv).isEmpty());
+    for (auto cipher : { Aes128GcmNoPad, Aes256GcmNoPad, Aes256CbcPkcs7 }) {
+        for (const auto &[shortKey, shortIv] : { std::pair { QByteArray("short"), iv }, std::pair { key, QByteArray() } }) {
+            QByteArray output;
+            auto buffer = std::make_unique<QBuffer>(&output);
+            buffer->open(QIODevice::WriteOnly);
+            DecryptionDevice device(std::move(buffer), cipher, shortKey, shortIv);
+            device.write(data);
+            QVERIFY(device.finish() != DecryptionDevice::Success);
+            QVERIFY(output.isEmpty());
+        }
+    }
 }
 
 void tst_QXmppFileEncryption::deviceEncrypt()
