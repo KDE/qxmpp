@@ -8,8 +8,12 @@
 #include "QXmppE2eeExtension.h"
 #include "QXmppE2eeProvider.h"
 #include "QXmppFallback.h"
+#include "QXmppFileShare.h"
 #include "QXmppHooks_p.h"
 #include "QXmppJid_p.h"
+#include "QXmppJingleData.h"
+#include "QXmppMessageReaction.h"
+#include "QXmppMessageRetraction.h"
 #include "QXmppMessages.h"
 #include "QXmppOutgoingMessages_p.h"
 #include "QXmppPacket_p.h"
@@ -40,6 +44,27 @@ void setReflectionIds(QXmppMessage &message)
     if (message.id().isEmpty()) {
         message.setId(message.originId());
     }
+}
+
+// Whether the message only contains information whose order relative to messages with content does
+// not matter, so it does not wait for a message being prepared.
+static bool mayOvertake(const QXmppMessage &message)
+{
+    const bool isNotification = message.state() != QXmppMessage::None ||
+        !message.receiptId().isEmpty() ||
+        message.marker() != QXmppMessage::NoMarker ||
+        message.jingleMessageInitiationElement() ||
+        message.callInviteElement();
+    const bool hasContent = !message.body().isEmpty() ||
+        message.hasSubject() ||
+        !message.sharedFiles().isEmpty() ||
+        !message.fileSourcesAttachments().isEmpty() ||
+        !message.replaceId().isEmpty() ||
+        message.reaction() ||
+        message.retraction() ||
+        !message.extensions().isEmpty() ||
+        !message.publicExtensions().isEmpty();
+    return isNotification && !hasContent;
 }
 
 // The message for the recipients of an encryption protecting only the body.
@@ -174,12 +199,33 @@ bool OutgoingMessages::isPipelineStanza(const QXmppStanza &stanza)
 QXmppTask<Result<Sent>> OutgoingMessages::send(QXmppMessage &&message, QXmppSendStanzaParams params, Mode mode, QString encryption)
 {
     const auto conversationJid = jidBare(message.to());
-    auto &queue = m_queues[conversationJid];
-    queue.push_back(Pending { std::move(message), std::move(params), mode, std::move(encryption), {} });
-    auto task = queue.back().result.task();
-    if (queue.size() == 1) {
-        processFront(conversationJid);
-    }
+    const auto overtake = mayOvertake(message);
+    auto &messages = m_queues[conversationJid].messages;
+    messages.push_back(Pending { std::move(message), std::move(params), mode, std::move(encryption), {}, overtake });
+    auto task = messages.back().result.task();
+    processNext(conversationJid);
+    return task;
+}
+
+QXmppTask<Result<Sent>> OutgoingMessages::sendDeferred(const QString &to, QXmppTask<Result<DeferredMessage>> message)
+{
+    const auto conversationJid = jidBare(to);
+    auto &messages = m_queues[conversationJid].messages;
+    messages.push_back(Pending { .mode = Mode::Default, .isWaiting = true });
+    // stays valid: it is not processed and removed before isWaiting has been reset
+    auto &pending = messages.back();
+    auto task = pending.result.task();
+    message.then(m_client, [this, conversationJid, &pending](Result<DeferredMessage> &&result) {
+        pending.isWaiting = false;
+        if (auto *error = std::get_if<QXmppError>(&result)) {
+            pending.error = std::move(*error);
+        } else {
+            auto &message = std::get<DeferredMessage>(result);
+            pending.message = std::move(message.message);
+            pending.params = std::move(message.params);
+        }
+        processNext(conversationJid);
+    });
     return task;
 }
 
@@ -193,12 +239,37 @@ QXmppTask<SendResult> OutgoingMessages::sendCompat(QXmppMessage &&message, QXmpp
     });
 }
 
+// Processes the next message of a conversation unless one is being processed already.
+void OutgoingMessages::processNext(const QString &conversationJid)
+{
+    auto itr = m_queues.find(conversationJid);
+    if (itr == m_queues.end() || itr->second.isProcessing) {
+        return;
+    }
+    auto &[messages, isProcessing] = itr->second;
+
+    // Messages created later only block the messages whose order matters.
+    const bool blocked = !messages.empty() && messages.front().isWaiting;
+    auto next = blocked ? std::ranges::find_if(messages, &Pending::mayOvertake) : messages.begin();
+    if (next == messages.end()) {
+        return;
+    }
+    messages.splice(messages.begin(), messages, next);
+    isProcessing = true;
+    processFront(conversationJid);
+}
+
 // Processes the first message of a conversation. The next message is processed after it has been
 // written to the stream, so the order is kept across asynchronous steps.
 QXmppTask<void> OutgoingMessages::processFront(QString conversationJid)
 {
     // stays valid: only the front is removed from the queue, by this function
-    auto &pending = m_queues.at(conversationJid).front();
+    auto &pending = m_queues.at(conversationJid).messages.front();
+
+    if (pending.error) {
+        finishFront(conversationJid, QXmppError(*pending.error));
+        co_return;
+    }
 
     // Messages already containing encrypted elements (e.g. a key exchange created by a provider)
     // are sent as they are.
@@ -338,16 +409,17 @@ QXmppTask<void> OutgoingMessages::processFront(QString conversationJid)
 void OutgoingMessages::finishFront(const QString &conversationJid, QXmppTask<SendResult> &&sendTask, std::shared_ptr<OutgoingMessage> message)
 {
     auto queue = m_queues.find(conversationJid);
-    auto delivery = std::make_shared<Delivery>(std::move(message), std::move(queue->second.front().result));
-    queue->second.pop_front();
+    auto delivery = std::make_shared<Delivery>(std::move(message), std::move(queue->second.messages.front().result));
+    queue->second.messages.pop_front();
+    queue->second.isProcessing = false;
 
     // The message has been written, the next one can be processed. The confirmation of the
     // delivery does not block it. This is done before reporting the result, which may send
     // further messages.
-    if (queue->second.empty()) {
+    if (queue->second.messages.empty()) {
         m_queues.erase(queue);
     } else {
-        processFront(conversationJid);
+        processNext(conversationJid);
     }
 
     confirmDelivery(std::move(delivery), std::move(sendTask));
