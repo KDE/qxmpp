@@ -228,6 +228,7 @@ Handlers are added by:
 Run by:
 \list
 \li QXmppClient
+\li QXmppFileSharingManager
 \endlist
 
 //! [QXmpp::Messages::SelectEncryption]
@@ -425,6 +426,16 @@ Adds handlers to the hooks:
 \endlist
 
 //! [QXmppExternalServiceDiscoveryManager]
+
+//! [QXmppFileSharingManager]
+\section1 Hooks
+
+Runs the hooks:
+\list
+\li QXmpp::Messages::SelectEncryption
+\endlist
+
+//! [QXmppFileSharingManager]
 
 //! [QXmppJingleMessageInitiationManager]
 \section1 Hooks

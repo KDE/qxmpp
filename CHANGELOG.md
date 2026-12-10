@@ -114,6 +114,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - MucManagerV2: Use the password set via `QXmppMucRoomV2::setRoomConfig()` or received while watching the room configuration for rejoining the room, it was only the one of `joinRoom()` (@lnj, !876)
  - MucManagerV2: Ignore mediated invitations not sent by a room, invitation declines and voice requests sent by occupants instead of the room, and room destructions and anonymity changes (status codes 172 and 173) sent by other occupants, they could fake them (@lnj, !876)
  - DOAP: Bump XEP-0045 (Multi-User Chat) to 1.35.6 (@lnj, !876)
+ - FileSharingManager: Add `sendFiles()` to upload files and send them in a message, with fallbacks for clients without stateless file sharing (see `setFallbacksEnabled()`); `SendMode::AttachSources` sends the message before the files have been uploaded and attaches their sources afterwards, `attachFiles()` continues that after a restart; `QXmpp::FileSharing::Sending` reports the progress and the result of each upload via `QBindable` (@lnj, !875)
  - Add `QXmpp::Messages::Context::isContentEncrypted()` (@lnj, !875)
 
 Breaking changes:

@@ -7,27 +7,45 @@
 
 #include "QXmppBitsOfBinaryContentId.h"
 #include "QXmppBitsOfBinaryData.h"
+#include "QXmppClient.h"
+#include "QXmppClient_p.h"
+#include "QXmppConstants_p.h"
+#include "QXmppEncryptedFileSource.h"
+#include "QXmppFallback.h"
 #include "QXmppFileMetadata.h"
 #include "QXmppFileShare.h"
 #include "QXmppHashing_p.h"
+#include "QXmppHttpFileSource.h"
+#include "QXmppJid.h"
+#include "QXmppOutOfBandUrl.h"
+#include "QXmppOutgoingMessages_p.h"
+#include "QXmppSendResult.h"
 #include "QXmppThumbnail.h"
+#include "QXmppUtils.h"
 #include "QXmppUtils_p.h"
 
 #include "Algorithms.h"
 #include "Async.h"
 #include "StringLiterals.h"
 
+#include <algorithm>
 #include <any>
+#include <chrono>
+#include <functional>
 #include <unordered_map>
 #include <utility>
 
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QFutureInterface>
+#include <QFutureWatcher>
 #include <QMimeDatabase>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QTimer>
 
+using namespace std::chrono_literals;
 using namespace QXmpp;
 using namespace QXmpp::Private;
 
@@ -35,6 +53,20 @@ using MetadataGenerator = QXmppFileSharingManager::MetadataGenerator;
 using MetadataGeneratorResult = QXmppFileSharingManager::MetadataGeneratorResult;
 
 // The manager generates a hash with each hash algorithm
+// Calls the handler with the result of the future, unless it has been cancelled.
+template<typename T, typename Handler>
+static void awaitResult(const QFuture<T> &future, QObject *context, Handler handler)
+{
+    auto *watcher = new QFutureWatcher<T>(context);
+    QObject::connect(watcher, &QFutureWatcherBase::finished, context, [watcher, handler = std::move(handler)]() mutable {
+        watcher->deleteLater();
+        if (!watcher->isCanceled() && watcher->future().resultCount() > 0) {
+            handler(watcher->result());
+        }
+    });
+    watcher->setFuture(future);
+}
+
 static std::vector<HashAlgorithm> hashAlgorithms()
 {
     return { HashAlgorithm::Sha256, HashAlgorithm::Blake2b_256 };
@@ -55,6 +87,12 @@ public:
     bool finished = false;
     bool cancelled = false;
     bool success = false;
+    // the file has been uploaded, the metadata may still be generated
+    bool uploaded = false;
+    // the metadata including the hashes has been generated, the file may still be uploaded
+    bool metadataReady = false;
+    // called once the metadata is ready
+    std::vector<std::function<void()>> metadataHandlers;
 };
 
 /*!
@@ -305,9 +343,434 @@ void QXmppFileDownload::reportFinished(Result result)
     Q_EMIT finished();
 }
 
+struct FileSharing::SendingFile::Data {
+    QProperty<quint64> bytesTransferred { 0 };
+    QProperty<quint64> bytesTotal { 0 };
+    QProperty<std::optional<QXmppFileUpload::FileResult>> uploaded;
+    QProperty<State> state { State::Uploading };
+    std::optional<QXmppError> error;
+    // input
+    QString filePath;
+    std::optional<QString> description;
+    // referenced by the message attaching the sources
+    QString id;
+    // set while uploading and afterwards
+    std::shared_ptr<QXmppFileUpload> upload;
+
+    void finish(State value, std::optional<QXmppError> &&newError = {})
+    {
+        if (state.value() != State::Uploading && state.value() != State::Uploaded) {
+            return;
+        }
+        error = std::move(newError);
+        state = value;
+    }
+};
+
+struct FileSharing::Sending::Data {
+    QProperty<State> state { State::Uploading };
+    QList<SendingFile> files;
+    std::optional<Result> result;
+    QList<QXmppPromise<Result>> waiting;
+    std::optional<QXmpp::Result<Messages::Sent>> messageResult;
+    std::vector<QXmppPromise<QXmpp::Result<Messages::Sent>>> messageWaiting;
+    bool cancelled = false;
+
+    void finishMessage(QXmpp::Result<Messages::Sent> &&value)
+    {
+        if (messageResult) {
+            return;
+        }
+        messageResult = std::move(value);
+        for (auto &promise : std::exchange(messageWaiting, {})) {
+            promise.finish(QXmpp::Result<Messages::Sent>(*messageResult));
+        }
+    }
+
+    void finish(Result &&value)
+    {
+        if (result) {
+            return;
+        }
+        if (!messageResult) {
+            finishMessage(std::visit(
+                overloaded {
+                    [](const Sent &) -> QXmpp::Result<Messages::Sent> { return QXmppError { u"No message has been sent"_s, {} }; },
+                    [](const Cancelled &) -> QXmpp::Result<Messages::Sent> { return QXmppError { u"Sending has been cancelled"_s, SendError::Cancelled }; },
+                    [](const QXmppError &error) -> QXmpp::Result<Messages::Sent> { return error; },
+                },
+                value));
+        }
+        result = std::move(value);
+        for (const auto &file : std::as_const(files)) {
+            std::visit(
+                overloaded {
+                    // all files have been finished before
+                    [](const Sent &) {},
+                    [&](const Cancelled &) { file.d->finish(SendingFile::State::Cancelled); },
+                    [&](const QXmppError &error) { file.d->finish(SendingFile::State::Failed, QXmppError(error)); },
+                },
+                *result);
+        }
+        auto waitingPromises = std::exchange(waiting, {});
+        for (auto &promise : waitingPromises) {
+            promise.finish(Result(*result));
+        }
+        state = std::visit(
+            overloaded {
+                [](const Sent &) { return State::Sent; },
+                [](const Cancelled &) { return State::Cancelled; },
+                [](const QXmppError &) { return State::Failed; },
+            },
+            *result);
+    }
+};
+
+/*!
+    \namespace QXmpp::FileSharing
+    \inmodule QXmpp
+
+    Types of \xep{0447}{Stateless file sharing}, see QXmppFileSharingManager.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \enum QXmpp::FileSharing::SendMode
+
+    How QXmppFileSharingManager::sendFiles() sends files.
+
+    \value UploadFirst The files are uploaded before the message is sent. The message contains
+    their sources.
+    \value AttachSources The message is sent once the metadata of the files has been generated,
+    without waiting for uploads taking longer than a moment. The sources of each file that has not
+    been uploaded until then are attached to it in an additional message once it has been uploaded (\xep{0447}{Stateless file sharing}). Messages sent to the
+    same chat afterwards are sent after the message, even if the files are still being uploaded.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \struct QXmpp::FileSharing::FileToSend
+    \inmodule QXmpp
+
+    \brief A file passed to QXmppFileSharingManager::sendFiles().
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \variable QXmpp::FileSharing::FileToSend::file
+
+    The path of the file to upload or the result of an earlier upload, see
+    QXmpp::FileSharing::SendingFile::uploaded().
+*/
+
+/*!
+    \variable QXmpp::FileSharing::FileToSend::description
+
+    The description of the file (e.g. a caption), only used for uploading it.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::FileToSend::id
+
+    The ID of the file referenced by the message attaching its sources. If empty, the ID of an
+    earlier upload is used or one is generated.
+
+    QXmppFileSharingManager::attachFiles() needs the ID of the file in the message sent before.
+*/
+
+/*!
+    \class QXmpp::FileSharing::Sending
+    \inmodule QXmpp
+
+    \brief Uploads files and sends them in a message, see QXmppFileSharingManager::sendFiles().
+
+    Cheap to copy, all copies share the same state. The files are uploaded and sent also if no
+    copy is left.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \enum QXmpp::FileSharing::Sending::State
+
+    \value Uploading The files are being uploaded. With SendMode::AttachSources, the message may
+    have been sent already, see messageResult().
+    \value Sending The messages are being sent.
+    \value Sent The message has been sent, see result().
+    \value Cancelled Sending has been cancelled.
+    \value Failed Uploading or sending failed, see result().
+*/
+
+/*!
+    \class QXmpp::FileSharing::SendingFile
+    \inmodule QXmpp
+
+    \brief Progress of a file uploaded by QXmpp::FileSharing::Sending.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \enum QXmpp::FileSharing::SendingFile::State
+
+    \value Uploading The file is being uploaded.
+    \value Uploaded The file has been uploaded, its sources have not been sent yet.
+    \value Sent The sources of the file have been sent.
+    \value Cancelled Sending has been cancelled before the sources have been sent.
+    \value Failed Uploading the file or sending its sources failed, see error().
+
+    A file that has been uploaded but not sent has a value in uploaded(), also if sending it has
+    been cancelled or failed. It can be sent again without uploading it.
+*/
+
+/*!
+    \struct QXmpp::FileSharing::Sent
+    \inmodule QXmpp
+
+    \brief Result of the messages sent by QXmpp::FileSharing::Sending.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \variable QXmpp::FileSharing::Sent::message
+
+    The message containing the files, empty for QXmppFileSharingManager::attachFiles().
+*/
+
+/*!
+    \variable QXmpp::FileSharing::Sent::attachments
+
+    Results of the additional messages with the sources of the files, one per file in the order
+    of the files. A file without such a message has no result.
+
+    With SendMode::AttachSources and QXmppFileSharingManager::attachFiles(), it contains the
+    error of a file that could not be uploaded after the message had been sent.
+*/
+
+/*!
+    \typedef QXmpp::FileSharing::Sending::Result
+
+    Contains QXmpp::FileSharing::Sent, QXmpp::Cancelled or QXmppError.
+*/
+
+FileSharing::SendingFile::SendingFile()
+    : d(std::make_shared<Data>())
+{
+}
+
+/*! Returns the state of the file. */
+QBindable<FileSharing::SendingFile::State> FileSharing::SendingFile::state() const
+{
+    return &d->state;
+}
+
+/*! Returns why the file could not be uploaded or sent, if its state is State::Failed. */
+std::optional<QXmppError> FileSharing::SendingFile::error() const
+{
+    return d->error;
+}
+
+/*! Returns the number of bytes that have been uploaded. */
+QBindable<quint64> FileSharing::SendingFile::bytesTransferred() const
+{
+    return &d->bytesTransferred;
+}
+
+/*!
+    Returns the number of bytes to be uploaded.
+
+    It may change while uploading, e.g. because of the encryption of the file.
+*/
+QBindable<quint64> FileSharing::SendingFile::bytesTotal() const
+{
+    return &d->bytesTotal;
+}
+
+/*!
+    Returns the result of the upload, set once the file has been uploaded.
+
+    Applications can store it and pass it to QXmppFileSharingManager::sendFiles() for sending
+    the file again without uploading it again, e.g. after the message could not be sent. The
+    file share contains the ID referenced by additional messages with sources of the file.
+*/
+QBindable<std::optional<QXmppFileUpload::FileResult>> FileSharing::SendingFile::uploaded() const
+{
+    return &d->uploaded;
+}
+
+FileSharing::Sending::Sending()
+    : d(std::make_shared<Data>())
+{
+}
+
+/*! Returns the state of sending. */
+QBindable<FileSharing::Sending::State> FileSharing::Sending::state() const
+{
+    return &d->state;
+}
+
+/*! Returns the files in the order they have been passed to QXmppFileSharingManager::sendFiles(). */
+QList<FileSharing::SendingFile> FileSharing::Sending::files() const
+{
+    return d->files;
+}
+
+/*!
+    Cancels the uploads, the messages are not sent then.
+
+    With SendMode::AttachSources, the message may have been sent already, only the sources of the
+    files uploaded until then have been attached then. Has no effect once the messages are being
+    sent.
+*/
+void FileSharing::Sending::cancel()
+{
+    if (d->result || d->state.value() != State::Uploading) {
+        return;
+    }
+    d->cancelled = true;
+    for (const auto &file : std::as_const(d->files)) {
+        if (file.d->upload && !file.d->upload->isFinished()) {
+            file.d->upload->cancel();
+        }
+    }
+}
+
+/*!
+    Returns the result of sending the message containing the files.
+
+    With SendMode::AttachSources, it is reported while the files are still being uploaded.
+    QXmppFileSharingManager::attachFiles() sends no such message and reports an error.
+*/
+QXmppTask<QXmpp::Result<Messages::Sent>> FileSharing::Sending::messageResult() const
+{
+    if (d->messageResult) {
+        return makeReadyTask(QXmpp::Result<Messages::Sent>(*d->messageResult));
+    }
+    QXmppPromise<QXmpp::Result<Messages::Sent>> promise;
+    auto task = promise.task();
+    d->messageWaiting.push_back(std::move(promise));
+    return task;
+}
+
+/*!
+    Returns the result after the files have been uploaded and the messages have been sent.
+
+    The result is reported after the delivery of the message containing the files and of the
+    additional messages has been confirmed, see QXmppClient::sendMessage().
+*/
+QXmppTask<FileSharing::Sending::Result> FileSharing::Sending::result() const
+{
+    if (d->result) {
+        return makeReadyTask(Result(*d->result));
+    }
+    QXmppPromise<Result> promise;
+    d->waiting.append(promise);
+    return promise.task();
+}
+
+// The URL of a file for clients not supporting stateless file sharing. Encrypted files can not be
+// downloaded via their URL.
+static std::optional<QUrl> fallbackUrl(const QXmppFileShare &fileShare)
+{
+    if (!fileShare.httpSources().isEmpty()) {
+        return fileShare.httpSources().constFirst().url();
+    }
+    return {};
+}
+
+// Sets the body to the URL of a file and adds Out of Band Data (XEP-0066) for clients not supporting
+// stateless file sharing.
+static void setFallbackBody(QXmppMessage &message, const QUrl &url, const std::optional<QString> &description)
+{
+    message.setBody(url.toString());
+
+    QXmppOutOfBandUrl outOfBandUrl;
+    outOfBandUrl.setUrl(url.toString());
+    outOfBandUrl.setDescription(description);
+    message.setOutOfBandUrls({ outOfBandUrl });
+
+    auto markers = message.fallbackMarkers();
+    markers.append(QXmppFallback(ns_sfs.toString(), { QXmppFallback::Reference { QXmppFallback::Body, {} } }));
+    message.setFallbackMarkers(markers);
+}
+
+// Adds files with the data of their thumbnails to a message.
+static void addFiles(QXmppMessage &message, const QList<QXmppFileShare> &fileShares, const QXmppBitsOfBinaryDataList &dataBlobs)
+{
+    message.setSharedFiles(fileShares);
+    message.setBitsOfBinaryData(message.bitsOfBinaryData() + dataBlobs);
+    // stored by the server (XEP-0334) without a body
+    if (message.body().isEmpty()) {
+        message.addHint(QXmppMessage::Store);
+    }
+}
+
+// Creates a message attaching the sources of a file to the message containing it (XEP-0447), with
+// a fallback for clients not supporting stateless file sharing if the file has a URL.
+static QXmppMessage createAttachment(const QXmppMessage &message, const QXmppFileShare &fileShare, bool fallbacksEnabled)
+{
+    QXmppFileSourcesAttachment sources;
+    sources.setId(fileShare.id());
+    sources.setHttpSources(fileShare.httpSources());
+    sources.setEncryptedSources(fileShare.encryptedSources());
+
+    QXmppMessage attachment;
+    attachment.setTo(message.to());
+    attachment.setType(message.type());
+    setReflectionIds(attachment);
+    attachment.setAttachId(message.id());
+    attachment.setFileSourcesAttachments({ sources });
+    if (const auto url = fallbacksEnabled ? fallbackUrl(fileShare) : std::nullopt) {
+        setFallbackBody(attachment, *url, fileShare.metadata().description());
+    } else {
+        attachment.addHint(QXmppMessage::Store);
+    }
+    return attachment;
+}
+
+// Checks that the keys of encrypted files are not sent in the clear and that files are not
+// uploaded unencrypted for an encrypted message.
+static std::optional<QXmppError> checkEncryption(const QXmppFileShare &fileShare, bool encrypted)
+{
+    if (!encrypted && !fileShare.encryptedSources().isEmpty()) {
+        return QXmppError { u"The file has been uploaded encrypted, but the message is not encrypted"_s, SendError::EncryptionError };
+    }
+    if (encrypted && !fileShare.httpSources().isEmpty()) {
+        return QXmppError { u"The file has been uploaded unencrypted, but the message is encrypted"_s, SendError::EncryptionError };
+    }
+    return {};
+}
+
+namespace {
+
+// Wakes up the coroutine sending files once something has changed.
+struct SendingEvents {
+    QXmppPromise<void> promise;
+    bool waiting = false;
+    // ShortUploadDuration is over
+    bool shortUploadTimeout = false;
+
+    void notify()
+    {
+        if (waiting) {
+            waiting = false;
+            std::exchange(promise, {}).finish();
+        }
+    }
+};
+
+}  // namespace
+
 class QXmppFileSharingManagerPrivate
 {
 public:
+    bool fallbacksEnabled = true;
+    // files being sent
+    std::vector<std::weak_ptr<SendingEvents>> sendings;
     MetadataGenerator metadataGenerator = [](std::unique_ptr<QIODevice>) -> QFuture<std::shared_ptr<MetadataGeneratorResult>> {
         return makeReadyFuture(std::make_shared<MetadataGeneratorResult>());
     };
@@ -342,6 +805,28 @@ public:
 
     The file sharing manager allows to easily send and retrieve files in a chat.
 
+    \section1 Sending files
+
+    sendFiles() uploads files and sends them in a message (\xep{0447}{Stateless file sharing}).
+    For clients without stateless file sharing, the message contains the URL of a single file as
+    body. If it contains several files or a text, each file is sent in an additional message with
+    its sources attached to the message (QXmppMessage::setFileSourcesAttachments()) and the URL as
+    body. Encrypted files have no URL that such clients could use. setFallbacksEnabled() disables
+    the fallbacks.
+
+    With QXmpp::FileSharing::SendMode::AttachSources, the message is sent before the files have
+    been uploaded, so it keeps its place among the other messages of the chat. The sources of the
+    files are attached afterwards.
+
+    \code
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Holidays"_s),
+                                      { { u"/home/me/beach.jpg"_s }, { u"/home/me/sunset.jpg"_s } });
+    m_progressNotifier = sending.files().constFirst().bytesTransferred().addNotifier([] { ... });
+    sending.result().then(this, [](QXmpp::FileSharing::Sending::Result &&result) { ... });
+    \endcode
+
+    \include hook-usage.qdocinc QXmppFileSharingManager
+
     \since QXmpp 1.5
 */
 
@@ -350,7 +835,15 @@ QXmppFileSharingManager::QXmppFileSharingManager()
 {
 }
 
-QXmppFileSharingManager::~QXmppFileSharingManager() = default;
+QXmppFileSharingManager::~QXmppFileSharingManager()
+{
+    // A waiting coroutine owns the promise it is waiting for, so it must be destroyed explicitly.
+    for (const auto &sending : std::exchange(d->sendings, {})) {
+        if (auto events = sending.lock()) {
+            auto promise = std::exchange(events->promise, {});
+        }
+    }
+}
 
 /*!
     \typedef QXmppFileSharingManager::MetadataGenerator
@@ -359,6 +852,33 @@ QXmppFileSharingManager::~QXmppFileSharingManager() = default;
 
     \a generator.
 */
+
+/*!
+    Returns whether fallbacks are sent for clients without stateless file sharing.
+
+    \since QXmpp 1.18
+*/
+bool QXmppFileSharingManager::fallbacksEnabled() const
+{
+    return d->fallbacksEnabled;
+}
+
+/*!
+    Sets whether fallbacks are sent for clients without stateless file sharing to \a enabled, by
+    default \c true.
+
+    If disabled, clients without stateless file sharing do not receive any files. Additional
+    messages are only sent by sendFiles() for attaching the sources of files uploaded after sending
+    the message.
+
+    Files already being sent via sendFiles() are not affected.
+
+    \since QXmpp 1.18
+*/
+void QXmppFileSharingManager::setFallbacksEnabled(bool enabled)
+{
+    d->fallbacksEnabled = enabled;
+}
 
 /*!
     \brief Register a function that is called when metadata needs to be gererated for a file.
@@ -422,57 +942,19 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
         upload->d->bytesTotal = total;
         Q_EMIT upload->progressChanged();
     };
-    auto onFinished = [this, upload](QXmppFileSharingProvider::UploadResult uploadResult) {
+    auto onFinished = [upload](QXmppFileSharingProvider::UploadResult uploadResult) {
         // free memory
         upload->d->providerUpload.reset();
+        if (upload->d->finished) {
+            return;
+        }
         if (std::holds_alternative<std::any>(uploadResult)) {
             upload->d->source = std::get<std::any>(std::move(uploadResult));
-            await(upload->d->metadataFuture, this, [this, upload](auto &&result) mutable {
-                if (result->dimensions) {
-                    upload->d->metadata.setWidth(result->dimensions->width());
-                    upload->d->metadata.setHeight(result->dimensions->height());
-                }
-                if (result->length) {
-                    upload->d->metadata.setLength(*result->length);
-                }
-
-                if (!result->thumbnails.empty()) {
-                    QList<QXmppThumbnail> thumbnails;
-                    thumbnails.reserve(result->thumbnails.size());
-                    upload->d->dataBlobs.reserve(result->thumbnails.size());
-
-                    for (const auto &metadataThumb : result->thumbnails) {
-                        auto bobData = QXmppBitsOfBinaryData::fromByteArray(metadataThumb.data);
-                        bobData.setContentType(metadataThumb.mimeType);
-
-                        QXmppThumbnail thumbnail;
-                        thumbnail.setHeight(metadataThumb.height);
-                        thumbnail.setWidth(metadataThumb.width);
-                        thumbnail.setMediaType(metadataThumb.mimeType);
-                        thumbnail.setUri(bobData.cid().toCidUrl());
-
-                        thumbnails.append(std::move(thumbnail));
-                        upload->d->dataBlobs.append(std::move(bobData));
-                    }
-                    upload->d->metadata.setThumbnails(thumbnails);
-                }
-
-                await(upload->d->hashesFuture, this, [upload](auto hashResult) mutable {
-                    auto &hashValue = hashResult->result;
-                    if (std::holds_alternative<std::vector<QXmppHash>>(hashValue)) {
-                        auto hashes = transform<QList<QXmppHash>>(std::get<std::vector<QXmppHash>>(std::move(hashValue)), [](auto &&hash) {
-                            return hash;
-                        });
-                        upload->d->metadata.setHashes(hashes);
-                        upload->d->success = true;
-                    } else if (std::holds_alternative<Cancelled>(hashValue)) {
-                        upload->d->cancelled = true;
-                    } else if (std::holds_alternative<QXmppError>(hashValue)) {
-                        upload->d->error = std::get<QXmppError>(std::move(hashValue));
-                    }
-                    upload->reportFinished();
-                });
-            });
+            upload->d->uploaded = true;
+            if (upload->d->metadataReady) {
+                upload->d->success = true;
+                upload->reportFinished();
+            }
         } else if (std::holds_alternative<Cancelled>(uploadResult)) {
             upload->d->cancelled = true;
             upload->reportFinished();
@@ -481,6 +963,70 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
             upload->reportFinished();
         }
     };
+
+    // The metadata is generated independently of the upload, so it can be sent before the file
+    // has been uploaded.
+    awaitResult(upload->d->metadataFuture, this, [this, upload](std::shared_ptr<MetadataGeneratorResult> result) {
+        if (upload->d->finished) {
+            return;
+        }
+        if (result->dimensions) {
+            upload->d->metadata.setWidth(result->dimensions->width());
+            upload->d->metadata.setHeight(result->dimensions->height());
+        }
+        if (result->length) {
+            upload->d->metadata.setLength(*result->length);
+        }
+
+        if (!result->thumbnails.empty()) {
+            QList<QXmppThumbnail> thumbnails;
+            thumbnails.reserve(result->thumbnails.size());
+            upload->d->dataBlobs.reserve(result->thumbnails.size());
+
+            for (const auto &metadataThumb : result->thumbnails) {
+                auto bobData = QXmppBitsOfBinaryData::fromByteArray(metadataThumb.data);
+                bobData.setContentType(metadataThumb.mimeType);
+
+                QXmppThumbnail thumbnail;
+                thumbnail.setHeight(metadataThumb.height);
+                thumbnail.setWidth(metadataThumb.width);
+                thumbnail.setMediaType(metadataThumb.mimeType);
+                thumbnail.setUri(bobData.cid().toCidUrl());
+
+                thumbnails.append(std::move(thumbnail));
+                upload->d->dataBlobs.append(std::move(bobData));
+            }
+            upload->d->metadata.setThumbnails(thumbnails);
+        }
+
+        awaitResult(upload->d->hashesFuture, this, [upload](HashingResultPtr hashResult) {
+            if (upload->d->finished) {
+                return;
+            }
+            auto &hashValue = hashResult->result;
+            if (auto *hashes = std::get_if<std::vector<QXmppHash>>(&hashValue)) {
+                upload->d->metadata.setHashes(transform<QList<QXmppHash>>(std::move(*hashes), [](auto &&hash) { return hash; }));
+                upload->d->metadataReady = true;
+                for (auto &handler : std::exchange(upload->d->metadataHandlers, {})) {
+                    handler();
+                }
+                if (upload->d->uploaded) {
+                    upload->d->success = true;
+                    upload->reportFinished();
+                }
+                return;
+            }
+            if (std::holds_alternative<Cancelled>(hashValue)) {
+                upload->d->cancelled = true;
+            } else if (auto *error = std::get_if<QXmppError>(&hashValue)) {
+                upload->d->error = std::move(*error);
+            }
+            if (auto providerUpload = upload->d->providerUpload) {
+                providerUpload->cancel();
+            }
+            upload->reportFinished();
+        });
+    });
 
     upload->d->providerUpload = provider->uploadFile(std::move(uploadIoDevice), upload->d->metadata, std::move(onProgress), std::move(onFinished));
     return upload;
@@ -580,6 +1126,465 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
     });
 
     return download;
+}
+
+/*!
+    Uploads \a files and sends them in \a message, see \l {Sending files}.
+
+    The message is sent with QXmppClient::sendMessage(), its body is a text for the files, e.g.
+    a caption. The end-to-end encryption is selected via QXmpp::Messages::SelectEncryption
+    before uploading, unless \a params force one (QXmppSendStanzaParams::setForcedEncryption()).
+    With an encryption, the files are uploaded via the provider registered for
+    QXmppEncryptedFileSource, otherwise via the one for QXmppHttpFileSource. The messages are sent
+    with the selected encryption, even if the selection has changed in the meantime.
+
+    With \a mode QXmpp::FileSharing::SendMode::UploadFirst, the message is sent after all files
+    have been uploaded. With QXmpp::FileSharing::SendMode::AttachSources, it is sent before and the
+    sources of the files are attached to it once they have been uploaded. If the application is
+    closed in the meantime, attachFiles() uploads the remaining files and attaches their sources.
+
+    Files of an earlier upload must match the encryption: encrypted files are not sent
+    unencrypted and unencrypted files are not sent encrypted.
+
+    \since QXmpp 1.18
+*/
+FileSharing::Sending QXmppFileSharingManager::sendFiles(QXmppMessage &&message, QList<FileSharing::FileToSend> files, QXmppSendStanzaParams params, FileSharing::SendMode mode)
+{
+    return startSending(std::move(message), std::move(files), std::move(params), mode, false);
+}
+
+/*!
+    Uploads \a files and attaches their sources to \a message, which has already been sent with
+    the files, e.g. via sendFiles() with QXmpp::FileSharing::SendMode::AttachSources before the
+    application was closed.
+
+    The recipient, the type and the ID of \a message are used. The IDs of the files
+    (QXmpp::FileSharing::FileToSend::id) must be the ones in \a message. \a params should force
+    the encryption of \a message (QXmppSendStanzaParams::setForcedEncryption()), otherwise it is
+    selected again via QXmpp::Messages::SelectEncryption.
+
+    \since QXmpp 1.18
+*/
+FileSharing::Sending QXmppFileSharingManager::attachFiles(const QXmppMessage &message, QList<FileSharing::FileToSend> files, QXmppSendStanzaParams params)
+{
+    QXmppMessage reference;
+    reference.setTo(message.to());
+    reference.setType(message.type());
+    reference.setId(message.id());
+    return startSending(std::move(reference), std::move(files), std::move(params), FileSharing::SendMode::AttachSources, true);
+}
+
+FileSharing::Sending QXmppFileSharingManager::startSending(QXmppMessage &&message, QList<FileSharing::FileToSend> &&files, QXmppSendStanzaParams &&params, FileSharing::SendMode mode, bool messageSent)
+{
+    FileSharing::Sending sending;
+    for (auto &file : files) {
+        FileSharing::SendingFile sendingFile;
+        auto &data = *sendingFile.d;
+        data.id = std::move(file.id);
+        if (auto *uploaded = std::get_if<QXmppFileUpload::FileResult>(&file.file)) {
+            if (data.id.isEmpty()) {
+                data.id = uploaded->fileShare.id();
+            }
+        } else {
+            data.filePath = std::get<QString>(file.file);
+            data.description = std::move(file.description);
+            data.bytesTotal = quint64(std::max<qint64>(QFileInfo(data.filePath).size(), 0));
+        }
+        // the ID in a message sent before can not be generated
+        if (data.id.isEmpty() && !messageSent) {
+            data.id = QXmppUtils::generateStanzaUuid();
+        }
+        if (auto *uploaded = std::get_if<QXmppFileUpload::FileResult>(&file.file)) {
+            uploaded->fileShare.setId(data.id);
+            data.uploaded = std::move(*uploaded);
+            data.state = FileSharing::SendingFile::State::Uploaded;
+        }
+        sending.d->files.append(std::move(sendingFile));
+    }
+    // runs until something is awaited, so the place in the queue is reserved before returning
+    sendFilesTask(sending.d, std::move(message), std::move(params), mode, messageSent);
+    return sending;
+}
+
+namespace {
+
+// Files uploaded within this time are sent with their sources in the message.
+constexpr auto ShortUploadDuration = 2s;
+// The duration of the uploads is estimated after having measured their progress for this time.
+constexpr auto MeasuringDuration = 250ms;
+
+// The message reserving a place in the queue of outgoing messages. It is finished in any case, the
+// queue would be blocked otherwise.
+struct ReservedMessage {
+    QXmppPromise<Result<OutgoingMessages::DeferredMessage>> promise;
+    bool finished = false;
+
+    void finish(Result<OutgoingMessages::DeferredMessage> &&result)
+    {
+        if (!finished) {
+            finished = true;
+            promise.finish(std::move(result));
+        }
+    }
+    ~ReservedMessage()
+    {
+        finish(QXmppError { u"Sending has been aborted"_s, SendError::Cancelled });
+    }
+};
+
+}  // namespace
+
+QXmppTask<void> QXmppFileSharingManager::sendFilesTask(std::shared_ptr<FileSharing::Sending::Data> sending, QXmppMessage message, QXmppSendStanzaParams params, FileSharing::SendMode mode, bool messageSent)
+{
+    using State = FileSharing::Sending::State;
+    const bool attachSources = mode == FileSharing::SendMode::AttachSources;
+    const bool fallbacksEnabled = d->fallbacksEnabled;
+
+    auto events = std::make_shared<SendingEvents>();
+    std::erase_if(d->sendings, [](const auto &sending) { return sending.expired(); });
+    d->sendings.push_back(events);
+    std::weak_ptr<FileSharing::Sending::Data> weakSending = sending;
+
+    auto finishMessage = [weakSending, events](Result<Messages::Sent> &&result) {
+        if (auto sending = weakSending.lock()) {
+            sending->finishMessage(std::move(result));
+        }
+        events->notify();
+    };
+
+    // The message gets its place in the queue now, before anything is awaited.
+    std::shared_ptr<ReservedMessage> reserved;
+    if (attachSources && !messageSent) {
+        setReflectionIds(message);
+        reserved = std::make_shared<ReservedMessage>();
+        client()->d->outgoingMessages.sendDeferred(message.to(), reserved->promise.task()).then(this, finishMessage);
+    }
+    auto fail = [&](FileSharing::Sending::Result &&result) {
+        if (reserved) {
+            reserved->finish(std::visit(
+                overloaded {
+                    [](const QXmppError &error) -> Result<OutgoingMessages::DeferredMessage> { return error; },
+                    [](const auto &) -> Result<OutgoingMessages::DeferredMessage> { return QXmppError { u"Sending has been cancelled"_s, SendError::Cancelled }; },
+                },
+                result));
+        }
+        for (const auto &file : std::as_const(sending->files)) {
+            if (file.d->upload && !file.d->upload->isFinished()) {
+                file.d->upload->cancel();
+            }
+        }
+        sending->finish(std::move(result));
+    };
+
+    if (sending->files.isEmpty()) {
+        fail(QXmppError { u"No files to send"_s, {} });
+        co_return;
+    }
+    if (messageSent && message.id().isEmpty()) {
+        fail(QXmppError { u"The message to attach the files to has no ID"_s, {} });
+        co_return;
+    }
+    if (messageSent && std::ranges::any_of(sending->files, [](const auto &file) { return file.d->id.isEmpty(); })) {
+        fail(QXmppError { u"The files to attach have no IDs"_s, {} });
+        co_return;
+    }
+
+    // The encryption is selected once, so the files are uploaded for it.
+    QString encryption;
+    if (auto forced = params.forcedEncryption()) {
+        encryption = *forced;
+    } else {
+        auto to = Jid::fromString(message.to().isEmpty() ? client()->configuration().jidBare() : message.to());
+        if (!to) {
+            fail(QXmppError { u"Invalid recipient"_s, {} });
+            co_return;
+        }
+        Messages::EncryptionSelection selection(message, *to, params.isEncryptionRequired());
+        co_await hooks().run<Messages::SelectEncryption>(selection).withContext(this);
+        encryption = selection.encryption();
+    }
+    if (encryption.isEmpty() && params.isEncryptionRequired()) {
+        fail(QXmppError { u"No end-to-end encryption has been selected for a message that must be encrypted"_s, SendError::EncryptionError });
+        co_return;
+    }
+    if (sending->cancelled) {
+        fail(Cancelled());
+        co_return;
+    }
+    params.setForcedEncryption(encryption);
+    const bool encrypted = !encryption.isEmpty();
+
+    // files of an earlier upload
+    for (const auto &file : std::as_const(sending->files)) {
+        if (const auto &uploaded = file.d->uploaded.value()) {
+            if (auto error = checkEncryption(uploaded->fileShare, encrypted)) {
+                fail(std::move(*error));
+                co_return;
+            }
+        }
+    }
+
+    QElapsedTimer uploadTimer;
+    uploadTimer.start();
+
+    // upload all files at once
+    std::shared_ptr<QXmppFileSharingProvider> provider;
+    for (const auto &file : std::as_const(sending->files)) {
+        if (file.d->uploaded.value()) {
+            continue;
+        }
+        if (!provider) {
+            const auto &sourceType = encrypted ? typeid(QXmppEncryptedFileSource) : typeid(QXmppHttpFileSource);
+            if (auto itr = d->providers.find(std::type_index(sourceType)); itr != d->providers.end()) {
+                provider = itr->second;
+            } else {
+                fail(QXmppError { encrypted ? u"No provider for uploading encrypted files has been registered"_s : u"No provider for uploading files has been registered"_s, {} });
+                co_return;
+            }
+        }
+        file.d->upload = uploadFile(provider, file.d->filePath, file.d->description);
+    }
+
+    for (const auto &file : std::as_const(sending->files)) {
+        const auto &upload = file.d->upload;
+        if (!upload) {
+            continue;
+        }
+        // The upload is held by the file, so the handlers do not hold the file.
+        std::weak_ptr<FileSharing::SendingFile::Data> weakFile = file.d;
+        auto updateProgress = [weakFile, events] {
+            if (auto file = weakFile.lock(); file && file->upload->bytesTotal() > 0) {
+                file->bytesTransferred = file->upload->bytesTransferred();
+                file->bytesTotal = file->upload->bytesTotal();
+            }
+            events->notify();
+        };
+        // progress may have been reported while starting the upload
+        updateProgress();
+        connect(upload.get(), &QXmppFileUpload::progressChanged, this, updateProgress);
+        auto finishUpload = [weakFile, events] {
+            if (auto file = weakFile.lock()) {
+                auto result = file->upload->result();
+                file->bytesTransferred = file->upload->bytesTransferred();
+                file->bytesTotal = file->upload->bytesTotal();
+                if (auto *fileResult = std::get_if<QXmppFileUpload::FileResult>(&result)) {
+                    fileResult->fileShare.setId(file->id);
+                    file->uploaded = std::move(*fileResult);
+                    file->state = FileSharing::SendingFile::State::Uploaded;
+                } else if (auto *error = std::get_if<QXmppError>(&result)) {
+                    file->finish(FileSharing::SendingFile::State::Failed, std::move(*error));
+                } else {
+                    file->finish(FileSharing::SendingFile::State::Cancelled);
+                }
+            }
+            events->notify();
+        };
+        if (upload->isFinished()) {
+            finishUpload();
+        } else {
+            connect(upload.get(), &QXmppFileUpload::finished, this, finishUpload);
+            if (!upload->d->metadataReady) {
+                upload->d->metadataHandlers.push_back([events] { events->notify(); });
+            }
+        }
+    }
+
+    auto isFinished = [](const FileSharing::SendingFile &file) {
+        return !file.d->upload || file.d->upload->isFinished();
+    };
+    auto isFailed = [](const FileSharing::SendingFile &file) {
+        return file.d->upload && file.d->upload->isFinished() && !file.d->uploaded.value();
+    };
+    auto failure = [](const FileSharing::SendingFile &file) -> FileSharing::Sending::Result {
+        return std::visit(
+            overloaded {
+                [](QXmppError &&error) -> FileSharing::Sending::Result { return std::move(error); },
+                [](Cancelled &&cancelled) -> FileSharing::Sending::Result { return cancelled; },
+                [](QXmppFileUpload::FileResult &&) -> FileSharing::Sending::Result { Q_UNREACHABLE(); },
+            },
+            file.d->upload->result());
+    };
+    auto wait = [events] {
+        events->waiting = true;
+        return events->promise.task();
+    };
+
+    auto isUploaded = [](const FileSharing::SendingFile &file) {
+        return file.d->uploaded.value().has_value();
+    };
+
+    if (!messageSent) {
+        auto isReady = [&](const FileSharing::SendingFile &file) {
+            return isFinished(file) || (attachSources && file.d->upload->d->metadataReady);
+        };
+        while (!std::ranges::all_of(sending->files, isReady) && std::ranges::none_of(sending->files, isFailed)) {
+            co_await wait().withContext(this);
+        }
+
+        // Waiting for short uploads saves the messages attaching the sources.
+        if (attachSources && !std::ranges::all_of(sending->files, isFinished)) {
+            const auto elapsed = std::chrono::milliseconds(uploadTimer.elapsed());
+            QTimer::singleShot(std::max(ShortUploadDuration - elapsed, 0ms), this, [events] {
+                events->shortUploadTimeout = true;
+                events->notify();
+            });
+        }
+        // The measurement starts after the first progress. The time for connecting and the data
+        // only buffered by the socket at the beginning would falsify it.
+        std::optional<std::pair<std::chrono::milliseconds, quint64>> firstProgress;
+        auto isShort = [&] {
+            if (events->shortUploadTimeout) {
+                return false;
+            }
+            quint64 transferred = 0;
+            quint64 total = 0;
+            for (const auto &file : std::as_const(sending->files)) {
+                if (file.d->upload) {
+                    transferred += file.d->bytesTransferred.value();
+                    total += file.d->bytesTotal.value();
+                }
+            }
+            if (transferred == 0) {
+                return true;
+            }
+            const auto now = std::chrono::milliseconds(uploadTimer.elapsed());
+            if (!firstProgress) {
+                firstProgress = { now, transferred };
+            }
+            const auto measuredTime = now - firstProgress->first;
+            const auto measuredBytes = transferred - firstProgress->second;
+            if (measuredTime < MeasuringDuration || measuredBytes == 0 || transferred >= total) {
+                return true;
+            }
+            const auto remaining = measuredTime * (double(total - transferred) / double(measuredBytes));
+            return now + remaining < ShortUploadDuration;
+        };
+        while (attachSources && !std::ranges::all_of(sending->files, isFinished) && std::ranges::none_of(sending->files, isFailed) && isShort()) {
+            co_await wait().withContext(this);
+        }
+
+        // nothing has been sent yet, so no file is sent if one could not be uploaded
+        if (auto failed = std::ranges::find_if(sending->files, isFailed); failed != sending->files.end()) {
+            fail(failure(*failed));
+            co_return;
+        }
+        if (sending->cancelled) {
+            fail(Cancelled());
+            co_return;
+        }
+    }
+
+    const bool allUploaded = std::ranges::all_of(sending->files, isUploaded);
+    if (allUploaded) {
+        sending->state = State::Sending;
+    }
+
+    const auto fileCount = size_t(sending->files.size());
+    // files whose sources do not need to be attached anymore
+    std::vector<bool> handled(fileCount, false);
+    std::vector<std::optional<QXmppTask<Result<Messages::Sent>>>> attachmentTasks(fileCount);
+    QList<std::optional<Result<Messages::Sent>>> attachments(fileCount);
+
+    if (!messageSent) {
+        setReflectionIds(message);
+        const auto fileShares = transform<QList<QXmppFileShare>>(sending->files, [](const FileSharing::SendingFile &file) {
+            if (const auto &uploaded = file.d->uploaded.value()) {
+                return uploaded->fileShare;
+            }
+            // the sources are attached later
+            QXmppFileShare fileShare;
+            fileShare.setId(file.d->id);
+            fileShare.setMetadata(file.d->upload->d->metadata);
+            return fileShare;
+        });
+        QXmppBitsOfBinaryDataList dataBlobs;
+        for (const auto &file : std::as_const(sending->files)) {
+            const auto &uploaded = file.d->uploaded.value();
+            dataBlobs.append(uploaded ? uploaded->dataBlobs : file.d->upload->d->dataBlobs);
+        }
+
+        // A body can only contain the URL of one file without any text, the others are sent in
+        // additional messages with the sources of the file (XEP-0447).
+        auto fileMessage = message;
+        const bool urlInBody = allUploaded && fileCount == 1 && message.body().isEmpty();
+        for (size_t i = 0; i < fileCount; i++) {
+            if (!isUploaded(sending->files.at(i))) {
+                continue;
+            }
+            const auto &fileShare = fileShares.at(i);
+            const auto url = fallbacksEnabled ? fallbackUrl(fileShare) : std::nullopt;
+            if (url && urlInBody) {
+                setFallbackBody(fileMessage, *url, fileShare.metadata().description());
+            }
+            handled[i] = !url || urlInBody;
+        }
+        addFiles(fileMessage, fileShares, dataBlobs);
+
+        if (reserved) {
+            reserved->finish(OutgoingMessages::DeferredMessage { std::move(fileMessage), params });
+        } else {
+            client()->sendMessage(std::move(fileMessage), params).then(this, finishMessage);
+        }
+        while (!sending->messageResult) {
+            co_await wait().withContext(this);
+        }
+        if (auto *error = std::get_if<QXmppError>(&*sending->messageResult)) {
+            fail(QXmppError(*error));
+            co_return;
+        }
+        for (size_t i = 0; i < fileCount; i++) {
+            if (handled[i]) {
+                sending->files.at(i).d->finish(FileSharing::SendingFile::State::Sent);
+            }
+        }
+    }
+
+    // sent after the message they are attached to, once the file has been uploaded
+    while (true) {
+        for (size_t i = 0; i < fileCount; i++) {
+            const auto &file = sending->files.at(i);
+            if (handled[i] || !isFinished(file)) {
+                continue;
+            }
+            handled[i] = true;
+            if (const auto &uploaded = file.d->uploaded.value()) {
+                attachmentTasks[i] = client()->sendMessage(createAttachment(message, uploaded->fileShare, fallbacksEnabled), params);
+            } else {
+                attachments[i] = std::visit(
+                    overloaded {
+                        [](const QXmppError &error) -> Result<Messages::Sent> { return error; },
+                        [](const auto &) -> Result<Messages::Sent> { return QXmppError { u"Uploading the file has been cancelled"_s, SendError::Cancelled }; },
+                    },
+                    failure(file));
+            }
+        }
+        if (std::ranges::all_of(handled, std::identity())) {
+            break;
+        }
+        co_await wait().withContext(this);
+    }
+
+    sending->state = State::Sending;
+    for (size_t i = 0; i < fileCount; i++) {
+        if (attachmentTasks[i]) {
+            attachments[i] = co_await attachmentTasks[i]->withContext(this);
+            if (auto *error = std::get_if<QXmppError>(&*attachments[i])) {
+                sending->files.at(i).d->finish(FileSharing::SendingFile::State::Failed, QXmppError(*error));
+            } else {
+                sending->files.at(i).d->finish(FileSharing::SendingFile::State::Sent);
+            }
+        }
+    }
+
+    if (sending->cancelled) {
+        sending->finish(Cancelled());
+        co_return;
+    }
+    std::optional<Messages::Sent> sentMessage;
+    if (!messageSent) {
+        sentMessage = std::get<Messages::Sent>(*sending->messageResult);
+    }
+    sending->finish(FileSharing::Sent { std::move(sentMessage), std::move(attachments) });
 }
 
 void QXmppFileSharingManager::internalRegisterProvider(std::type_index index, std::shared_ptr<QXmppFileSharingProvider> provider)
