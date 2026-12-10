@@ -52,9 +52,19 @@ static bool isCbc(Cipher cipher)
     return cipher == Aes256CbcPkcs7;
 }
 
+// OpenSSL reads as many bytes as the cipher needs. Keys and IVs may be received from others.
+static bool hasValidSizes(const EVP_CIPHER *cipher, const QByteArray &key, const QByteArray &iv)
+{
+    return key.size() == EVP_CIPHER_key_length(cipher) && iv.size() >= EVP_CIPHER_iv_length(cipher);
+}
+
 static QByteArray aesProcess(const QByteArray &data, const QByteArray &key, const QByteArray &iv,
                              const EVP_CIPHER *cipher, bool encrypt, bool padding)
 {
+    if (!hasValidSizes(cipher, key, iv)) {
+        return {};
+    }
+
     ErrorQueueGuard errorQueueGuard;
 
     auto *ctx = EVP_CIPHER_CTX_new();
@@ -334,7 +344,13 @@ CipherContext::CipherContext(Cipher cipher, Direction direction, const QByteArra
 
     const auto *evp = evpCipher(cipher);
     if (isGcm(cipher)) {
-        m_ctx = createGcmContext(evp, direction == Encrypt, key, iv);
+        // the size of the IV is variable
+        if (key.size() == EVP_CIPHER_key_length(evp)) {
+            m_ctx = createGcmContext(evp, direction == Encrypt, key, iv);
+        }
+        return;
+    }
+    if (!hasValidSizes(evp, key, iv)) {
         return;
     }
 
