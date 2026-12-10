@@ -2142,6 +2142,7 @@ private:
     Q_SLOT void bodyOnlyAttachSources();
     Q_SLOT void bodyOnlyThumbnail();
     Q_SLOT void bodyOnlyFallbacksDisabled();
+    Q_SLOT void encryptionMismatch();
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
 
@@ -3269,6 +3270,40 @@ void tst_QXmppFileSharingManager::bodyOnlyFallbacksDisabled()
     message.setSharedFiles({ uploadedFile({}, { EncryptedProvider::createSource(0) }).fileShare });
     client->sendMessage(std::move(message), encryptedParams());
     QCOMPARE(bodies, (QStringList { u"Holidays"_s, u"Text"_s }));
+}
+
+void tst_QXmppFileSharingManager::encryptionMismatch()
+{
+    addBodyOnlyEncryption();
+
+    // not sent via sendFiles()
+    const auto encryptedFile = uploadedFile({}, { EncryptedProvider::createSource(0) }).fileShare;
+    const auto file = uploadedFile({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/file"_s)) }).fileShare;
+    auto send = [&](const QXmppFileShare &file, bool attached, const QXmppSendStanzaParams &params) {
+        QXmppMessage message({}, u"alice@example.org"_s, u"Text"_s);
+        if (attached) {
+            QXmppFileSourcesAttachment attachment;
+            attachment.setHttpSources(file.httpSources());
+            attachment.setEncryptedSources(file.encryptedSources());
+            message.setFileSourcesAttachments({ attachment });
+        } else {
+            message.setSharedFiles({ file });
+        }
+        auto task = client->sendMessage(std::move(message), params);
+        const bool failed = task.isFinished() && std::holds_alternative<QXmppError>(task.result()) &&
+            std::get<QXmppError>(task.result()).value<QXmpp::SendError>() == QXmpp::SendError::EncryptionError;
+        if (!failed) {
+            client->takePacket();
+        }
+        return !failed;
+    };
+    for (bool attached : { false, true }) {
+        QVERIFY(send(file, attached, {}));
+        QVERIFY(send(encryptedFile, attached, encryptedParams()));
+        QVERIFY(!send(file, attached, encryptedParams()));
+        QVERIFY(!send(encryptedFile, attached, {}));
+    }
+    client->expectNoPacket();
 }
 
 void tst_QXmppFileSharingManager::receiveOutOfBandData()
