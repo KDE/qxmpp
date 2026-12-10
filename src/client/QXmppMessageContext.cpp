@@ -359,6 +359,10 @@ void BodyOnlyMessage::allowLowRiskElements()
     QXmppClient::messageReceived(). It is not run for messages of archive queries, they are only
     returned by QXmppMamManager::retrieve().
 
+    The handlers of QXmpp use QXmpp::HookSequence::Late, so handlers with the default sequence
+    run before them. If such a handler returns QXmpp::HookResult::Stop, the managers of QXmpp do
+    not see the message, e.g. QXmppMessageReceiptManager does not send a receipt.
+
     \include hook-usage.qdocinc QXmpp::Messages::Received
 */
 

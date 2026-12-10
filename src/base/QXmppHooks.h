@@ -43,9 +43,31 @@ enum class HookResult : uint8_t {
 /*!
     \namespace QXmpp::HookSequence
     \inmodule QXmpp
+    \inheaderfile QXmppHooks.h
 
-    Common sequence numbers for hook handlers. Handlers with a lower sequence number run first,
-    handlers with the same sequence number run in the order they were added.
+    Common sequence numbers for hook handlers, passed to QXmpp::Hooks::add().
+
+    Handlers with a lower sequence number run first, handlers with the same sequence number run
+    in the order they were added. The sequence number is a plain \c int, so any value can be
+    used, also between or outside of these constants, e.g. \c {HookSequence::Late + 5} to run
+    after the handlers using HookSequence::Late.
+
+    The order matters for hooks whose handlers can return QXmpp::HookResult::Stop: the remaining
+    handlers are not run then. For hooks with a single responder, only the handler with the
+    lowest sequence number is run.
+
+    Handlers of QXmpp use HookSequence::Default unless their hook documents otherwise. QXmpp does
+    not use HookSequence::First and HookSequence::Last, they are left to applications.
+
+    For example, an application can handle incoming messages before the managers of QXmpp, which
+    add their handlers of QXmpp::Messages::Received with HookSequence::Late:
+
+    \code
+    client->hooks(this).add<QXmpp::Messages::Received>([](QXmpp::Messages::Context &context) {
+        // ...
+        return QXmpp::HookResult::Continue;
+    }, QXmpp::HookSequence::Early);
+    \endcode
 
     \since QXmpp 1.18
 */
@@ -53,20 +75,21 @@ namespace HookSequence {
 /*!
     \variable QXmpp::HookSequence::First
 
-    Sequence number 0 for handlers that must run before all others.
+    Sequence number 0 for handlers that run before all others. Only handlers with a negative
+    sequence number run earlier.
 */
 constexpr int First = 0;
 /*!
     \variable QXmpp::HookSequence::Early
 
-    Sequence number 25 for handlers that run before the default ones, e.g. to replace a handler of
-    QXmpp.
+    Sequence number 25 for handlers that run before the default ones, e.g. to replace the single
+    responder of QXmpp or to consume a stanza before QXmpp handles it.
 */
 constexpr int Early = 25;
 /*!
     \variable QXmpp::HookSequence::Default
 
-    Sequence number 50, used if no sequence number is given.
+    Sequence number 50, used if no sequence number is given. Most handlers of QXmpp use it.
 */
 constexpr int Default = 50;
 /*!
@@ -78,7 +101,8 @@ constexpr int Late = 75;
 /*!
     \variable QXmpp::HookSequence::Last
 
-    Sequence number 100 for handlers that must run after all others.
+    Sequence number 100 for handlers that run after all others. Only handlers with a higher
+    sequence number run later.
 */
 constexpr int Last = 100;
 }  // namespace HookSequence
