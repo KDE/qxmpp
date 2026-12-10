@@ -15,6 +15,7 @@
 #include "Async.h"
 #include "StringLiterals.h"
 
+#include <QFileInfo>
 #include <QMimeDatabase>
 
 using namespace QXmpp;
@@ -37,13 +38,53 @@ using namespace QXmpp::Private;
     \since QXmpp 1.5
 */
 
+/*!
+    \enum QXmpp::FileSharing::UploadFileName
+    \inmodule QXmpp
+    \inheaderfile QXmppEncryptedFileSharingProvider.h
+
+    Name that an encrypted file gets when it is uploaded. It is visible to the server.
+
+    \value Random
+        Random name, reveals nothing
+    \value RandomWithExtension
+        Random name with the extension of the file, reveals its type
+    \value Original
+        Name of the file
+
+    \since QXmpp 1.18
+*/
+
 class QXmppEncryptedFileSharingProviderPrivate
 {
 public:
     QXmppFileSharingManager *manager;
     std::shared_ptr<QXmppFileSharingProvider> uploadBaseProvider;
     Cipher cipher = Aes256GcmNoPad;
+    FileSharing::UploadFileName uploadFileName = FileSharing::UploadFileName::Random;
 };
+
+static QString createUploadFileName(const QXmppFileMetadata &metadata, FileSharing::UploadFileName uploadFileName)
+{
+    using enum FileSharing::UploadFileName;
+
+    const auto originalName = metadata.filename().value_or(QString());
+    const auto randomName = QXmppUtils::generateStanzaHash(10);
+    switch (uploadFileName) {
+    case Random:
+        return randomName;
+    case RandomWithExtension: {
+        auto extension = QFileInfo(originalName).suffix();
+        if (extension.isEmpty() && metadata.mediaType()) {
+            extension = metadata.mediaType()->preferredSuffix();
+        }
+        return extension.isEmpty() ? randomName : randomName + u'.' + extension;
+    }
+    case Original:
+        return originalName.isEmpty() ? randomName : originalName;
+    }
+    Q_UNREACHABLE();
+}
 
 /*!
     \brief Create a new QXmppEncryptedFileSharingProvider.
@@ -85,6 +126,32 @@ Cipher QXmppEncryptedFileSharingProvider::cipher() const
 void QXmppEncryptedFileSharingProvider::setCipher(Cipher cipher)
 {
     d->cipher = cipher;
+}
+
+/*!
+    Returns which names encrypted files get when they are uploaded.
+
+    \since QXmpp 1.18
+*/
+FileSharing::UploadFileName QXmppEncryptedFileSharingProvider::uploadFileName() const
+{
+    return d->uploadFileName;
+}
+
+/*!
+    Sets which names encrypted files get when they are uploaded to \a uploadFileName, by default
+    QXmpp::FileSharing::UploadFileName::Random.
+
+    The name is part of the URL, so the server sees it. Recipients supporting
+    \xep{0447}{Stateless file sharing} always get the original name in the encrypted message.
+    Recipients of an encryption protecting only the body of messages (e.g. OMEMO 0) know only the
+    URL. Without an extension, their clients may not display e.g. images.
+
+    \since QXmpp 1.18
+*/
+void QXmppEncryptedFileSharingProvider::setUploadFileName(FileSharing::UploadFileName uploadFileName)
+{
+    d->uploadFileName = uploadFileName;
 }
 
 auto QXmppEncryptedFileSharingProvider::downloadFile(const std::any &source,
@@ -134,7 +201,7 @@ auto QXmppEncryptedFileSharingProvider::downloadFile(const std::any &source,
 }
 
 auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> data,
-                                                   const QXmppFileMetadata &,
+                                                   const QXmppFileMetadata &originalMetadata,
                                                    std::function<void(quint64, quint64)> reportProgress,
                                                    std::function<void(UploadResult)> reportFinished)
     -> std::shared_ptr<Upload>
@@ -147,7 +214,7 @@ auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> da
     auto encryptedSize = encDevice->size();
 
     QXmppFileMetadata metadata;
-    metadata.setFilename(QXmppUtils::generateStanzaHash(10));
+    metadata.setFilename(createUploadFileName(originalMetadata, d->uploadFileName));
     metadata.setMediaType(QMimeDatabase().mimeTypeForName(u"application/octet-stream"_s));
     metadata.setSize(encryptedSize);
 

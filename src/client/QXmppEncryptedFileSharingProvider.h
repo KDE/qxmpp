@@ -12,6 +12,16 @@
 class QXmppFileSharingManager;
 class QXmppEncryptedFileSharingProviderPrivate;
 
+namespace QXmpp::FileSharing {
+
+enum class UploadFileName {
+    Random,
+    RandomWithExtension,
+    Original,
+};
+
+}  // namespace QXmpp::FileSharing
+
 class QXMPP_EXPORT QXmppEncryptedFileSharingProvider : public QXmppFileSharingProvider
 {
 public:
@@ -22,6 +32,8 @@ public:
 
     QXmpp::Cipher cipher() const;
     void setCipher(QXmpp::Cipher cipher);
+    QXmpp::FileSharing::UploadFileName uploadFileName() const;
+    void setUploadFileName(QXmpp::FileSharing::UploadFileName uploadFileName);
 
     auto downloadFile(const std::any &source,
                       std::unique_ptr<QIODevice> target,

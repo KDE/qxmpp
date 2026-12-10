@@ -966,6 +966,7 @@ private:
     Q_SLOT void metadataSize_data();
     Q_SLOT void metadataSize();
     Q_SLOT void uploadDefaultCipher();
+    Q_SLOT void uploadFileName();
 };
 
 void tst_QXmppFileEncryption::basic()
@@ -1304,16 +1305,19 @@ public:
         reportFinished(Success {});
         return {};
     }
-    auto uploadFile(std::unique_ptr<QIODevice> source, const QXmppFileMetadata &, std::function<void(quint64, quint64)>, std::function<void(UploadResult)> reportFinished) -> std::shared_ptr<Upload> override
+    auto uploadFile(std::unique_ptr<QIODevice> source, const QXmppFileMetadata &metadata, std::function<void(quint64, quint64)>, std::function<void(UploadResult)> reportFinished) -> std::shared_ptr<Upload> override
     {
         m_data = source->readAll();
+        m_fileName = metadata.filename().value_or(QString());
         reportFinished(std::any(QXmppHttpFileSource(QUrl(u"https://upload.example.org/file"_s))));
         return {};
     }
     const QByteArray &data() const { return m_data; }
+    const QString &fileName() const { return m_fileName; }
 
 private:
     QByteArray m_data;
+    QString m_fileName;
 };
 
 void tst_QXmppFileEncryption::downloadAesGcm_data()
@@ -1649,6 +1653,48 @@ void tst_QXmppFileEncryption::metadataSize()
     QXmppFileMetadata metadata;
     QVERIFY(metadata.parse(xmlToDom(u"<file xmlns='urn:xmpp:file:metadata:0'><size>"_s + text + u"</size></file>"_s)));
     QCOMPARE(metadata.size(), size);
+}
+
+// The server sees the name of uploaded files, so it is random by default.
+void tst_QXmppFileEncryption::uploadFileName()
+{
+    using enum FileSharing::UploadFileName;
+
+    QXmppFileSharingManager manager;
+    auto httpProvider = std::make_shared<FakeHttpProvider>(QByteArray());
+    QXmppEncryptedFileSharingProvider provider(&manager, httpProvider);
+    QCOMPARE(provider.uploadFileName(), Random);
+
+    auto upload = [&](const QString &name, const QString &mimeType = {}) {
+        QXmppFileMetadata metadata;
+        if (!name.isEmpty()) {
+            metadata.setFilename(name);
+        }
+        if (!mimeType.isEmpty()) {
+            metadata.setMediaType(QMimeDatabase().mimeTypeForName(mimeType));
+        }
+        auto buffer = std::make_unique<QBuffer>();
+        buffer->setData("data");
+        buffer->open(QIODevice::ReadOnly);
+        provider.uploadFile(std::move(buffer), metadata, {}, [](auto) { });
+        return httpProvider->fileName();
+    };
+
+    QVERIFY(!upload(u"secret.jpg"_s).isEmpty());
+    QVERIFY(!upload(u"secret.jpg"_s).contains(u'.'));
+    QVERIFY(!upload(u"secret.jpg"_s).contains(u"secret"_s));
+    QVERIFY(upload(u"secret.jpg"_s) != upload(u"secret.jpg"_s));
+
+    provider.setUploadFileName(RandomWithExtension);
+    QCOMPARE(provider.uploadFileName(), RandomWithExtension);
+    QVERIFY(upload(u"secret.jpg"_s).endsWith(u".jpg"_s));
+    QVERIFY(!upload(u"secret.jpg"_s).contains(u"secret"_s));
+    QVERIFY(upload(u"secret"_s, u"image/png"_s).endsWith(u".png"_s));
+    QVERIFY(!upload(u"secret"_s).contains(u'.'));
+
+    provider.setUploadFileName(Original);
+    QCOMPARE(upload(u"secret.jpg"_s), u"secret.jpg"_s);
+    QVERIFY(!upload({}).isEmpty());
 }
 
 // By default, uploaded files can be shared via OMEMO Media Sharing.
