@@ -14,6 +14,12 @@
 
 #include "QXmppClient.h"
 #include "QXmppDiscoveryManager.h"
+#include "QXmppFileMetadata.h"
+#include "QXmppFileShare.h"
+#include "QXmppFileSharingManager.h"
+#include "QXmppFileSharingProvider.h"
+#include "QXmppHash.h"
+#include "QXmppHttpFileSource.h"
 #include "QXmppHttpUploadIq.h"
 #include "QXmppHttpUploadManager.h"
 #include "QXmppServer.h"
@@ -26,6 +32,7 @@
 #include <openssl/err.h>
 #endif
 
+#include "QXmppHashing_p.h"
 #include "QXmppStreamInitiationIq_p.h"
 
 #include "Algorithms.h"
@@ -36,11 +43,15 @@
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QFile>
 #include <QMimeDatabase>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QObject>
+#include <QTemporaryDir>
 #include <QTimer>
+#include <QUrl>
 
 // tests also of the deprecated QXmppUploadRequestManager
 QT_WARNING_PUSH
@@ -777,6 +788,168 @@ void tst_QXmppTransferManager::testSendFile()
 
 // ============================================================
 
+namespace FileHashing {
+
+using namespace QXmpp;
+using namespace QXmpp::Private;
+
+// as many files are hashed at the same time
+constexpr int THREAD_COUNT = 2;
+
+// Transfers are finished by the tests.
+class TestProvider : public QXmppFileSharingProvider
+{
+public:
+    using SourceType = QXmppHttpFileSource;
+
+    struct TestUpload : Upload {
+        void cancel() override { }
+    };
+    struct TestDownload : Download {
+        void cancel() override { }
+    };
+
+    std::shared_ptr<Download> downloadFile(const std::any &, std::unique_ptr<QIODevice>, std::function<void(quint64, quint64)>, std::function<void(DownloadResult)> reportFinished) override
+    {
+        finishDownload = std::move(reportFinished);
+        return std::make_shared<TestDownload>();
+    }
+    std::shared_ptr<Upload> uploadFile(std::unique_ptr<QIODevice>, const QXmppFileMetadata &, std::function<void(quint64, quint64)>, std::function<void(UploadResult)> reportFinished) override
+    {
+        finishUpload = std::move(reportFinished);
+        return std::make_shared<TestUpload>();
+    }
+
+    std::function<void(DownloadResult)> finishDownload;
+    std::function<void(UploadResult)> finishUpload;
+};
+
+// Runs something for as many endless files as are hashed at the same time and checks that they do
+// not block hashing other files.
+template<typename Function>
+static void testNotBlocked(Function startAndStop)
+{
+    if (!QFile::exists(u"/dev/zero"_s)) {
+        QSKIP("Requires an endless file");
+    }
+    for (int i = 0; i < THREAD_COUNT; i++) {
+        startAndStop();
+        if (QTest::currentTestFailed()) {
+            return;
+        }
+    }
+    auto buffer = std::make_unique<QBuffer>();
+    buffer->setData("abc");
+    QVERIFY(buffer->open(QIODevice::ReadOnly));
+    auto future = calculateHashes(std::move(buffer), { HashAlgorithm::Sha256 });
+    QTRY_VERIFY(future.isFinished());
+    expectVariant<std::vector<QXmppHash>>(future.result()->result);
+}
+
+class tst_FileHashing : public QObject
+{
+    Q_OBJECT
+
+private:
+    Q_SLOT void uploadSuccess();
+    Q_SLOT void uploadDestroyed();
+    Q_SLOT void uploadFailed();
+    Q_SLOT void uploadManagerDestroyed();
+    Q_SLOT void downloadManagerDestroyed();
+};
+
+void tst_FileHashing::uploadSuccess()
+{
+    QTemporaryDir directory;
+    const auto path = directory.filePath(u"file"_s);
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const auto data = QByteArray(500000, 'x');
+    QCOMPARE(file.write(data), data.size());
+    file.close();
+
+    QXmppClient client;
+    auto *manager = client.addNewExtension<QXmppFileSharingManager>();
+    auto provider = std::make_shared<TestProvider>();
+    auto upload = manager->uploadFile(provider, path);
+    provider->finishUpload(std::any(QXmppHttpFileSource(QUrl(u"https://example.org/file"_s))));
+    QTRY_VERIFY(upload->isFinished());
+
+    const auto hashes = expectVariant<QXmppFileUpload::FileResult>(upload->result()).fileShare.metadata().hashes();
+    QCOMPARE(hashes.size(), 2);
+    QCOMPARE(hashes.at(0).hash(), QCryptographicHash::hash(data, QCryptographicHash::Sha256));
+    QCOMPARE(hashes.at(1).hash(), QCryptographicHash::hash(data, QCryptographicHash::Blake2b_256));
+}
+
+void tst_FileHashing::uploadDestroyed()
+{
+    QXmppClient client;
+    auto *manager = client.addNewExtension<QXmppFileSharingManager>();
+    testNotBlocked([&] {
+        auto provider = std::make_shared<TestProvider>();
+        auto upload = manager->uploadFile(provider, u"/dev/zero"_s);
+        QVERIFY(!upload->isFinished());
+    });
+}
+
+void tst_FileHashing::uploadFailed()
+{
+    QXmppClient client;
+    auto *manager = client.addNewExtension<QXmppFileSharingManager>();
+    std::vector<std::shared_ptr<QXmppFileUpload>> uploads;
+    testNotBlocked([&] {
+        auto provider = std::make_shared<TestProvider>();
+        auto upload = manager->uploadFile(provider, u"/dev/zero"_s);
+        provider->finishUpload(QXmppError { u"Upload failed"_s, {} });
+        QVERIFY(upload->isFinished());
+        expectVariant<QXmppError>(upload->result());
+        uploads.push_back(std::move(upload));
+    });
+}
+
+void tst_FileHashing::uploadManagerDestroyed()
+{
+    std::vector<std::shared_ptr<QXmppFileUpload>> uploads;
+    testNotBlocked([&] {
+        QXmppClient client;
+        auto *manager = client.addNewExtension<QXmppFileSharingManager>();
+        uploads.push_back(manager->uploadFile(std::make_shared<TestProvider>(), u"/dev/zero"_s));
+        QVERIFY(!uploads.back()->isFinished());
+    });
+}
+
+void tst_FileHashing::downloadManagerDestroyed()
+{
+    QXmppFileMetadata metadata;
+    QXmppHash hash;
+    hash.setAlgorithm(HashAlgorithm::Sha256);
+    hash.setHash(QByteArray(32, 'x'));
+    metadata.setHashes({ hash });
+    QXmppFileShare fileShare;
+    fileShare.setMetadata(metadata);
+    fileShare.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://example.org/file"_s)) });
+
+    std::vector<std::shared_ptr<QXmppFileDownload>> downloads;
+    testNotBlocked([&] {
+        QXmppClient client;
+        auto *manager = client.addNewExtension<QXmppFileSharingManager>();
+        auto provider = std::make_shared<TestProvider>();
+        manager->registerProvider(provider);
+
+        auto output = std::make_unique<QFile>(u"/dev/zero"_s);
+        QVERIFY(output->open(QIODevice::WriteOnly));
+        auto download = manager->downloadFile(fileShare, std::move(output));
+        // also releases the references to the download held by the provider
+        std::exchange(provider->finishDownload, {})(Success());
+        QVERIFY(!download->isFinished());
+        downloads.push_back(std::move(download));
+    });
+}
+
+}  // namespace FileHashing
+
+// ============================================================
+
 #ifdef WITH_ENCRYPTION
 
 namespace FileEncryption {
@@ -1226,7 +1399,7 @@ void tst_QXmppStreamInitiationIq::streamInitiationResult()
 int main(int argc, char *argv[])
 {
     QCoreApplication app(argc, argv);
-    int status = runTests<HttpUpload::tst_QXmppHttpUploadManager, Transfer::tst_QXmppTransferManager, HttpUploadIq::tst_QXmppHttpUploadIq, StreamInitiationIq::tst_QXmppStreamInitiationIq>(argc, argv);
+    int status = runTests<HttpUpload::tst_QXmppHttpUploadManager, Transfer::tst_QXmppTransferManager, FileHashing::tst_FileHashing, HttpUploadIq::tst_QXmppHttpUploadIq, StreamInitiationIq::tst_QXmppStreamInitiationIq>(argc, argv);
 #ifdef WITH_ENCRYPTION
     status |= runTests<FileEncryption::tst_QXmppFileEncryption>(argc, argv);
 #endif
