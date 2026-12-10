@@ -122,6 +122,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - FileSharingManager: Add `sendFiles()` to upload files and send them in a message, with fallbacks for clients without stateless file sharing (see `setFallbacksEnabled()`); `SendMode::AttachSources` sends the message before the files have been uploaded and attaches their sources afterwards, `attachFiles()` continues that after a restart; `QXmpp::FileSharing::Sending` reports the progress and the result of each upload via `QBindable` (@lnj, !875)
  - FileSharingManager: Add `setUploadFileName()`; uploaded files get a random name with the extension of the file by default, unencrypted ones kept their name before (@lnj, !875)
  - FileSharing: `QXmppFileUpload::FileResult` is now an alias of `QXmpp::FileSharing::Uploaded` (@lnj, !875)
+ - FileSharing: Add `QXmpp::FileSharing::receivedFiles()` returning the files of a received message, also those sent via Out of Band Data (XEP-0066) (@lnj, !875)
  - Add `QXmpp::Messages::Context::isContentEncrypted()` (@lnj, !875)
 
 Breaking changes:
