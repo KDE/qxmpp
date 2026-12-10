@@ -52,6 +52,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QObject>
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTimer>
 
@@ -1426,6 +1427,12 @@ private:
     Q_SLOT void attachFilesInvalid();
     Q_SLOT void downloadUnsupportedSource();
     Q_SLOT void downloadCancelVerifying();
+    Q_SLOT void download();
+    Q_SLOT void downloadFileName_data();
+    Q_SLOT void downloadFileName();
+    Q_SLOT void downloadSources();
+    Q_SLOT void downloadCancel();
+    Q_SLOT void downloadFailure();
     Q_SLOT void thumbnails();
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
@@ -2101,6 +2108,189 @@ void tst_QXmppFileSharingManager::downloadCancelVerifying()
     download->cancel();
     QTRY_VERIFY(download->isFinished());
     QVERIFY(std::holds_alternative<Cancelled>(download->result()));
+}
+
+static QStringList allFiles(const QString &directory)
+{
+    return QDir(directory).entryList(QDir::Files | QDir::Hidden, QDir::Name);
+}
+
+static QByteArray fileData(const QString &path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+void tst_QXmppFileSharingManager::download()
+{
+    QTemporaryDir parent;
+    const auto directory = parent.filePath(u"new/directory"_s);
+
+    for (const auto &name : { u"file.txt"_s, u"file (1).txt"_s }) {
+        auto download = manager->downloadFile(downloadableFile(u"file.txt"_s), directory);
+        auto task = download.result();
+        QCOMPARE(download.state().value(), Download::State::Downloading);
+        QCOMPARE(download.bytesTotal().value(), 4);
+
+        auto &transfer = httpProvider->downloads.back();
+        transfer.reportProgress(2, 4);
+        QCOMPARE(download.bytesTransferred().value(), 2);
+        // the incomplete file does not have the name yet
+        QVERIFY(!allFiles(directory).contains(name));
+
+        httpProvider->finishDownload(httpProvider->downloads.size() - 1, Success(), "data"_ba);
+        QTRY_VERIFY(task.isFinished());
+        auto downloaded = expectFutureVariant<Downloaded>(task);
+        QCOMPARE(QFileInfo(downloaded.filePath).fileName(), name);
+        QCOMPARE(downloaded.hashVerificationResult, QXmppFileDownload::NoStrongHashes);
+        QCOMPARE(fileData(downloaded.filePath), "data"_ba);
+        QCOMPARE(download.state().value(), Download::State::Finished);
+        // also available afterwards
+        auto task2 = download.result();
+        expectFutureVariant<Downloaded>(task2);
+    }
+    QCOMPARE(allFiles(directory), (QStringList { u"file (1).txt"_s, u"file.txt"_s }));
+}
+
+void tst_QXmppFileSharingManager::downloadFileName_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("mimeType");
+    QTest::addColumn<QString>("expected");
+
+    QTest::newRow("simple") << u"Photo (2).jpg"_s << u"image/jpeg"_s << u"Photo (2).jpg"_s;
+    QTest::newRow("other-suffix") << u"photo.JPEG"_s << u"image/jpeg"_s << u"photo.JPEG"_s;
+    QTest::newRow("no-mime-type") << u"a.b.txt"_s << QString() << u"a.b.txt"_s;
+    QTest::newRow("no-extension") << u"photo"_s << u"image/jpeg"_s << u"photo.jpg"_s;
+    QTest::newRow("wrong-extension") << u"photo.desktop"_s << u"image/jpeg"_s << u"photo.desktop.jpg"_s;
+    QTest::newRow("empty") << QString() << u"image/png"_s << u"file.png"_s;
+    QTest::newRow("nothing") << QString() << QString() << u"file"_s;
+    QTest::newRow("path") << u"../../etc/passwd"_s << QString() << u"passwd"_s;
+    QTest::newRow("windows-path") << u"C:\\dir\\a.txt"_s << QString() << u"a.txt"_s;
+    QTest::newRow("directory") << u"dir/.."_s << QString() << u"file"_s;
+    QTest::newRow("hidden") << u".bashrc"_s << QString() << u"bashrc"_s;
+    QTest::newRow("invalid-characters") << u"a:b*c\nd?.txt"_s << QString() << u"abcd.txt"_s;
+    // the direction override displays it as "photoexe.jpg"
+    QTest::newRow("direction-override") << u"photo\u202Egpj.exe"_s << QString() << u"photogpj.exe"_s;
+    QTest::newRow("reserved") << u"CON.txt"_s << QString() << u"_CON.txt"_s;
+    QTest::newRow("long") << QString(300, u'\u00e4') + u".txt"_s << QString() << QString(98, u'\u00e4') + u".txt"_s;
+    QTest::newRow("long-extension") << u"a."_s + QString(300, u'b') << QString() << u"a."_s + QString(198, u'b');
+}
+
+void tst_QXmppFileSharingManager::downloadFileName()
+{
+    QFETCH(QString, name);
+    QFETCH(QString, mimeType);
+    QFETCH(QString, expected);
+
+    auto fileShare = downloadableFile(name);
+    if (!mimeType.isEmpty()) {
+        auto metadata = fileShare.metadata();
+        metadata.setMediaType(QMimeDatabase().mimeTypeForName(mimeType));
+        fileShare.setMetadata(metadata);
+    }
+    QTemporaryDir directory;
+    auto task = manager->downloadFile(fileShare, directory.path()).result();
+    httpProvider->finishDownload(0, Success(), "data"_ba);
+    QTRY_VERIFY(task.isFinished());
+    expectFutureVariant<Downloaded>(task);
+    QCOMPARE(allFiles(directory.path()), QStringList { expected });
+}
+
+// The next source is used if downloading fails.
+void tst_QXmppFileSharingManager::downloadSources()
+{
+    QTemporaryDir directory;
+    auto task = manager->downloadFile(downloadableFile(u"a.txt"_s, 2), directory.path()).result();
+    QCOMPARE(httpProvider->downloads.size(), 1);
+    httpProvider->finishDownload(0, QXmppError { u"Not found"_s, {} }, "longer invalid data"_ba);
+    QCOMPARE(httpProvider->downloads.size(), 2);
+    QCOMPARE(httpProvider->downloads.at(1).url, HttpProvider::createSource(1).url());
+    httpProvider->finishDownload(1, Success(), "data"_ba);
+    QTRY_VERIFY(task.isFinished());
+    QCOMPARE(fileData(expectFutureVariant<Downloaded>(task).filePath), "data"_ba);
+    QCOMPARE(allFiles(directory.path()), QStringList { u"a.txt"_s });
+}
+
+void tst_QXmppFileSharingManager::downloadCancel()
+{
+    QTemporaryDir directory;
+    auto download = manager->downloadFile(downloadableFile(u"a.txt"_s, 2), directory.path());
+    auto task = download.result();
+    download.cancel();
+    expectFutureVariant<Cancelled>(task);
+    QCOMPARE(download.state().value(), Download::State::Cancelled);
+    // the other source is not used
+    QCOMPARE(httpProvider->downloads.size(), 1);
+    QVERIFY(!httpProvider->downloads.at(0).reportFinished);
+    QVERIFY(allFiles(directory.path()).isEmpty());
+    download.cancel();
+
+    // while the hashes are verified
+    auto fileShare = downloadableFile(u"a.txt"_s);
+    auto download2 = manager->downloadFile(fileShare, directory.path());
+    httpProvider->finishDownload(1, Success(), "data"_ba);
+    download2.cancel();
+    QTest::qWait(50);
+    QCOMPARE(download2.state().value(), Download::State::Cancelled);
+    QVERIFY(allFiles(directory.path()).isEmpty());
+
+    // the manager is destroyed
+    auto download3 = manager->downloadFile(fileShare, directory.path());
+    client.reset();
+    httpProvider.reset();
+    manager = nullptr;
+    download3 = download2;
+    QVERIFY(allFiles(directory.path()).isEmpty());
+}
+
+void tst_QXmppFileSharingManager::downloadFailure()
+{
+    QTemporaryDir directory;
+    auto expectFailure = [&](Download download, const QString &text) {
+        auto task = download.result();
+        QTRY_VERIFY(task.isFinished());
+        QCOMPARE(expectFutureVariant<QXmppError>(task).description, text);
+        QCOMPARE(download.state().value(), Download::State::Failed);
+        QVERIFY(allFiles(directory.path()).isEmpty());
+    };
+
+    // no sources
+    expectFailure(manager->downloadFile(downloadableFile(u"a.txt"_s, 0), directory.path()), u"The file has no source that can be downloaded"_s);
+
+    // no provider
+    TestFileShare encrypted;
+    encrypted.addSource(std::any(EncryptedProvider::createSource(0)));
+    expectFailure(manager->downloadFile(encrypted, directory.path()), u"The file has no source that can be downloaded"_s);
+
+    // the last error is reported
+    auto download = manager->downloadFile(downloadableFile(u"a.txt"_s, 2), directory.path());
+    httpProvider->finishDownload(0, QXmppError { u"First"_s, {} }, "data"_ba);
+    httpProvider->finishDownload(1, QXmppError { u"Second"_s, {} });
+    expectFailure(download, u"Second"_s);
+
+    // reported immediately
+    httpProvider->failDownloads = true;
+    expectFailure(manager->downloadFile(downloadableFile(u"a.txt"_s, 2), directory.path()), u"Download failed"_s);
+    httpProvider->failDownloads = false;
+
+    // wrong hash
+    auto fileShare = downloadableFile(u"a.txt"_s);
+    auto metadata = fileShare.metadata();
+    QXmppHash hash;
+    hash.setAlgorithm(HashAlgorithm::Sha256);
+    hash.setHash(QByteArray(32, 'a'));
+    metadata.setHashes({ hash });
+    fileShare.setMetadata(metadata);
+    auto wrongHash = manager->downloadFile(fileShare, directory.path());
+    httpProvider->finishDownload(2, Success(), "data"_ba);
+    expectFailure(wrongHash, u"Checksum does not match"_s);
+
+    // not a directory
+    QFile file(directory.filePath(u"file"_s));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    auto task = manager->downloadFile(downloadableFile(u"a.txt"_s), file.fileName()).result();
+    expectFutureVariant<QXmppError>(task);
 }
 
 void tst_QXmppFileSharingManager::thumbnails()

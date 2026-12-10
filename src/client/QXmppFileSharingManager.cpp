@@ -38,6 +38,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
@@ -46,6 +47,7 @@
 #include <QMimeDatabase>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QRegularExpression>
 #include <QTimer>
 
 using namespace std::chrono_literals;
@@ -454,6 +456,131 @@ struct FileSharing::Sending::Data {
 */
 
 /*!
+    \struct QXmpp::FileSharing::Downloaded
+    \inmodule QXmpp
+
+    \brief A file downloaded by QXmpp::FileSharing::Download.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \class QXmpp::FileSharing::Download
+    \inmodule QXmpp
+
+    \brief Downloads a file, see QXmppFileSharingManager::downloadFile().
+
+    Cheap to copy, all copies share the same state. The file is downloaded also if no copy is left.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \enum QXmpp::FileSharing::Download::State
+
+    \value Downloading The file is being downloaded, decrypted or verified.
+    \value Finished The file has been downloaded, see result().
+    \value Cancelled The download has been cancelled.
+    \value Failed The file could not be downloaded, see result().
+*/
+
+/*!
+    \typedef QXmpp::FileSharing::Download::Result
+
+    Contains QXmpp::FileSharing::Downloaded, QXmpp::Cancelled or QXmppError.
+*/
+
+struct FileSharing::Download::Data {
+    QProperty<State> state { State::Downloading };
+    QProperty<quint64> bytesTransferred { 0 };
+    QProperty<quint64> bytesTotal { 0 };
+    std::optional<Result> result;
+    std::vector<QXmppPromise<Result>> waiting;
+    // name and directory of the resulting file
+    QDir directory;
+    QString fileName;
+    // used until the file is complete
+    QString partialFilePath;
+    std::function<void()> cancelTransfer;
+
+    ~Data() { removePartialFile(); }
+
+    void removePartialFile()
+    {
+        if (!partialFilePath.isEmpty()) {
+            QFile::remove(partialFilePath);
+        }
+    }
+
+    void finish(Result &&value)
+    {
+        if (result) {
+            return;
+        }
+        if (!std::holds_alternative<Downloaded>(value)) {
+            removePartialFile();
+        }
+        result = std::move(value);
+        state = std::visit(
+            overloaded {
+                [](const Downloaded &) { return State::Finished; },
+                [](const Cancelled &) { return State::Cancelled; },
+                [](const QXmppError &) { return State::Failed; },
+            },
+            *result);
+        for (auto &promise : std::exchange(waiting, {})) {
+            promise.finish(Result(*result));
+        }
+    }
+};
+
+FileSharing::Download::Download()
+    : d(std::make_shared<Data>())
+{
+}
+
+/*! Returns the state of the download. */
+QBindable<FileSharing::Download::State> FileSharing::Download::state() const
+{
+    return &d->state;
+}
+
+/*! Returns the number of bytes that have been downloaded. */
+QBindable<quint64> FileSharing::Download::bytesTransferred() const
+{
+    return &d->bytesTransferred;
+}
+
+/*! Returns the number of bytes to be downloaded or 0 if unknown. */
+QBindable<quint64> FileSharing::Download::bytesTotal() const
+{
+    return &d->bytesTotal;
+}
+
+/*! Cancels the download. Nothing is left in the directory. */
+void FileSharing::Download::cancel()
+{
+    auto data = d;
+    if (data->result) {
+        return;
+    }
+    data->finish(Cancelled());
+    if (auto cancelTransfer = std::exchange(data->cancelTransfer, {})) {
+        cancelTransfer();
+    }
+}
+
+/*! Returns the result of the download. */
+QXmppTask<FileSharing::Download::Result> FileSharing::Download::result() const
+{
+    if (d->result) {
+        return makeReadyTask(Result(*d->result));
+    }
+    d->waiting.emplace_back();
+    return d->waiting.back().task();
+}
+
+/*!
     Returns the data of the first thumbnail of \a fileShare contained in \a dataBlobs, e.g. for a
     received message its QXmppMessage::bitsOfBinaryData().
 
@@ -495,6 +622,88 @@ void FileSharing::addThumbnail(QXmppFileUpload::FileResult &file, const QByteArr
     metadata.setThumbnails(thumbnails);
     file.fileShare.setMetadata(metadata);
     file.dataBlobs.append(std::move(blob));
+}
+
+// Creates a name for a downloaded file. The name in the metadata is set by the sender, so it must
+// not contain a path, hide the file or pretend to have another extension.
+static QString createFileName(const QXmppFileMetadata &metadata)
+{
+    // Most file systems allow 255 bytes, a number may be added.
+    constexpr qsizetype MaxFileNameSize = 200;
+
+    QString name;
+    const auto originalName = metadata.filename().value_or(QString());
+    for (const auto c : originalName) {
+        if (c == u'/' || c == u'\\') {
+            name.clear();
+        } else if (c.category() != QChar::Other_Control && c.category() != QChar::Other_Format && !QStringView(u"<>:\"|?*").contains(c)) {
+            name.append(c);
+        }
+    }
+    while (name.startsWith(u'.') || name.startsWith(u' ')) {
+        name.removeFirst();
+    }
+    // not supported by Windows
+    while (name.endsWith(u'.') || name.endsWith(u' ')) {
+        name.chop(1);
+    }
+    static const QRegularExpression reservedName(u"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\\.|$)"_s, QRegularExpression::CaseInsensitiveOption);
+    if (reservedName.match(name).hasMatch()) {
+        name.prepend(u'_');
+    }
+    if (name.isEmpty()) {
+        name = u"file"_s;
+    }
+
+    // The application opening the file is usually chosen by the extension.
+    QString extension;
+    if (const auto mediaType = metadata.mediaType(); mediaType && mediaType->isValid() && !mediaType->isDefault()) {
+        const auto suffixes = mediaType->suffixes();
+        const bool hasSuffix = std::ranges::any_of(suffixes, [&](const QString &suffix) {
+            return name.endsWith(u'.' + suffix, Qt::CaseInsensitive);
+        });
+        if (!hasSuffix && !suffixes.isEmpty()) {
+            extension = u'.' + mediaType->preferredSuffix();
+        }
+    }
+    if (extension.isEmpty()) {
+        if (const auto suffix = QFileInfo(name).suffix(); !suffix.isEmpty() && suffix.size() < name.size() - 1) {
+            extension = u'.' + suffix;
+            name.chop(extension.size());
+        }
+    }
+    // a long "extension" is not one
+    if (extension.toUtf8().size() > MaxFileNameSize / 2) {
+        name += extension;
+        extension.clear();
+    }
+    while (name.toUtf8().size() + extension.toUtf8().size() > MaxFileNameSize) {
+        // whole code points
+        name.chop(name.size() > 1 && name.back().isLowSurrogate() ? 2 : 1);
+    }
+    return name + extension;
+}
+
+// Moves a file to a name not used yet in the directory. Returns the path.
+static std::optional<QString> moveToUniqueName(const QString &filePath, const QDir &directory, const QString &fileName)
+{
+    const auto suffix = QFileInfo(fileName).suffix();
+    const auto extension = suffix.isEmpty() ? QString() : u'.' + suffix;
+    const auto baseName = fileName.chopped(extension.size());
+
+    constexpr int MaxAttempts = 10000;
+    for (int i = 0; i < MaxAttempts; i++) {
+        const auto target = directory.absoluteFilePath(i == 0 ? fileName : baseName + u" ("_s + QString::number(i) + u')' + extension);
+        // does not replace a file
+        if (QFile::rename(filePath, target)) {
+            return target;
+        }
+        if (!QFileInfo::exists(target)) {
+            // the file name is not the reason
+            return {};
+        }
+    }
+    return {};
 }
 
 /*!
@@ -931,6 +1140,8 @@ public:
 
     \section1 Receiving files
 
+    downloadFile() downloads a file into a directory.
+
     Received messages with \xep{0066}{Out of Band Data} containing HTTP URLs contain the files in
     QXmppMessage::sharedFiles(), unless the sender supports stateless file sharing. If the body is
     the URL of the file, it is marked as fallback for \c urn:xmpp:sfs:0 (QXmppFallback).
@@ -1255,6 +1466,109 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
     }
 
     return download;
+}
+
+/*!
+    Downloads a file into \a directory, which is created if needed.
+
+    The file is named as in the metadata of \a fileShare. A number is added if such a file already
+    exists and characters that are not allowed are removed. The file does not appear before it has
+    been downloaded, decrypted and verified completely.
+
+    If the file has several sources, the next one is used if downloading fails.
+
+    \code
+    auto download = manager->downloadFile(message.sharedFiles().constFirst(), directory);
+    m_progressNotifier = download.bytesTransferred().addNotifier([] { ... });
+    download.result().then(this, [](QXmpp::FileSharing::Download::Result &&result) { ... });
+    \endcode
+
+    \since QXmpp 1.18
+*/
+FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare &fileShare, const QString &directory)
+{
+    FileSharing::Download download;
+    auto &data = *download.d;
+    data.bytesTotal = fileShare.metadata().size().value_or(0);
+    data.directory = QDir(directory);
+    data.fileName = createFileName(fileShare.metadata());
+
+    if (!data.directory.mkpath(u"."_s)) {
+        data.finish(QXmppError { u"The directory for the file could not be created"_s, {} });
+        return download;
+    }
+    data.partialFilePath = data.directory.absoluteFilePath(u'.' + QXmppUtils::generateStanzaHash(16) + u".part"_s);
+
+    QList<std::any> sources;
+    fileShare.visitSources([&](const std::any &source) {
+        if (providerForSource(source)) {
+            sources.append(source);
+        }
+        return false;
+    });
+    downloadNextSource(download.d, fileShare, std::move(sources), QXmppError { u"The file has no source that can be downloaded"_s, {} });
+    return download;
+}
+
+// Downloads a file from the first source, or the next one if that fails.
+void QXmppFileSharingManager::downloadNextSource(std::shared_ptr<FileSharing::Download::Data> data, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error)
+{
+    if (sources.isEmpty()) {
+        data->finish(std::move(*error));
+        return;
+    }
+
+    auto output = std::make_unique<QFile>(data->partialFilePath);
+    if (!output->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        data->finish(QXmppError::fromFileDevice(*output));
+        return;
+    }
+
+    QXmppFileShare source;
+    source.setMetadata(fileShare.metadata());
+    source.addSource(sources.takeFirst());
+    auto transfer = downloadFile(source, std::move(output));
+
+    std::weak_ptr<QXmppFileDownload> weakTransfer = transfer;
+    auto onFinished = [this, data, weakTransfer, fileShare, sources]() {
+        const auto transfer = weakTransfer.lock();
+        data->cancelTransfer = {};
+        if (data->result) {
+            // cancelled
+            data->removePartialFile();
+            return;
+        }
+        const auto result = transfer->result();
+        if (auto *downloaded = std::get_if<QXmppFileDownload::Downloaded>(&result)) {
+            if (auto filePath = moveToUniqueName(data->partialFilePath, data->directory, data->fileName)) {
+                data->finish(FileSharing::Downloaded { *filePath, downloaded->hashVerificationResult });
+            } else {
+                data->finish(QXmppError { u"The downloaded file could not be renamed"_s, {} });
+            }
+        } else if (auto *error = std::get_if<QXmppError>(&result)) {
+            downloadNextSource(data, fileShare, sources, *error);
+        } else {
+            data->finish(Cancelled());
+        }
+    };
+    if (transfer->isFinished()) {
+        onFinished();
+        return;
+    }
+
+    connect(transfer.get(), &QXmppFileDownload::progressChanged, this, [weakTransfer, data]() {
+        if (const auto transfer = weakTransfer.lock()) {
+            data->bytesTransferred = transfer->bytesTransferred();
+            if (transfer->bytesTotal() > 0) {
+                data->bytesTotal = transfer->bytesTotal();
+            }
+        }
+    });
+    connect(transfer.get(), &QXmppFileDownload::finished, this, onFinished);
+    // also keeps the transfer alive
+    data->cancelTransfer = [transfer] {
+        transfer->cancel();
+    };
 }
 
 /*!
