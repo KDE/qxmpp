@@ -12,11 +12,11 @@ if(NOT ECM_FOUND)
         "(provides ECMGenerateQDoc).")
 endif()
 
-# ECMGenerateQDoc needs the KDE_INSTALL_* variables. KDEInstallDirs also forces
-# CMAKE_INSTALL_PREFIX to the ECM prefix if the user did not set one. That must
-# not happen here: src/ already computed its install paths with the old prefix.
-set(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT OFF)
-include(KDEInstallDirs)
+# ECMGenerateQDoc reads these two KDE_INSTALL_* variables. They are set here
+# instead of including KDEInstallDirs: after GNUInstallDirs that warns for every
+# directory and it can change CMAKE_INSTALL_PREFIX after src/ used it.
+set(KDE_INSTALL_DATAROOTDIR "${CMAKE_INSTALL_DATAROOTDIR}")
+set(KDE_INSTALL_QTQCHDIR "${CMAKE_INSTALL_DATAROOTDIR}/doc/qch")
 include(ECMQueryQt)
 
 # ECMGenerateQDoc hard-codes the output to ${CMAKE_BINARY_DIR}/.doc unless
