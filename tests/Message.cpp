@@ -65,6 +65,7 @@ private:
     Q_SLOT void testBobData();
     Q_SLOT void testFallbackIndication();
     Q_SLOT void fallbackBodies();
+    Q_SLOT void fallbackWithoutChildren();
     Q_SLOT void testStanzaIds();
     Q_SLOT void testSlashMe_data();
     Q_SLOT void testSlashMe();
@@ -1158,6 +1159,33 @@ void tst_QXmppMessage::fallbackBodies()
     QCOMPARE(message.readFallbackText(QXmppFallback::Subject, u"urn:xmpp:reply:0"), QString());
 
     QCOMPARE(message.readReplyQuoteFromBody(), "Anna wrote:\nHi, how are you?\n");
+}
+
+void tst_QXmppMessage::fallbackWithoutChildren()
+{
+    const QByteArray xml = QByteArrayLiteral(
+        "<message to='anna@example.com' id='message-id1' type='chat'>"
+        "<subject>Example subject</subject>"
+        "<body>Your client does not support urn:example:0.</body>"
+        "<fallback xmlns='urn:xmpp:fallback:0' for='urn:example:0'/>"
+        "</message>");
+
+    QXmppMessage message;
+    parsePacket(message, xml);
+
+    QCOMPARE(message.fallbackMarkers().size(), 1);
+    QVERIFY(message.fallbackMarkers().constFirst().references().isEmpty());
+
+    // XEP-0428 section 2.2: without children the marker applies to body and subject
+    QCOMPARE(message.readFallbackRemovedText(QXmppFallback::Body, { u"urn:example:0"_s }), QString());
+    QCOMPARE(message.readFallbackRemovedText(QXmppFallback::Subject, { u"urn:example:0"_s }), QString());
+    QCOMPARE(message.readFallbackRemovedText(QXmppFallback::Body, { u"urn:example:1"_s }), u"Your client does not support urn:example:0."_s);
+    QCOMPARE(message.readFallbackRemovedText(QXmppFallback::Subject, { u"urn:example:1"_s }), u"Example subject"_s);
+
+    QCOMPARE(message.readFallbackText(QXmppFallback::Body, u"urn:example:0"), u"Your client does not support urn:example:0."_s);
+    QCOMPARE(message.readFallbackText(QXmppFallback::Subject, u"urn:example:0"), u"Example subject"_s);
+    QCOMPARE(message.readFallbackText(QXmppFallback::Body, u"urn:example:1"), QString());
+    QCOMPARE(message.readFallbackText(QXmppFallback::Subject, u"urn:example:1"), QString());
 }
 
 void tst_QXmppMessage::testStanzaIds()
