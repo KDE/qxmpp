@@ -5,70 +5,29 @@
 #include "QXmppHash.h"
 #include "QXmppHashing_p.h"
 
-#include "Algorithms.h"
 #include "Async.h"
 #include "StringLiterals.h"
 
+#include <algorithm>
+#include <atomic>
+#include <functional>
+#include <mutex>
+
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFuture>
-#include <QFutureInterface>
 #include <QIODevice>
-#include <QRunnable>
+#include <QPromise>
 #include <QThreadPool>
 
 using namespace QXmpp;
 using namespace QXmpp::Private;
 
-class HashGenerator;
+constexpr qint64 BUFFER_SIZE = 128 * 1024;
 
-// 8 kB
-constexpr std::size_t PROCESS_SYNC_MAX_SIZE = 32 * 1024;
-// 512 kB (two buffers are used so 1 MB)
-constexpr std::size_t BUFFER_SIZE = 512 * 1024;
-
-static HashAlgorithm toHashAlgorithm(QCryptographicHash::Algorithm algorithm)
-{
-    switch (algorithm) {
-    case QCryptographicHash::Md4:
-    case QCryptographicHash::Keccak_224:
-    case QCryptographicHash::Keccak_256:
-    case QCryptographicHash::Keccak_384:
-    case QCryptographicHash::Keccak_512:
-    case QCryptographicHash::Sha3_224:
-    case QCryptographicHash::Sha3_384:
-    case QCryptographicHash::Blake2b_160:
-    case QCryptographicHash::Blake2b_384:
-    case QCryptographicHash::Blake2s_128:
-    case QCryptographicHash::Blake2s_160:
-    case QCryptographicHash::Blake2s_224:
-    case QCryptographicHash::Blake2s_256:
-#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
-    case QCryptographicHash::NumAlgorithms:
-#endif
-        return HashAlgorithm::Unknown;
-    case QCryptographicHash::Md5:
-        return HashAlgorithm::Md5;
-    case QCryptographicHash::Sha1:
-        return HashAlgorithm::Sha1;
-    case QCryptographicHash::Sha224:
-        return HashAlgorithm::Sha224;
-    case QCryptographicHash::Sha256:
-        return HashAlgorithm::Sha256;
-    case QCryptographicHash::Sha384:
-        return HashAlgorithm::Sha384;
-    case QCryptographicHash::Sha512:
-        return HashAlgorithm::Sha512;
-    case QCryptographicHash::Sha3_256:
-        return HashAlgorithm::Sha3_256;
-    case QCryptographicHash::Sha3_512:
-        return HashAlgorithm::Sha3_512;
-    case QCryptographicHash::Blake2b_256:
-        return HashAlgorithm::Blake2b_256;
-    case QCryptographicHash::Blake2b_512:
-        return HashAlgorithm::Blake2b_512;
-    }
-    return HashAlgorithm::Unknown;
-}
+// Hashing is limited by the CPU, so more threads would only slow down the application. With a
+// second thread, small files do not always have to wait for a large one.
+constexpr int THREAD_COUNT = 2;
 
 std::optional<QCryptographicHash::Algorithm> QXmpp::Private::toQCryptographicHashAlgorithm(HashAlgorithm algorithm)
 {
@@ -162,278 +121,159 @@ uint16_t QXmpp::Private::hashPriority(HashAlgorithm algorithm)
     return 0;
 }
 
-auto makeReadyResult(HashingResult::Result result, std::unique_ptr<QIODevice> device)
-{
-    return makeReadyFuture<HashingResultPtr>(std::make_shared<HashingResult>(std::move(result), std::move(device)));
-}
-
 auto makeReadyResult(HashVerificationResult::Result result, std::unique_ptr<QIODevice> data)
 {
     return makeReadyFuture<HashVerificationResultPtr>(std::make_shared<HashVerificationResult>(result, std::move(data)));
 }
 
-auto deviceSize(QIODevice &device) -> std::optional<std::size_t>
+namespace {
+
+// Hashing large files takes long, so it must not block the global thread pool.
+class HashingThreadPool
 {
-    if (!device.isSequential()) {
-        if (auto size = device.size(); size >= 0) {
-            return size;
-        }
-    }
-    return std::nullopt;
-}
-
-HashingResult calculateHashesSync(std::unique_ptr<QIODevice> data, const std::vector<QCryptographicHash::Algorithm> &algorithms)
-{
-    std::vector<QXmppHash> results;
-    results.reserve(algorithms.size());
-    for (auto algorithm : algorithms) {
-        QCryptographicHash hasher(algorithm);
-        data->seek(0);
-        if (!hasher.addData(data.get())) {
-            return { QXmppError::fromIoDevice(*data), std::move(data) };
-        }
-
-        QXmppHash hash;
-        hash.setAlgorithm(toHashAlgorithm(algorithm));
-        hash.setHash(hasher.result());
-        results.push_back(hash);
-    }
-    return { std::move(results), std::move(data) };
-}
-
-struct BufferReader : public QRunnable {
-    BufferReader(HashGenerator &creator)
-        : generator(creator)
-    {
-        setAutoDelete(false);
-    }
-    ~BufferReader() override = default;
-
-    void run() override;
-
-    HashGenerator &generator;
-};
-
-struct HashProcessor : public QRunnable {
-    HashProcessor(HashGenerator *generator, QCryptographicHash::Algorithm algorithm)
-        : generator(generator),
-          hash(std::make_unique<QCryptographicHash>(algorithm)),
-          algorithm(algorithm)
-    {
-        setAutoDelete(false);
-    }
-    HashProcessor(HashProcessor &&other) noexcept
-        : generator(other.generator),
-          hash(std::move(other.hash)),
-          algorithm(other.algorithm)
-    {
-    }
-    ~HashProcessor() override = default;
-
-    void run() override;
-
-    HashGenerator *generator;
-    std::unique_ptr<QCryptographicHash> hash;
-    QCryptographicHash::Algorithm algorithm;
-};
-
-class HashGenerator : public QObject
-{
-    Q_OBJECT
-    Q_DISABLE_COPY(HashGenerator)
 public:
-    static void calculateHashes(std::unique_ptr<QIODevice> data,
-                                std::vector<HashAlgorithm> algorithms,
-                                std::function<void(HashingResult)> reportResult,
-                                std::function<bool()> isCancelled)
+    HashingThreadPool()
     {
-        // convert to QCryptographicHash::Algorithm for hashing
-        auto qtAlgorithms = transform<std::vector<QCryptographicHash::Algorithm>>(algorithms, [](auto algorithm) {
-            auto converted = toQCryptographicHashAlgorithm(algorithm);
-            Q_ASSERT_X(converted.has_value(), "calculate hashes", "Must only be called with algorithms supported by QCryptographicHash");
-            return *converted;
-        });
+        m_pool.setMaxThreadCount(THREAD_COUNT);
+    }
+    ~HashingThreadPool()
+    {
+        qRemovePostRoutine(&stopInstance);
+        stop();
+    }
 
-        // check for readability
-        if (!data->isOpen() || !data->isReadable()) {
-            reportResult({ QXmppError {
-                               u"Input data is not opened for reading."_s,
-                               std::any() },
-                           std::move(data) });
-            return;
-        }
-        data->setParent(nullptr);
-        // We don't want to move data to the right thread each time and we don't need the event
-        // processing here anyways.
-        data->moveToThread(nullptr);
+    static HashingThreadPool &instance()
+    {
+        static HashingThreadPool pool;
+        return pool;
+    }
 
-        // optimization for small data
-        if (auto size = deviceSize(*data)) {
-            if ((algorithms.size() * data->size()) <= PROCESS_SYNC_MAX_SIZE) {
-                reportResult(calculateHashesSync(std::move(data), std::move(qtAlgorithms)));
-                return;
+    void start(std::function<void()> &&job)
+    {
+        {
+            // the routines are only called once and an application may be created again
+            std::lock_guard locker(m_mutex);
+            if (!m_postRoutineAdded && QCoreApplication::instance()) {
+                m_postRoutineAdded = true;
+                qAddPostRoutine(&stopInstance);
             }
         }
-
-        // start normal hash calculation with hash generator
-        new HashGenerator(std::move(data), std::move(qtAlgorithms), std::move(reportResult), std::move(isCancelled));
+        m_pool.start(std::move(job));
     }
 
-    HashGenerator(std::unique_ptr<QIODevice> data,
-                  std::vector<QCryptographicHash::Algorithm> algorithms,
-                  std::function<void(HashingResult)> reportResult,
-                  std::function<bool()> isCancelled)
-        : m_data(std::move(data)),
-          m_bufferReader(*this),
-          m_reportResult(std::move(reportResult)),
-          m_isCancelled(std::move(isCancelled))
+    bool isStopping() const { return m_stopping; }
+
+private:
+    static void stopInstance() { instance().stop(); }
+
+    // cancels all jobs, so the application can exit without waiting for large files
+    void stop()
     {
-        // create hash processors
-        m_hashProcessors = transform<std::vector<HashProcessor>>(algorithms, [this](auto algorithm) {
-            return HashProcessor(this, algorithm);
-        });
+        m_stopping = true;
+        m_pool.waitForDone();
+        m_stopping = false;
 
-        // create buffers
-        auto size = deviceSize(*m_data);
-        if (size && *size <= 2 * BUFFER_SIZE) {
-            // read everything in one go
-            m_readBuffer.reserve(*size);
-        } else {
-            m_readBuffer.reserve(BUFFER_SIZE);
-            m_processBuffer.reserve(BUFFER_SIZE);
-        }
-
-        // start reading buffer
-        m_runningJobs = 1;
-        QThreadPool::globalInstance()->start(&m_bufferReader);
-    }
-    ~HashGenerator() override = default;
-
-    void startNextIteration()
-    {
-        if (m_errorOccurred) {
-            // error has been reported already
-            deleteLater();
-            return;
-        }
-
-        // reading was already finished, processing of the last data is now also finished
-        if (m_readingFinished) {
-            finish();
-            deleteLater();
-            return;
-        }
-
-        // check for cancellation
-        if (m_isCancelled()) {
-            m_reportResult({ Cancelled(), std::move(m_data) });
-            deleteLater();
-            return;
-        }
-
-        m_readingFinished = m_data->atEnd();
-
-        // swap buffers: read data is now processed, the buffer of the
-        // processed data is reused as new read buffer
-        m_processBuffer.swap(m_readBuffer);
-
-        // reset counter
-        if (m_readingFinished) {
-            m_runningJobs = int(m_hashProcessors.size());
-        } else {
-            m_runningJobs = int(m_hashProcessors.size() + 1);
-        }
-
-        auto *pool = QThreadPool::globalInstance();
-        // optimization: don't restart the buffer reader if we know no more bytes can be read
-        if (!m_readingFinished) {
-            pool->start(&m_bufferReader);
-        }
-        // start all hash processors
-        for (auto &hashProcessor : m_hashProcessors) {
-            hashProcessor.setAutoDelete(false);
-            pool->start(&hashProcessor);
-        }
+        std::lock_guard locker(m_mutex);
+        m_postRoutineAdded = false;
     }
 
-    void reportJobFinished()
-    {
-        if (!m_runningJobs.deref()) {
-            // no other jobs are running anymore
-            // all hashes have processed the current buffer
-            // a new buffer has been read
-            startNextIteration();
-        }
-    }
-
-    void reportBufferReadError(QXmppError err)
-    {
-        m_errorOccurred = true;
-        m_reportResult({ std::move(err), std::move(m_data) });
-    }
-
-    void finish()
-    {
-        auto hashes = transform<std::vector<QXmppHash>>(m_hashProcessors, [](const auto &processor) {
-            QXmppHash hash;
-            hash.setAlgorithm(toHashAlgorithm(processor.algorithm));
-            hash.setHash(processor.hash->result());
-            return hash;
-        });
-        m_reportResult({ std::move(hashes), std::move(m_data) });
-    }
-
-    bool m_errorOccurred = false;
-    bool m_readingFinished = false;
-    std::unique_ptr<QIODevice> m_data;
-    std::vector<char> m_readBuffer;
-    std::vector<char> m_processBuffer;
-    QAtomicInt m_runningJobs = 0;
-    std::vector<HashProcessor> m_hashProcessors;
-    BufferReader m_bufferReader;
-    std::function<void(HashingResult)> m_reportResult;
-    std::function<bool()> m_isCancelled;
+    std::atomic<bool> m_stopping = false;
+    std::mutex m_mutex;
+    bool m_postRoutineAdded = false;
+    QThreadPool m_pool;
 };
 
-void BufferReader::run()
+}  // namespace
+
+// Reads the data once and calculates all hashes at the same time.
+template<typename IsCancelled>
+static HashingResult::Result hashDevice(QIODevice &device, const std::vector<HashAlgorithm> &algorithms, IsCancelled isCancelled)
 {
-    auto &data = *generator.m_data;
-    auto &buffer = generator.m_readBuffer;
-
-    buffer.resize(buffer.capacity());
-    auto readBytes = data.read(buffer.data(), buffer.size());
-
-    // negative values indicate errors
-    if (readBytes < 0) {
-        buffer.resize(0);
-        generator.reportBufferReadError(QXmppError::fromIoDevice(*generator.m_data));
-    } else {
-        buffer.resize(readBytes);
+    if (!device.isOpen() || !device.isReadable()) {
+        return QXmppError { u"Input data is not opened for reading."_s, {} };
     }
-    generator.reportJobFinished();
+    if (!device.isSequential() && !device.seek(0)) {
+        return QXmppError::fromIoDevice(device);
+    }
+
+    std::vector<std::unique_ptr<QCryptographicHash>> hashers;
+    hashers.reserve(algorithms.size());
+    for (auto algorithm : algorithms) {
+        const auto qtAlgorithm = toQCryptographicHashAlgorithm(algorithm);
+        if (!qtAlgorithm) {
+            return QXmppError { u"Unsupported hash algorithm."_s, {} };
+        }
+        hashers.push_back(std::make_unique<QCryptographicHash>(*qtAlgorithm));
+    }
+
+    QByteArray buffer(BUFFER_SIZE, Qt::Uninitialized);
+    while (true) {
+        if (isCancelled()) {
+            return Cancelled();
+        }
+
+        const auto size = device.read(buffer.data(), buffer.size());
+        if (size < 0) {
+            return QXmppError::fromIoDevice(device);
+        }
+        if (size == 0) {
+            // e.g. files of some file systems report a wrong size
+            if (!device.atEnd()) {
+                return QXmppError { u"The input data is shorter than its size."_s, {} };
+            }
+            break;
+        }
+
+        for (const auto &hasher : hashers) {
+            hasher->addData(QByteArrayView(buffer.constData(), size));
+        }
+    }
+
+    std::vector<QXmppHash> hashes;
+    hashes.reserve(hashers.size());
+    for (std::size_t i = 0; i < hashers.size(); i++) {
+        QXmppHash hash;
+        hash.setAlgorithm(algorithms[i]);
+        hash.setHash(hashers[i]->result());
+        hashes.push_back(std::move(hash));
+    }
+    return hashes;
 }
 
-void HashProcessor::run()
+template<typename Result, typename Convert>
+static QFuture<Result> hashInBackground(std::unique_ptr<QIODevice> data, std::vector<HashAlgorithm> algorithms, Convert convert)
 {
-    auto &buffer = generator->m_processBuffer;
-    hash->addData(QByteArrayView(buffer.data(), buffer.size()));
-    generator->reportJobFinished();
+    struct Job {
+        QPromise<Result> promise;
+        std::unique_ptr<QIODevice> data;
+        std::vector<HashAlgorithm> algorithms;
+        Convert convert;
+    };
+
+    // the device is used and possibly deleted by another thread, it does not need event processing
+    data->setParent(nullptr);
+    data->moveToThread(nullptr);
+
+    // QThreadPool requires copyable functions before Qt 6.6
+    auto job = std::make_shared<Job>(Job { {}, std::move(data), std::move(algorithms), std::move(convert) });
+    job->promise.start();
+
+    auto &pool = HashingThreadPool::instance();
+    pool.start([job, &pool] {
+        auto result = hashDevice(*job->data, job->algorithms, [&] {
+            return job->promise.isCanceled() || pool.isStopping();
+        });
+        job->promise.addResult(job->convert(HashingResult(std::move(result), std::move(job->data))));
+        job->promise.finish();
+    });
+    return job->promise.future();
 }
 
 QFuture<HashingResultPtr> QXmpp::Private::calculateHashes(std::unique_ptr<QIODevice> data, std::vector<HashAlgorithm> algorithms)
 {
-    QFutureInterface<HashingResultPtr> interface;
-    auto finish = [interface](HashingResult &&result) mutable {
-        interface.reportResult(std::make_shared<HashingResult>(std::move(result)));
-        interface.reportFinished();
-    };
-    auto isCancelled = [interface]() mutable {
-        return interface.isCanceled();
-    };
-
-    // object will delete itself using QObject::deleteLater()
-    HashGenerator::calculateHashes(std::move(data), std::move(algorithms), std::move(finish), std::move(isCancelled));
-    return interface.future();
+    return hashInBackground<HashingResultPtr>(std::move(data), std::move(algorithms), [](HashingResult &&result) {
+        return std::make_shared<HashingResult>(std::move(result));
+    });
 }
 
 QFuture<HashVerificationResultPtr> QXmpp::Private::verifyHashes(std::unique_ptr<QIODevice> data, std::vector<QXmppHash> hashes)
@@ -467,19 +307,8 @@ QFuture<HashVerificationResultPtr> QXmpp::Private::verifyHashes(std::unique_ptr<
         return std::get<QXmppError>(std::move(result));
     };
 
-    QFutureInterface<HashVerificationResultPtr> interface;
-    auto finish = [interface, expected, verifyResult](HashingResult &&hashingResult) mutable {
+    return hashInBackground<HashVerificationResultPtr>(std::move(data), { expected.algorithm() }, [expected, verifyResult](HashingResult &&hashingResult) {
         auto &[result, data] = hashingResult;
-
-        interface.reportResult(std::make_shared<HashVerificationResult>(verifyResult(result, expected), std::move(data)));
-        interface.reportFinished();
-    };
-    auto isCancelled = [interface]() {
-        return interface.isCanceled();
-    };
-
-    HashGenerator::calculateHashes(std::move(data), { expected.algorithm() }, std::move(finish), std::move(isCancelled));
-    return interface.future();
+        return std::make_shared<HashVerificationResult>(verifyResult(result, expected), std::move(data));
+    });
 }
-
-#include "QXmppHashing.moc"

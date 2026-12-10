@@ -32,10 +32,15 @@
 #include "XmlWriter.h"
 #include "util.h"
 
+#include <atomic>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 
+#include <QBuffer>
 #include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QObject>
 #include <QScopeGuard>
@@ -339,6 +344,10 @@ void tst_QXmppUtils::testCalculateHashes_data()
         << u":/test.svg"_s
         << QByteArray::fromHex("a5e86044842e4c8306e9e2ee041fc26d57d172d5cb32346d5ee467c97c5a0b0b2350bc5a4a3dc76b92c48585c2ebbb01cf47fa59a88420fe7bba8f2a18af6f07")
         << HashAlgorithm::Blake2b_512;
+    QTest::newRow("svg/blake2b-256")
+        << u":/test.svg"_s
+        << QByteArray::fromHex("18332ce19f08ec4d238c68a8046758b87c2b9ab78e735eb23ddb420a30678e55")
+        << HashAlgorithm::Blake2b_256;
     QTest::newRow("bmp/sha3-256")
         << u":/test.bmp"_s
         << QByteArray::fromHex("e50ffd13bb279932923ee10ba6847bec7546f77747074d1a7eeeb82228daf257")
@@ -432,6 +441,407 @@ void tst_QXmppUtils::testNamespaces()
 }
 
 }  // namespace Utils
+
+// ============================================================
+
+namespace Hashing {
+
+using namespace QXmpp;
+using namespace QXmpp::Private;
+
+constexpr qint64 BUFFER_SIZE = 128 * 1024;
+// as many files are hashed at the same time
+constexpr int THREAD_COUNT = 2;
+
+static const std::vector<HashAlgorithm> &allAlgorithms()
+{
+    static const std::vector<HashAlgorithm> algorithms {
+        HashAlgorithm::Md5,
+        HashAlgorithm::Sha1,
+        HashAlgorithm::Sha224,
+        HashAlgorithm::Sha256,
+        HashAlgorithm::Sha384,
+        HashAlgorithm::Sha512,
+        HashAlgorithm::Sha3_256,
+        HashAlgorithm::Sha3_512,
+        HashAlgorithm::Blake2b_256,
+        HashAlgorithm::Blake2b_512,
+    };
+    return algorithms;
+}
+
+static QByteArray testData(qint64 size)
+{
+    QByteArray data(size, Qt::Uninitialized);
+    for (qint64 i = 0; i < size; i++) {
+        data[i] = char((i * 31 + i / 251) & 0xff);
+    }
+    return data;
+}
+
+static std::unique_ptr<QBuffer> openBuffer(const QByteArray &data)
+{
+    auto buffer = std::make_unique<QBuffer>();
+    buffer->setData(data);
+    [&]() { QVERIFY(buffer->open(QIODevice::ReadOnly)); }();
+    return buffer;
+}
+
+static QXmppHash makeHash(HashAlgorithm algorithm, const QByteArray &value)
+{
+    QXmppHash hash;
+    hash.setAlgorithm(algorithm);
+    hash.setHash(value);
+    return hash;
+}
+
+// Never ends. Counts how many of the devices exist and are being read.
+class EndlessDevice : public QIODevice
+{
+public:
+    struct Counters {
+        std::atomic<int> devices = 0;
+        std::atomic<int> started = 0;
+    };
+
+    explicit EndlessDevice(Counters &counters)
+        : m_counters(counters)
+    {
+        m_counters.devices++;
+        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+    }
+    ~EndlessDevice() override { m_counters.devices--; }
+
+    bool isSequential() const override { return true; }
+    qint64 readData(char *data, qint64 size) override
+    {
+        if (!std::exchange(m_started, true)) {
+            m_counters.started++;
+        }
+        QThread::usleep(100);
+        std::fill_n(data, size, 'x');
+        return size;
+    }
+    qint64 writeData(const char *, qint64) override { return -1; }
+
+private:
+    Counters &m_counters;
+    bool m_started = false;
+};
+
+// Claims to have size bytes, but delivers only the first ones. Fails then if an error is set.
+class BrokenDevice : public QIODevice
+{
+public:
+    BrokenDevice(qint64 size, qint64 available, const QString &error = {})
+        : m_size(size), m_available(available), m_error(error)
+    {
+        open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+    }
+
+    qint64 size() const override { return m_size; }
+    qint64 readData(char *data, qint64 size) override
+    {
+        const auto readSize = std::min(size, m_available - pos());
+        if (readSize <= 0 && !m_error.isEmpty()) {
+            setErrorString(m_error);
+            return -1;
+        }
+        std::fill_n(data, readSize, 'x');
+        return readSize;
+    }
+    qint64 writeData(const char *, qint64) override { return -1; }
+
+private:
+    qint64 m_size;
+    qint64 m_available;
+    QString m_error;
+};
+
+class tst_Hashing : public QObject
+{
+    Q_OBJECT
+
+private:
+    Q_SLOT void sizes_data();
+    Q_SLOT void sizes();
+    Q_SLOT void noAlgorithms();
+    Q_SLOT void unsupportedAlgorithm();
+    Q_SLOT void readsFromStart_data();
+    Q_SLOT void readsFromStart();
+    Q_SLOT void returnsDevice();
+    Q_SLOT void notOpen();
+    Q_SLOT void readError();
+    Q_SLOT void shorterThanSize_data();
+    Q_SLOT void shorterThanSize();
+    Q_SLOT void blockingResult();
+    Q_SLOT void cancelBeforeStart();
+    Q_SLOT void cancelRunning();
+    Q_SLOT void cancelFinished();
+    Q_SLOT void severalFiles();
+    Q_SLOT void withoutEventLoop();
+    Q_SLOT void verify_data();
+    Q_SLOT void verify();
+    Q_SLOT void verifyReadError();
+    Q_SLOT void verifyCancel();
+};
+
+void tst_Hashing::sizes_data()
+{
+    QTest::addColumn<qint64>("size");
+
+    for (qint64 size : { qint64(0), qint64(1), BUFFER_SIZE - 1, BUFFER_SIZE, BUFFER_SIZE + 1, 2 * BUFFER_SIZE, 10 * BUFFER_SIZE + 7 }) {
+        QTest::addRow("%lld", size) << size;
+    }
+}
+
+void tst_Hashing::sizes()
+{
+    QFETCH(qint64, size);
+
+    const auto data = testData(size);
+    auto result = wait(calculateHashes(openBuffer(data), allAlgorithms()));
+    auto hashes = expectVariant<std::vector<QXmppHash>>(result->result);
+    QCOMPARE(hashes.size(), allAlgorithms().size());
+    for (std::size_t i = 0; i < hashes.size(); i++) {
+        QCOMPARE(hashes[i].algorithm(), allAlgorithms()[i]);
+        QCOMPARE(hashes[i].hash(), QCryptographicHash::hash(data, *toQCryptographicHashAlgorithm(allAlgorithms()[i])));
+    }
+}
+
+void tst_Hashing::noAlgorithms()
+{
+    auto result = wait(calculateHashes(openBuffer("abc"), {}));
+    QVERIFY(expectVariant<std::vector<QXmppHash>>(result->result).empty());
+}
+
+void tst_Hashing::unsupportedAlgorithm()
+{
+    auto result = wait(calculateHashes(openBuffer("abc"), { HashAlgorithm::Sha256, HashAlgorithm::Shake128 }));
+    expectVariant<QXmppError>(result->result);
+}
+
+void tst_Hashing::readsFromStart_data()
+{
+    QTest::addColumn<qint64>("size");
+
+    QTest::newRow("small") << qint64(1000);
+    QTest::newRow("large") << 3 * BUFFER_SIZE;
+}
+
+void tst_Hashing::readsFromStart()
+{
+    QFETCH(qint64, size);
+
+    const auto data = testData(size);
+    auto buffer = openBuffer(data);
+    QVERIFY(buffer->seek(100));
+    auto result = wait(calculateHashes(std::move(buffer), { HashAlgorithm::Sha256 }));
+    auto hashes = expectVariant<std::vector<QXmppHash>>(result->result);
+    QCOMPARE(hashes.front().hash(), QCryptographicHash::hash(data, QCryptographicHash::Sha256));
+}
+
+void tst_Hashing::returnsDevice()
+{
+    auto buffer = openBuffer("abc");
+    auto *device = buffer.get();
+    auto result = wait(calculateHashes(std::move(buffer), { HashAlgorithm::Sha256 }));
+    QCOMPARE(result->data.get(), device);
+}
+
+void tst_Hashing::notOpen()
+{
+    auto result = wait(calculateHashes(std::make_unique<QBuffer>(), { HashAlgorithm::Sha256 }));
+    expectVariant<QXmppError>(result->result);
+}
+
+void tst_Hashing::readError()
+{
+    auto device = std::make_unique<BrokenDevice>(10 * BUFFER_SIZE, 2 * BUFFER_SIZE, u"Read error"_s);
+    auto result = wait(calculateHashes(std::move(device), { HashAlgorithm::Sha256, HashAlgorithm::Blake2b_256 }));
+    QCOMPARE(expectVariant<QXmppError>(result->result).description, u"Read error"_s);
+}
+
+void tst_Hashing::shorterThanSize_data()
+{
+    QTest::addColumn<qint64>("available");
+
+    QTest::newRow("empty") << qint64(0);
+    QTest::newRow("partial buffer") << qint64(1000);
+    QTest::newRow("several buffers") << 2 * BUFFER_SIZE;
+}
+
+void tst_Hashing::shorterThanSize()
+{
+    QFETCH(qint64, available);
+
+    auto result = wait(calculateHashes(std::make_unique<BrokenDevice>(10 * BUFFER_SIZE, available), { HashAlgorithm::Sha256 }));
+    expectVariant<QXmppError>(result->result);
+}
+
+void tst_Hashing::blockingResult()
+{
+    const auto data = testData(10 * BUFFER_SIZE);
+    auto result = calculateHashes(openBuffer(data), { HashAlgorithm::Sha256 }).result();
+    auto hashes = expectVariant<std::vector<QXmppHash>>(result->result);
+    QCOMPARE(hashes.front().hash(), QCryptographicHash::hash(data, QCryptographicHash::Sha256));
+}
+
+void tst_Hashing::cancelBeforeStart()
+{
+    EndlessDevice::Counters running;
+    EndlessDevice::Counters waiting;
+    QList<QFuture<HashingResultPtr>> futures;
+    for (int i = 0; i < THREAD_COUNT; i++) {
+        futures.append(calculateHashes(std::make_unique<EndlessDevice>(running), { HashAlgorithm::Sha256 }));
+    }
+    QTRY_COMPARE(running.started.load(), THREAD_COUNT);
+
+    auto future = calculateHashes(std::make_unique<EndlessDevice>(waiting), { HashAlgorithm::Sha256 });
+    future.cancel();
+    for (auto &other : futures) {
+        other.cancel();
+    }
+    QTRY_VERIFY(future.isFinished());
+    QVERIFY(future.isCanceled());
+    QCOMPARE(future.resultCount(), 0);
+    QTRY_COMPARE(waiting.devices.load(), 0);
+    QCOMPARE(waiting.started.load(), 0);
+    QTRY_COMPARE(running.devices.load(), 0);
+}
+
+void tst_Hashing::cancelRunning()
+{
+    EndlessDevice::Counters counters;
+    auto future = calculateHashes(std::make_unique<EndlessDevice>(counters), { HashAlgorithm::Sha256, HashAlgorithm::Blake2b_256 });
+    QTRY_COMPARE(counters.started.load(), 1);
+    QVERIFY(!future.isFinished());
+
+    future.cancel();
+    QTRY_VERIFY(future.isFinished());
+    QVERIFY(future.isCanceled());
+    QCOMPARE(future.resultCount(), 0);
+    QTRY_COMPARE(counters.devices.load(), 0);
+}
+
+void tst_Hashing::cancelFinished()
+{
+    auto future = calculateHashes(openBuffer("abc"), { HashAlgorithm::Sha256 });
+    auto result = wait(future);
+    future.cancel();
+    QVERIFY(future.isFinished());
+    expectVariant<std::vector<QXmppHash>>(result->result);
+}
+
+void tst_Hashing::severalFiles()
+{
+    QList<QByteArray> files;
+    QList<QFuture<HashingResultPtr>> futures;
+    for (int i = 0; i < 20; i++) {
+        files.append(testData(i * 50000));
+        futures.append(calculateHashes(openBuffer(files.last()), { HashAlgorithm::Sha256, HashAlgorithm::Blake2b_256 }));
+    }
+    for (int i = 0; i < files.size(); i++) {
+        auto hashes = expectVariant<std::vector<QXmppHash>>(futures[i].result()->result);
+        QCOMPARE(hashes.at(0).hash(), QCryptographicHash::hash(files[i], QCryptographicHash::Sha256));
+        QCOMPARE(hashes.at(1).hash(), QCryptographicHash::hash(files[i], QCryptographicHash::Blake2b_256));
+    }
+}
+
+void tst_Hashing::withoutEventLoop()
+{
+    const auto data = testData(10 * BUFFER_SIZE);
+    QByteArray hash;
+    std::unique_ptr<QThread> thread(QThread::create([&] {
+        auto result = calculateHashes(openBuffer(data), { HashAlgorithm::Sha256 }).result();
+        hash = expectVariant<std::vector<QXmppHash>>(result->result).front().hash();
+    }));
+    thread->start();
+    QVERIFY(thread->wait(30000));
+    QCOMPARE(hash, QCryptographicHash::hash(data, QCryptographicHash::Sha256));
+}
+
+void tst_Hashing::verify_data()
+{
+    QTest::addColumn<QList<QXmppHash>>("hashes");
+    QTest::addColumn<std::size_t>("result");
+
+    constexpr std::size_t NoStrongHashes = 0;
+    constexpr std::size_t NotMatching = 1;
+    constexpr std::size_t Verified = 2;
+
+    const auto md5 = makeHash(HashAlgorithm::Md5, QCryptographicHash::hash("abc", QCryptographicHash::Md5));
+    const auto sha256 = makeHash(HashAlgorithm::Sha256, QCryptographicHash::hash("abc", QCryptographicHash::Sha256));
+    const auto blake2b = makeHash(HashAlgorithm::Blake2b_256, QCryptographicHash::hash("abc", QCryptographicHash::Blake2b_256));
+    const auto wrong = makeHash(HashAlgorithm::Blake2b_256, QByteArray(32, 'x'));
+
+    QTest::newRow("none") << QList<QXmppHash>() << NoStrongHashes;
+    QTest::newRow("only insecure") << QList { md5 } << NoStrongHashes;
+    QTest::newRow("sha-256") << QList { sha256 } << Verified;
+    QTest::newRow("several") << QList { md5, blake2b, sha256 } << Verified;
+    QTest::newRow("wrong") << QList { wrong } << NotMatching;
+    QTest::newRow("strongest wrong") << QList { wrong, sha256 } << NotMatching;
+}
+
+void tst_Hashing::verify()
+{
+    QFETCH(QList<QXmppHash>, hashes);
+    QFETCH(std::size_t, result);
+
+    auto future = verifyHashes(openBuffer("abc"), { hashes.begin(), hashes.end() });
+    future.waitForFinished();
+    QCOMPARE(future.result()->result.index(), result);
+    QVERIFY(future.result()->data);
+}
+
+void tst_Hashing::verifyReadError()
+{
+    auto device = std::make_unique<BrokenDevice>(10 * BUFFER_SIZE, 2 * BUFFER_SIZE, u"Read error"_s);
+    auto result = wait(verifyHashes(std::move(device), { makeHash(HashAlgorithm::Sha256, QByteArray(32, 'x')) }));
+    QCOMPARE(expectVariant<QXmppError>(result->result).description, u"Read error"_s);
+}
+
+void tst_Hashing::verifyCancel()
+{
+    EndlessDevice::Counters counters;
+    auto future = verifyHashes(std::make_unique<EndlessDevice>(counters), { makeHash(HashAlgorithm::Sha256, QByteArray(32, 'x')) });
+    QTRY_COMPARE(counters.started.load(), 1);
+    future.cancel();
+    QTRY_VERIFY(future.isFinished());
+    QCOMPARE(future.resultCount(), 0);
+    QTRY_COMPARE(counters.devices.load(), 0);
+}
+
+// The application must not wait for large files when it exits. Files are still hashed if an
+// application is created again.
+static bool testApplicationExit(int argc, char *argv[])
+{
+    for (int i = 0; i < 2; i++) {
+        EndlessDevice::Counters counters;
+        {
+            QCoreApplication app(argc, argv);
+            for (int j = 0; j < THREAD_COUNT + 1; j++) {
+                calculateHashes(std::make_unique<EndlessDevice>(counters), { HashAlgorithm::Sha256 });
+            }
+            QElapsedTimer timer;
+            timer.start();
+            while (counters.started < THREAD_COUNT && timer.elapsed() < 5000) {
+                QThread::msleep(1);
+            }
+            if (counters.started != THREAD_COUNT) {
+                qCritical("Hashing has not been started");
+                return false;
+            }
+        }
+        if (counters.devices != 0) {
+            qCritical("Hashing has not been stopped on exit");
+            return false;
+        }
+    }
+    return true;
+}
+
+}  // namespace Hashing
 
 // ============================================================
 
@@ -1813,6 +2223,15 @@ void tst_QXmppJid::privateHelpers()
 
 }  // namespace JidTests
 
-QXMPP_TEST_MAIN(Utils::tst_QXmppUtils, Logger::tst_QXmppLogger, XmlHelpers::tst_QXmppXmlElement, XmlHelpers::tst_QXmppXmlRegistry, XmlHelpers::tst_QXmppXmlFormatter, JidTests::tst_QXmppJid)
+int main(int argc, char *argv[])
+{
+    // needs an application of its own
+    if (!Hashing::testApplicationExit(argc, argv)) {
+        return 1;
+    }
+
+    QCoreApplication app(argc, argv);
+    return runTests<Utils::tst_QXmppUtils, Hashing::tst_Hashing, Logger::tst_QXmppLogger, XmlHelpers::tst_QXmppXmlElement, XmlHelpers::tst_QXmppXmlRegistry, XmlHelpers::tst_QXmppXmlFormatter, JidTests::tst_QXmppJid>(argc, argv);
+}
 
 #include "CoreUtils.moc"
