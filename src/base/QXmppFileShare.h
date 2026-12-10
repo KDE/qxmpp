@@ -17,6 +17,7 @@
 class QDomElement;
 class QUrl;
 class QXmlStreamWriter;
+class QXmppBitsOfBinaryDataList;
 class QXmppFileSourcesAttachmentPrivate;
 class QXmppFileSharePrivate;
 class QXmppFileMetadata;
@@ -75,6 +76,7 @@ public:
 
     const QXmppFileMetadata &metadata() const;
     void setMetadata(const QXmppFileMetadata &);
+    std::optional<QByteArray> thumbnailData(const QXmppBitsOfBinaryDataList &dataBlobs) const;
 
     const QList<QXmppHttpFileSource> &httpSources() const;
     void setHttpSources(const QList<QXmppHttpFileSource> &newHttpSources);

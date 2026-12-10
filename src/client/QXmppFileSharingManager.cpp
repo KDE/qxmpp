@@ -97,6 +97,26 @@ static std::vector<HashAlgorithm> hashAlgorithms()
     return { HashAlgorithm::Sha256, HashAlgorithm::Blake2b_256 };
 }
 
+// Adds a thumbnail to the metadata of a file, its data is sent as data blob (XEP-0231).
+static void appendThumbnail(QXmppFileMetadata &metadata, QXmppBitsOfBinaryDataList &dataBlobs, const QByteArray &data, const QMimeType &mimeType, QSize size)
+{
+    auto blob = QXmppBitsOfBinaryData::fromByteArray(data);
+    blob.setContentType(mimeType);
+
+    QXmppThumbnail thumbnail;
+    thumbnail.setMediaType(mimeType);
+    thumbnail.setUri(blob.cid().toCidUrl());
+    if (!size.isEmpty()) {
+        thumbnail.setWidth(uint32_t(size.width()));
+        thumbnail.setHeight(uint32_t(size.height()));
+    }
+
+    auto thumbnails = metadata.thumbnails();
+    thumbnails.append(std::move(thumbnail));
+    metadata.setThumbnails(thumbnails);
+    dataBlobs.append(std::move(blob));
+}
+
 class QXmppFileUploadPrivate
 {
 public:
@@ -510,6 +530,19 @@ struct FileSharing::Sending::Data {
 
     \since QXmpp 1.18
 */
+
+/*!
+    Adds a thumbnail with \a data of type \a mimeType and \a size in pixels, e.g. to an earlier
+    upload sent via QXmpp::FileSharing::FileToSend.
+
+    \since QXmpp 1.18
+*/
+void FileSharing::Uploaded::addThumbnail(const QByteArray &data, const QMimeType &mimeType, QSize size)
+{
+    auto metadata = fileShare.metadata();
+    appendThumbnail(metadata, dataBlobs, data, mimeType, size);
+    fileShare.setMetadata(metadata);
+}
 
 /*!
     \struct QXmpp::FileSharing::FileToSend
