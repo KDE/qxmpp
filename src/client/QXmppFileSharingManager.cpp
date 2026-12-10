@@ -81,7 +81,6 @@ class QXmppFileUploadPrivate
 {
 public:
     std::shared_ptr<QXmppFileSharingProvider::Upload> providerUpload;
-    QFuture<std::shared_ptr<MetadataGeneratorResult>> metadataFuture;
     QFuture<HashingResultPtr> hashesFuture;
     std::optional<QXmppError> error;
     QXmppFileMetadata metadata;
@@ -98,7 +97,134 @@ public:
     bool metadataReady = false;
     // called once the metadata is ready
     std::vector<std::function<void()>> metadataHandlers;
+
+    void setGeneratedMetadata(const FileSharing::MetadataRequest &request);
 };
+
+void QXmppFileUploadPrivate::setGeneratedMetadata(const FileSharing::MetadataRequest &request)
+{
+    if (const auto dimensions = request.dimensions()) {
+        metadata.setWidth(dimensions->width());
+        metadata.setHeight(dimensions->height());
+    }
+    if (const auto length = request.length()) {
+        metadata.setLength(*length);
+    }
+
+    QList<QXmppThumbnail> thumbnails;
+    const auto generatedThumbnails = request.thumbnails();
+    for (const auto &generated : generatedThumbnails) {
+        auto data = QXmppBitsOfBinaryData::fromByteArray(generated.data);
+        data.setContentType(generated.mimeType);
+
+        QXmppThumbnail thumbnail;
+        thumbnail.setWidth(generated.size.width());
+        thumbnail.setHeight(generated.size.height());
+        thumbnail.setMediaType(generated.mimeType);
+        thumbnail.setUri(data.cid().toCidUrl());
+
+        thumbnails.append(std::move(thumbnail));
+        dataBlobs.append(std::move(data));
+    }
+    if (!thumbnails.isEmpty()) {
+        metadata.setThumbnails(thumbnails);
+    }
+}
+
+namespace QXmpp::FileSharing {
+
+struct MetadataRequest::Data {
+    QString filePath;
+    std::optional<QSize> dimensions;
+    std::optional<uint32_t> length;
+    QList<MetadataThumbnail> thumbnails;
+};
+
+/*!
+    \struct QXmpp::FileSharing::GenerateMetadata
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+    \ingroup qxmpp-hook-list
+
+    Asynchronous hook run for each file being uploaded via QXmppFileSharingManager. Handlers set
+    e.g. the dimensions and thumbnails of the file.
+
+    The handlers are run one after another while the file is uploaded. The message with the file is
+    not sent until all of them have finished, since metadata can not be added to it later. So each
+    handler must finish at some point, also on errors. Sending can be cancelled in the meantime.
+
+    \code
+    client->hooks(this).add<QXmpp::FileSharing::GenerateMetadata>([](QXmpp::FileSharing::MetadataRequest request) {
+        request.setDimensions(QImageReader(request.filePath()).size());
+    });
+    \endcode
+
+    \include hook-usage.qdocinc QXmpp::FileSharing::GenerateMetadata
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \class QXmpp::FileSharing::MetadataRequest
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+    \brief Metadata of a file, set by handlers of QXmpp::FileSharing::GenerateMetadata.
+
+    Copies share the same data, so asynchronous handlers can keep one. Changes have no effect
+    after the file has been sent.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \struct QXmpp::FileSharing::MetadataThumbnail
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+    \brief Thumbnail of a file being sent.
+
+    \since QXmpp 1.18
+*/
+
+/*! Creates a request for the file at \a filePath. */
+MetadataRequest::MetadataRequest(const QString &filePath)
+    : d(std::make_shared<Data>(Data { filePath, {}, {}, {} }))
+{
+}
+
+/*! Returns the path of the file. */
+QString MetadataRequest::filePath() const { return d->filePath; }
+
+/*! Returns the dimensions of the image or video in pixels. */
+std::optional<QSize> MetadataRequest::dimensions() const { return d->dimensions; }
+
+/*! Sets the \a dimensions of the image or video in pixels. Invalid ones are ignored. */
+void MetadataRequest::setDimensions(std::optional<QSize> dimensions)
+{
+    d->dimensions = dimensions && !dimensions->isEmpty() ? dimensions : std::nullopt;
+}
+
+/*! Returns the duration of the audio or video in milliseconds. */
+std::optional<uint32_t> MetadataRequest::length() const { return d->length; }
+
+/*! Sets the duration of the audio or video to \a length in milliseconds. */
+void MetadataRequest::setLength(std::optional<uint32_t> length) { d->length = length; }
+
+/*! Returns the thumbnails. */
+QList<MetadataThumbnail> MetadataRequest::thumbnails() const { return d->thumbnails; }
+
+/*!
+    Adds a thumbnail with \a data of type \a mimeType and \a size in pixels.
+
+    Only JPEG thumbnails of up to 8 KiB are sent via \xep{0454}{OMEMO Media Sharing}.
+*/
+void MetadataRequest::addThumbnail(const QByteArray &data, const QMimeType &mimeType, QSize size)
+{
+    if (!data.isEmpty()) {
+        d->thumbnails.append({ data, mimeType, size });
+    }
+}
+
+}  // namespace QXmpp::FileSharing
 
 /*!
     \class QXmppFileUpload
@@ -160,8 +286,12 @@ void QXmppFileUpload::cancel()
     if (d->providerUpload) {
         d->providerUpload->cancel();
     }
-    d->metadataFuture.cancel();
     d->hashesFuture.cancel();
+    // only the metadata is missing, its handlers may take long
+    if (d->uploaded && !d->finished) {
+        d->cancelled = true;
+        reportFinished();
+    }
 }
 
 /*! \brief Returns whether the file transfer is finished. */
@@ -1084,9 +1214,8 @@ public:
     bool fallbacksEnabled = true;
     // files being sent
     std::vector<std::weak_ptr<SendingEvents>> sendings;
-    MetadataGenerator metadataGenerator = [](std::unique_ptr<QIODevice>) -> QFuture<std::shared_ptr<MetadataGeneratorResult>> {
-        return makeReadyFuture(std::make_shared<MetadataGeneratorResult>());
-    };
+    // deprecated, replaced by the GenerateMetadata hook
+    MetadataGenerator metadataGenerator;
     std::unordered_map<std::type_index, std::shared_ptr<QXmppFileSharingProvider>> providers;
 };
 
@@ -1138,6 +1267,8 @@ public:
     sending.result().then(this, [](QXmpp::FileSharing::Sending::Result &&result) { ... });
     \endcode
 
+    Handlers of the hook QXmpp::FileSharing::GenerateMetadata add e.g. thumbnails to the files.
+
     \section1 Receiving files
 
     downloadFile() downloads a file into a directory.
@@ -1171,6 +1302,7 @@ QXmppFileSharingManager::~QXmppFileSharingManager()
 
 /*!
     \typedef QXmppFileSharingManager::MetadataGenerator
+    \deprecated [1.18] Use the hook QXmpp::FileSharing::GenerateMetadata.
 
     The function signature of a metadata \a generator function
 
@@ -1205,6 +1337,8 @@ void QXmppFileSharingManager::setFallbacksEnabled(bool enabled)
 }
 
 /*!
+    \deprecated [1.18] Use the hook QXmpp::FileSharing::GenerateMetadata.
+
     \brief Register a function that is called when metadata needs to be gererated for a file.
 
     The function is passed a QIODevice, so if you need the path of the file on disk,
@@ -1249,7 +1383,7 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
         return device;
     };
 
-    auto metadataIoDevice = openFile();
+    auto metadataIoDevice = d->metadataGenerator ? openFile() : nullptr;
     auto hashesIoDevice = openFile();
     auto uploadIoDevice = openFile();
 
@@ -1258,7 +1392,6 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
         return upload;
     }
 
-    upload->d->metadataFuture = d->metadataGenerator(std::move(metadataIoDevice));
     upload->d->hashesFuture = calculateHashes(std::move(hashesIoDevice), hashAlgorithms());
 
     auto onProgress = [upload](quint64 sent, quint64 total) {
@@ -1290,38 +1423,11 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
 
     // The metadata is generated independently of the upload, so it can be sent before the file
     // has been uploaded.
-    awaitResult(upload->d->metadataFuture, this, [this, upload](std::shared_ptr<MetadataGeneratorResult> result) {
+    auto onMetadata = [this, upload](const FileSharing::MetadataRequest &request) {
         if (upload->d->finished) {
             return;
         }
-        if (result->dimensions) {
-            upload->d->metadata.setWidth(result->dimensions->width());
-            upload->d->metadata.setHeight(result->dimensions->height());
-        }
-        if (result->length) {
-            upload->d->metadata.setLength(*result->length);
-        }
-
-        if (!result->thumbnails.empty()) {
-            QList<QXmppThumbnail> thumbnails;
-            thumbnails.reserve(result->thumbnails.size());
-            upload->d->dataBlobs.reserve(result->thumbnails.size());
-
-            for (const auto &metadataThumb : result->thumbnails) {
-                auto bobData = QXmppBitsOfBinaryData::fromByteArray(metadataThumb.data);
-                bobData.setContentType(metadataThumb.mimeType);
-
-                QXmppThumbnail thumbnail;
-                thumbnail.setHeight(metadataThumb.height);
-                thumbnail.setWidth(metadataThumb.width);
-                thumbnail.setMediaType(metadataThumb.mimeType);
-                thumbnail.setUri(bobData.cid().toCidUrl());
-
-                thumbnails.append(std::move(thumbnail));
-                upload->d->dataBlobs.append(std::move(bobData));
-            }
-            upload->d->metadata.setThumbnails(thumbnails);
-        }
+        upload->d->setGeneratedMetadata(request);
 
         awaitResult(upload->d->hashesFuture, this, [upload](HashingResultPtr hashResult) {
             if (upload->d->finished) {
@@ -1350,7 +1456,26 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
             }
             upload->reportFinished();
         });
-    });
+    };
+
+    FileSharing::MetadataRequest request(fileInfo.absoluteFilePath());
+    auto runHook = [this, onMetadata, request]() {
+        hooks().run<FileSharing::GenerateMetadata>(request).then(this, [onMetadata, request]() { onMetadata(request); });
+    };
+    if (!d->metadataGenerator) {
+        runHook();
+    } else {
+        awaitResult(d->metadataGenerator(std::move(metadataIoDevice)), this, [request, runHook](std::shared_ptr<MetadataGeneratorResult> result) mutable {
+            if (result) {
+                request.setDimensions(result->dimensions);
+                request.setLength(result->length);
+                for (const auto &thumbnail : std::as_const(result->thumbnails)) {
+                    request.addThumbnail(thumbnail.data, thumbnail.mimeType, QSize(int(thumbnail.width), int(thumbnail.height)));
+                }
+            }
+            runHook();
+        });
+    }
 
     upload->d->providerUpload = provider->uploadFile(std::move(uploadIoDevice), upload->d->metadata, std::move(onProgress), std::move(onFinished));
     return upload;

@@ -120,6 +120,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - FileSharingManager: Downloads of files without a supported source fail instead of never finishing; fix crash when cancelling a download while its hash is verified (@lnj, !875)
  - FileSharing: Add `QXmpp::FileSharing::thumbnailData()` and `addThumbnail()` (@lnj, !875)
  - Add `QXmpp::Messages::Context::isContentEncrypted()` (@lnj, !875)
+ - FileSharingManager: Add the hook `QXmpp::FileSharing::GenerateMetadata` for generating e.g. thumbnails of sent files; deprecate `setMetadataGenerator()` (@lnj, !875)
 
 Breaking changes:
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)

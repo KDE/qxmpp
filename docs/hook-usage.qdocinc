@@ -109,6 +109,14 @@ Handlers are added by:
 
 //! [QXmpp::Disco::CollectInfo]
 
+//! [QXmpp::FileSharing::GenerateMetadata]
+Run by:
+\list
+\li QXmppFileSharingManager
+\endlist
+
+//! [QXmpp::FileSharing::GenerateMetadata]
+
 //! [QXmpp::Iq::Received]
 Run by:
 \list
@@ -444,6 +452,7 @@ Adds handlers to the hooks:
 
 Runs the hooks:
 \list
+\li QXmpp::FileSharing::GenerateMetadata
 \li QXmpp::Messages::SelectEncryption
 \endlist
 
