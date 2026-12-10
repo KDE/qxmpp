@@ -89,7 +89,7 @@ published, it is shown next to the implemented version.
 \row
     \li \target xep-0060
         \xep{0060}{Publish-Subscribe}
-    \li 1.24 (latest: 1.26.0)
+    \li 1.24 (latest: 1.30.0)
     \li partial
     \li 1.5
     \li
@@ -103,7 +103,7 @@ published, it is shown next to the implemented version.
 \row
     \li \target xep-0066
         \xep{0066}{Out of Band Data}
-    \li 1.5
+    \li 1.5 (latest: 1.6)
     \li complete
     \li 1.0
     \li
@@ -131,7 +131,7 @@ published, it is shown next to the implemented version.
 \row
     \li \target xep-0080
         \xep{0080}{User Location}
-    \li 1.9
+    \li 1.9 (latest: 1.10.0)
     \li complete
     \li 1.5
     \li Missing some attributes of the PEP items
@@ -250,7 +250,7 @@ published, it is shown next to the implemented version.
 \row
     \li \target xep-0167
         \xep{0167}{Jingle RTP Sessions}
-    \li 1.2.2
+    \li 1.2.2 (latest: 1.2.3)
     \li complete
     \li 0.2
     \li Multiplexing, encryption via SRTP, informational messages for session states 'active', 'hold', 'unhold', 'mute', 'unmute' since 1.5
@@ -278,7 +278,7 @@ published, it is shown next to the implemented version.
 \row
     \li \target xep-0198
         \xep{0198}{Stream Management}
-    \li 1.5 (latest: 1.6.2)
+    \li 1.5 (latest: 1.6.3)
     \li complete
     \li 1.0
     \li
@@ -467,7 +467,7 @@ published, it is shown next to the implemented version.
 \row
     \li \target xep-0353
         \xep{0353}{Jingle Message Initiation}
-    \li 0.6.0
+    \li 0.6.0 (latest: 0.8.0)
     \li complete
     \li 1.6
     \li
@@ -488,7 +488,7 @@ published, it is shown next to the implemented version.
 \row
     \li \target xep-0363
         \xep{0363}{HTTP File Upload}
-    \li 1.0.0 (latest: 1.1.0)
+    \li 1.0.0 (latest: 1.2.0)
     \li complete
     \li 1.1
     \li
@@ -515,7 +515,7 @@ published, it is shown next to the implemented version.
     \li IQ stanzas for participants and channel information since 1.5; Manager since 1.7
 \row
     \li \target xep-0377
-        \xep{0377}{Spam Reporting}
+        \xep{0377}{Blocking Command Reports}
     \li 0.4.1
     \li complete
     \li 1.17
@@ -544,21 +544,21 @@ published, it is shown next to the implemented version.
 \row
     \li \target xep-0386
         \xep{0386}{Bind 2}
-    \li 1.0.1
+    \li 1.0.1 (latest: 1.1.0)
     \li complete
     \li 1.8
     \li
 \row
     \li \target xep-0388
         \xep{0388}{Extensible SASL Profile}
-    \li 1.0.2
+    \li 1.0.2 (latest: 1.0.4)
     \li complete
     \li 1.7
     \li
 \row
     \li \target xep-0392
         \xep{0392}{Consistent Color Generation}
-    \li 1.0.0
+    \li 1.0.0 (latest: 1.0.1)
     \li complete
     \li 1.10
     \li
@@ -600,7 +600,7 @@ published, it is shown next to the implemented version.
 \row
     \li \target xep-0420
         \xep{0420}{Stanza Content Encryption}
-    \li 0.4.1
+    \li 0.4.1 (latest: 0.5.0)
     \li complete
     \li 1.5
     \li
@@ -684,7 +684,7 @@ published, it is shown next to the implemented version.
 \row
     \li \target xep-0461
         \xep{0461}{Message Replies}
-    \li 0.2.0
+    \li 0.2.0 (latest: 0.2.1)
     \li complete
     \li 1.9
     \li
