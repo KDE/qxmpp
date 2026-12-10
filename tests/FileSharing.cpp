@@ -52,6 +52,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QObject>
+#include <QTemporaryFile>
 #include <QTimer>
 
 // tests also of the deprecated QXmppUploadRequestManager
@@ -1264,10 +1265,47 @@ public:
         std::function<void(UploadResult)> reportFinished;
     };
 
-    auto downloadFile(const std::any &, std::unique_ptr<QIODevice>, std::function<void(quint64, quint64)>, std::function<void(DownloadResult)> reportFinished) -> std::shared_ptr<Download> override
+    class FakeDownload : public Download
     {
-        reportFinished(QXmppError { u"Not supported"_s, {} });
-        return {};
+    public:
+        std::function<void()> onCancel;
+        void cancel() override { onCancel(); }
+    };
+
+    struct PendingDownload {
+        QUrl url;
+        std::unique_ptr<QIODevice> target;
+        std::function<void(quint64, quint64)> reportProgress;
+        std::function<void(DownloadResult)> reportFinished;
+    };
+
+    auto downloadFile(const std::any &source, std::unique_ptr<QIODevice> target, std::function<void(quint64, quint64)> reportProgress, std::function<void(DownloadResult)> reportFinished) -> std::shared_ptr<Download> override
+    {
+        if (failDownloads) {
+            reportFinished(QXmppError { u"Download failed"_s, {} });
+            return {};
+        }
+        QUrl url;
+        if (const auto *httpSource = std::any_cast<QXmppHttpFileSource>(&source)) {
+            url = httpSource->url();
+        }
+        const auto index = downloads.size();
+        downloads.push_back({ url, std::move(target), std::move(reportProgress), std::move(reportFinished) });
+        auto download = std::make_shared<FakeDownload>();
+        download->onCancel = [this, index] { finishDownload(index, Cancelled()); };
+        return download;
+    }
+
+    void finishDownload(size_t index, DownloadResult result, const QByteArray &data = {})
+    {
+        auto &download = downloads.at(index);
+        if (auto target = std::move(download.target)) {
+            target->write(data);
+            target->close();
+        }
+        if (auto reportFinished = std::exchange(download.reportFinished, {})) {
+            reportFinished(std::move(result));
+        }
     }
 
     auto uploadFile(std::unique_ptr<QIODevice> source, const QXmppFileMetadata &, std::function<void(quint64, quint64)> reportProgress, std::function<void(UploadResult)> reportFinished) -> std::shared_ptr<Upload> override
@@ -1328,6 +1366,8 @@ public:
 
     bool autoFinish = true;
     std::vector<Pending> pending;
+    bool failDownloads = false;
+    std::vector<PendingDownload> downloads;
 };
 
 using HttpProvider = FakeUploadProvider<QXmppHttpFileSource>;
@@ -1384,6 +1424,8 @@ private:
     Q_SLOT void attachSourcesCancel();
     Q_SLOT void attachFiles();
     Q_SLOT void attachFilesInvalid();
+    Q_SLOT void downloadUnsupportedSource();
+    Q_SLOT void downloadCancelVerifying();
     Q_SLOT void thumbnails();
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
@@ -2005,6 +2047,60 @@ void tst_QXmppFileSharingManager::attachFilesInvalid()
 
     QVERIFY(httpProvider->pending.empty());
     client->expectNoPacket();
+}
+
+class TestFileShare : public QXmppFileShare
+{
+public:
+    using QXmppFileShare::addSource;
+};
+
+static QXmppFileShare downloadableFile(const QString &name, size_t sourceCount = 1)
+{
+    QXmppFileMetadata metadata;
+    metadata.setFilename(name);
+    metadata.setSize(4);
+    TestFileShare fileShare;
+    fileShare.setMetadata(metadata);
+    for (size_t i = 0; i < sourceCount; i++) {
+        fileShare.addSource(std::any(HttpProvider::createSource(i)));
+    }
+    return fileShare;
+}
+
+void tst_QXmppFileSharingManager::downloadUnsupportedSource()
+{
+    TestFileShare encrypted;
+    encrypted.addSource(std::any(EncryptedProvider::createSource(0)));
+    for (const auto &fileShare : { QXmppFileShare(encrypted), downloadableFile(u"a.txt"_s, 0) }) {
+        auto output = std::make_unique<QBuffer>();
+        QVERIFY(output->open(QIODevice::WriteOnly));
+        auto download = manager->downloadFile(fileShare, std::move(output));
+        QVERIFY(download->isFinished());
+        QVERIFY(std::holds_alternative<QXmppError>(download->result()));
+    }
+}
+
+void tst_QXmppFileSharingManager::downloadCancelVerifying()
+{
+    auto fileShare = downloadableFile(u"a.txt"_s);
+    auto metadata = fileShare.metadata();
+    QXmppHash hash;
+    hash.setAlgorithm(HashAlgorithm::Sha256);
+    hash.setHash(QByteArray(32, 'a'));
+    metadata.setHashes({ hash });
+    fileShare.setMetadata(metadata);
+
+    QTemporaryFile output;
+    QVERIFY(output.open());
+    auto outputFile = std::make_unique<QFile>(output.fileName());
+    QVERIFY(outputFile->open(QIODevice::WriteOnly));
+    auto download = manager->downloadFile(fileShare, std::move(outputFile));
+    // verifying the hash takes some time
+    httpProvider->finishDownload(0, Success(), QByteArray(10'000'000, 'a'));
+    download->cancel();
+    QTRY_VERIFY(download->isFinished());
+    QVERIFY(std::holds_alternative<Cancelled>(download->result()));
 }
 
 void tst_QXmppFileSharingManager::thumbnails()

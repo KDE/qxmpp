@@ -1207,7 +1207,14 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
             std::move(file),
             transform<std::vector<QXmppHash>>(download->d->hashes, [](auto hash) { return hash; }));
 
-        await(download->d->hashesFuture, this, [download](HashVerificationResultPtr hashResult) {
+        auto *watcher = new QFutureWatcher<HashVerificationResultPtr>(this);
+        connect(watcher, &QFutureWatcherBase::finished, this, [watcher, download]() {
+            watcher->deleteLater();
+            if (watcher->isCanceled()) {
+                download->reportFinished(Cancelled());
+                return;
+            }
+            const auto hashResult = watcher->result();
             auto convert = overloaded {
                 [](HashVerificationResult::NoStrongHashes) {
                     return QXmppFileDownload::Downloaded {
@@ -1228,15 +1235,24 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
             };
             download->reportFinished(map<QXmppFileDownload::Result>(convert, hashResult->result));
         });
+        watcher->setFuture(download->d->hashesFuture);
     };
 
+    bool hasProvider = false;
     fileShare.visitSources([&](const std::any &source) {
         if (auto provider = providerForSource(source)) {
-            download->d->providerDownload = provider->downloadFile(source, std::move(output), std::move(onProgress), std::move(onFinished));
+            hasProvider = true;
+            auto providerDownload = provider->downloadFile(source, std::move(output), std::move(onProgress), std::move(onFinished));
+            if (!download->d->finished) {
+                download->d->providerDownload = std::move(providerDownload);
+            }
             return true;
         }
         return false;
     });
+    if (!hasProvider) {
+        download->reportFinished(QXmppError { u"The file has no source that can be downloaded"_s, {} });
+    }
 
     return download;
 }
