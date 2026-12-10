@@ -4,10 +4,13 @@
 
 #include "QXmppFileShare.h"
 
+#include "QXmppBitsOfBinaryContentId.h"
+#include "QXmppBitsOfBinaryDataList.h"
 #include "QXmppConstants_p.h"
 #include "QXmppEncryptedFileSource.h"
 #include "QXmppFileMetadata.h"
 #include "QXmppHttpFileSource.h"
+#include "QXmppThumbnail.h"
 #include "QXmppUtils.h"
 #include "QXmppUtils_p.h"
 
@@ -267,6 +270,24 @@ const QXmppFileMetadata &QXmppFileShare::metadata() const
 void QXmppFileShare::setMetadata(const QXmppFileMetadata &metadata)
 {
     d->metadata = metadata;
+}
+
+/*!
+    Returns the data of the first thumbnail of the file contained in \a dataBlobs, e.g. those of a
+    received message (QXmppMessage::bitsOfBinaryData()) or of an upload
+    (QXmpp::FileSharing::Uploaded::dataBlobs).
+
+    \since QXmpp 1.18
+*/
+std::optional<QByteArray> QXmppFileShare::thumbnailData(const QXmppBitsOfBinaryDataList &dataBlobs) const
+{
+    const auto thumbnails = d->metadata.thumbnails();
+    for (const auto &thumbnail : thumbnails) {
+        if (const auto blob = dataBlobs.find(QXmppBitsOfBinaryContentId::fromCidUrl(thumbnail.uri()))) {
+            return blob->data();
+        }
+    }
+    return {};
 }
 
 /*! Returns the HTTP sources for this file. */

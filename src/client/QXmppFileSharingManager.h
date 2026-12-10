@@ -43,6 +43,8 @@ namespace QXmpp::FileSharing {
 struct QXMPP_EXPORT Uploaded {
     QXmppFileShare fileShare;
     QXmppBitsOfBinaryDataList dataBlobs;
+
+    void addThumbnail(const QByteArray &data, const QMimeType &mimeType, QSize size);
 };
 
 }  // namespace QXmpp::FileSharing
