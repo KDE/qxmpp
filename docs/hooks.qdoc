@@ -43,6 +43,12 @@
         \li all
         \li no
     \row
+        \li QXmpp::FileSharing::GenerateMetadata
+        \li \c {org.qxmpp.file-sharing.generate-metadata}
+        \li -
+        \li all
+        \li yes
+    \row
         \li QXmpp::Iq::Received<IqT>
         \li \c {org.qxmpp.iq.request-received}
         \li from \c IqT
@@ -182,6 +188,24 @@
     \endcode
 
     All handlers are run. The hook is synchronous.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::GenerateMetadata::Name
+
+    Name of the hook: \c {org.qxmpp.file-sharing.generate-metadata}.
+*/
+
+/*!
+    \typealias QXmpp::FileSharing::GenerateMetadata::Signature
+
+    Signature of the handlers:
+    \code
+    QXmppTask<void> handler(MetadataRequest request)
+    \endcode
+
+    All handlers are run. The hook is asynchronous: handlers return a QXmppTask and the next handler
+    is run when it has finished. They may also return nothing directly.
 */
 
 /*!

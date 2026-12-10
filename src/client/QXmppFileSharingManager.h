@@ -145,6 +145,38 @@ class QXmppFileSharingManager;
 
 namespace QXmpp::FileSharing {
 
+struct MetadataThumbnail {
+    QByteArray data;
+    QMimeType mimeType;
+    QSize size;
+};
+
+class QXMPP_EXPORT MetadataRequest
+{
+public:
+    explicit MetadataRequest(const QString &filePath);
+
+    QString filePath() const;
+
+    std::optional<QSize> dimensions() const;
+    void setDimensions(std::optional<QSize> dimensions);
+
+    std::optional<uint32_t> length() const;
+    void setLength(std::optional<uint32_t> length);
+
+    QList<MetadataThumbnail> thumbnails() const;
+    void addThumbnail(const QByteArray &data, const QMimeType &mimeType, QSize size);
+
+private:
+    struct Data;
+    std::shared_ptr<Data> d;
+};
+
+struct GenerateMetadata {
+    static constexpr QStringView Name = u"org.qxmpp.file-sharing.generate-metadata";
+    using Signature = QXmppTask<void>(MetadataRequest request);
+};
+
 enum class SendMode {
     UploadFirst,
     AttachSources,
@@ -261,9 +293,11 @@ QXMPP_EXPORT ReceivedFiles receivedFiles(const Messages::Context &context);
 class QXMPP_EXPORT QXmppFileSharingManager : public QXmppClientExtension
 {
 public:
+#if QXMPP_DEPRECATED_SINCE(1, 18)
     /*!
         \inmodule QXmpp
         \inheaderfile QXmppFileSharingManager.h
+        \deprecated [1.18] Use the hook QXmpp::FileSharing::GenerateMetadata.
         \brief Thumbnail image provided by the metadata generator.
     */
     struct MetadataThumbnail {
@@ -276,6 +310,7 @@ public:
     /*!
         \inmodule QXmpp
         \inheaderfile QXmppFileSharingManager.h
+        \deprecated [1.18] Use the hook QXmpp::FileSharing::GenerateMetadata.
         \brief Result produced by the metadata generator for a file to be shared.
     */
     struct MetadataGeneratorResult {
@@ -286,11 +321,15 @@ public:
     };
 
     using MetadataGenerator = std::function<QFuture<std::shared_ptr<MetadataGeneratorResult>>(std::unique_ptr<QIODevice>)>;
+#endif
 
     QXmppFileSharingManager();
     ~QXmppFileSharingManager();
 
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use QXmpp::FileSharing::GenerateMetadata")]]
     void setMetadataGenerator(MetadataGenerator &&generator);
+#endif
 
     bool fallbacksEnabled() const;
     void setFallbacksEnabled(bool enabled);
@@ -321,6 +360,7 @@ public:
 
 private:
     friend class QXmppEncryptedFileSharingProvider;
+    friend struct QXmpp::Private::FileSending;
 
     void internalRegisterProvider(std::type_index, std::shared_ptr<QXmppFileSharingProvider> provider);
     std::shared_ptr<QXmppFileSharingProvider> providerForSource(const std::any &source) const;

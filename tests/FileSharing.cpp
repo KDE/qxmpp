@@ -42,6 +42,7 @@
 #endif
 
 #include "QXmppAsync_p.h"
+#include "QXmppFileSharingManager_p.h"
 #include "QXmppHashing_p.h"
 #include "QXmppStreamInitiationIq_p.h"
 
@@ -1533,6 +1534,7 @@ namespace FileSharingManager {
 using namespace QXmpp;
 using namespace QXmpp::FileSharing;
 using namespace QXmpp::Private;
+using namespace std::chrono_literals;
 
 constexpr QStringView TestEncryption = u"urn:test:e2ee";
 static const auto RESOURCE_FILE = u":/test.svg"_s;
@@ -1697,6 +1699,11 @@ class tst_QXmppFileSharingManager : public QObject
 private:
     Q_SLOT void init();
     Q_SLOT void sendFile();
+    Q_SLOT void generateMetadata();
+    Q_SLOT void generateMetadataCancel_data();
+    Q_SLOT void generateMetadataCancel();
+    Q_SLOT void generateMetadataTimeout();
+    Q_SLOT void deprecatedMetadataGenerator();
     Q_SLOT void sendFilesWithText();
     Q_SLOT void sendEncrypted();
     Q_SLOT void sendUploaded();
@@ -1785,6 +1792,135 @@ void tst_QXmppFileSharingManager::sendFile()
     auto laterTask = sending.result();
     QVERIFY(laterTask.isFinished());
     expectFutureVariant<Sent>(laterTask);
+}
+
+void tst_QXmppFileSharingManager::generateMetadata()
+{
+    const auto jpeg = QMimeDatabase().mimeTypeForName(u"image/jpeg"_s);
+    QXmppPromise<void> promise;
+    QStringList paths;
+    client->hooks(this).add<FileSharing::GenerateMetadata>([&](FileSharing::MetadataRequest request) {
+        paths << request.filePath();
+        request.setDimensions(QSize(20, 10));
+        // ignored
+        request.addThumbnail({}, jpeg, QSize(2, 1));
+    });
+    client->hooks(this).add<FileSharing::GenerateMetadata>([&](FileSharing::MetadataRequest request) -> QXmppTask<void> {
+        co_await promise.task();
+        request.setLength(5);
+        request.addThumbnail("data", jpeg, QSize(2, 1));
+    });
+
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } });
+    // the message waits for all handlers
+    QTest::qWait(100);
+    client->expectNoPacket();
+    QCOMPARE(paths, QStringList { RESOURCE_FILE });
+    promise.finish();
+
+    QTRY_VERIFY(client->hasPacket());
+    const auto message = takeMessage(*client);
+    const auto metadata = message.sharedFiles().constFirst().metadata();
+    QCOMPARE(metadata.width(), 20u);
+    QCOMPARE(metadata.height(), 10u);
+    QCOMPARE(metadata.length(), 5u);
+    QCOMPARE(metadata.thumbnails().size(), 1);
+    QCOMPARE(metadata.thumbnails().constFirst().width(), 2u);
+    QCOMPARE(message.bitsOfBinaryData().constFirst().data(), QByteArray("data"));
+    QCOMPARE(message.bitsOfBinaryData().constFirst().cid().toCidUrl(), metadata.thumbnails().constFirst().uri());
+}
+
+// Sending can be cancelled while a handler is running.
+void tst_QXmppFileSharingManager::generateMetadataCancel()
+{
+    QFETCH(bool, uploaded);
+    QFETCH(SendMode, mode);
+
+    httpProvider->autoFinish = uploaded;
+    QXmppPromise<void> promise;
+    client->hooks(this).add<FileSharing::GenerateMetadata>([&](FileSharing::MetadataRequest request) -> QXmppTask<void> {
+        co_await promise.task();
+        request.setLength(5);
+    });
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, {}, mode);
+    auto task = sending.result();
+    QTest::qWait(100);
+    QVERIFY(!task.isFinished());
+    client->expectNoPacket();
+
+    sending.cancel();
+    QTRY_VERIFY(task.isFinished());
+    expectFutureVariant<Cancelled>(task);
+    QCOMPARE(sending.state().value(), Sending::State::Cancelled);
+
+    promise.finish();
+    QTest::qWait(50);
+    client->expectNoPacket();
+
+    // other messages are not blocked
+    client->sendMessage(QXmppMessage({}, u"alice@example.org"_s, u"Later"_s));
+    QCOMPARE(takeMessage(*client).body(), u"Later"_s);
+}
+
+void tst_QXmppFileSharingManager::generateMetadataCancel_data()
+{
+    QTest::addColumn<bool>("uploaded");
+    QTest::addColumn<SendMode>("mode");
+    QTest::newRow("uploaded") << true << SendMode::UploadFirst;
+    QTest::newRow("uploading") << false << SendMode::UploadFirst;
+    QTest::newRow("attach-uploaded") << true << SendMode::AttachSources;
+    QTest::newRow("attach-uploading") << false << SendMode::AttachSources;
+}
+
+// The file is sent without the generated metadata if generating it takes too long.
+void tst_QXmppFileSharingManager::generateMetadataTimeout()
+{
+    setMetadataTimeout(*manager, 200ms);
+    httpProvider->autoFinish = false;
+    QXmppPromise<void> promise;
+    client->hooks(this).add<FileSharing::GenerateMetadata>([&](FileSharing::MetadataRequest request) -> QXmppTask<void> {
+        co_await promise.task();
+        request.setLength(5);
+    });
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } });
+
+    // the timeout only starts once the file has been uploaded
+    QTest::qWait(400);
+    client->expectNoPacket();
+    QCOMPARE(httpProvider->pending.size(), size_t(1));
+    httpProvider->finish(0, std::any(HttpProvider::createSource(0)));
+    client->expectNoPacket();
+
+    QTRY_VERIFY(client->hasPacket());
+    const auto message = takeMessage(*client);
+    QCOMPARE(message.sharedFiles().size(), 1);
+    QVERIFY(!message.sharedFiles().constFirst().metadata().length());
+    QVERIFY(!message.sharedFiles().constFirst().metadata().hashes().isEmpty());
+
+    // the late handler has no effect
+    promise.finish();
+    acknowledge(*client, 1);
+    auto task = sending.result();
+    expectFutureVariant<Sent>(task);
+    QVERIFY(!unwrap(sending.files().constFirst().uploaded().value()).fileShare.metadata().length());
+}
+
+void tst_QXmppFileSharingManager::deprecatedMetadataGenerator()
+{
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
+    manager->setMetadataGenerator([](std::unique_ptr<QIODevice> device) {
+        auto result = std::make_shared<QXmppFileSharingManager::MetadataGeneratorResult>();
+        result->length = uint32_t(device->size());
+        result->dimensions = QSize(20, 10);
+        return QtFuture::makeReadyValueFuture(result);
+    });
+    QT_WARNING_POP
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } });
+    QTRY_VERIFY(client->hasPacket());
+    const auto metadata = takeMessage(*client).sharedFiles().constFirst().metadata();
+    QCOMPARE(metadata.length(), uint32_t(RESOURCE_FILE_SIZE));
+    QCOMPARE(metadata.width(), 20u);
 }
 
 void tst_QXmppFileSharingManager::sendFilesWithText()
