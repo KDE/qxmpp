@@ -115,6 +115,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - MucManagerV2: Ignore mediated invitations not sent by a room, invitation declines and voice requests sent by occupants instead of the room, and room destructions and anonymity changes (status codes 172 and 173) sent by other occupants, they could fake them (@lnj, !876)
  - DOAP: Bump XEP-0045 (Multi-User Chat) to 1.35.6 (@lnj, !876)
  - FileSharingManager: Hash each file in a single task of an own thread pool, which is not delayed by other tasks and needs less CPU time; fix an endless loop with files shorter than their reported size and the application not exiting before large files have been hashed (@lnj, !887)
+ - Calculate SHA-2 hashes of files with OpenSSL if available, which is several times faster than with Qt (@lnj, !887)
 
 Breaking changes:
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)

@@ -6,12 +6,16 @@
 #include "QXmppHashing_p.h"
 
 #include "Async.h"
+#ifdef WITH_ENCRYPTION
+#include "Crypto.h"
+#endif
 #include "StringLiterals.h"
 
 #include <algorithm>
 #include <atomic>
 #include <functional>
 #include <mutex>
+#include <variant>
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -183,6 +187,49 @@ private:
     QThreadPool m_pool;
 };
 
+class Hasher
+{
+public:
+    explicit Hasher(HashAlgorithm algorithm)
+    {
+#ifdef WITH_ENCRYPTION
+        if (Crypto::DigestContext::isSupported(algorithm)) {
+            m_hash = std::make_unique<Crypto::DigestContext>(algorithm);
+            return;
+        }
+#endif
+        if (const auto qtAlgorithm = toQCryptographicHashAlgorithm(algorithm)) {
+            m_hash = std::make_unique<QCryptographicHash>(*qtAlgorithm);
+        }
+    }
+
+    void addData(QByteArrayView data)
+    {
+        std::visit([&](auto &hash) {
+            if (hash) {
+                hash->addData(data);
+            }
+        },
+                   m_hash);
+    }
+
+    // empty if the algorithm is not supported
+    QByteArray result()
+    {
+        return std::visit([](auto &hash) { return hash ? hash->result() : QByteArray(); }, m_hash);
+    }
+
+private:
+    std::variant<
+        std::unique_ptr<QCryptographicHash>
+#ifdef WITH_ENCRYPTION
+        ,
+        std::unique_ptr<Crypto::DigestContext>
+#endif
+        >
+        m_hash;
+};
+
 }  // namespace
 
 // Reads the data once and calculates all hashes at the same time.
@@ -196,14 +243,10 @@ static HashingResult::Result hashDevice(QIODevice &device, const std::vector<Has
         return QXmppError::fromIoDevice(device);
     }
 
-    std::vector<std::unique_ptr<QCryptographicHash>> hashers;
+    std::vector<Hasher> hashers;
     hashers.reserve(algorithms.size());
     for (auto algorithm : algorithms) {
-        const auto qtAlgorithm = toQCryptographicHashAlgorithm(algorithm);
-        if (!qtAlgorithm) {
-            return QXmppError { u"Unsupported hash algorithm."_s, {} };
-        }
-        hashers.push_back(std::make_unique<QCryptographicHash>(*qtAlgorithm));
+        hashers.emplace_back(algorithm);
     }
 
     QByteArray buffer(BUFFER_SIZE, Qt::Uninitialized);
@@ -224,8 +267,8 @@ static HashingResult::Result hashDevice(QIODevice &device, const std::vector<Has
             break;
         }
 
-        for (const auto &hasher : hashers) {
-            hasher->addData(QByteArrayView(buffer.constData(), size));
+        for (auto &hasher : hashers) {
+            hasher.addData(QByteArrayView(buffer.constData(), size));
         }
     }
 
@@ -234,7 +277,10 @@ static HashingResult::Result hashDevice(QIODevice &device, const std::vector<Has
     for (std::size_t i = 0; i < hashers.size(); i++) {
         QXmppHash hash;
         hash.setAlgorithm(algorithms[i]);
-        hash.setHash(hashers[i]->result());
+        hash.setHash(hashers[i].result());
+        if (hash.hash().isEmpty()) {
+            return QXmppError { u"The hash could not be calculated."_s, {} };
+        }
         hashes.push_back(std::move(hash));
     }
     return hashes;

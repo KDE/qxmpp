@@ -28,6 +28,9 @@
 
 #include "Algorithms.h"
 #include "Async.h"
+#ifdef WITH_ENCRYPTION
+#include "Crypto.h"
+#endif
 #include "StringLiterals.h"
 #include "XmlWriter.h"
 #include "util.h"
@@ -36,6 +39,9 @@
 #include <memory>
 #include <unordered_map>
 #include <utility>
+#ifdef WITH_ENCRYPTION
+#include <openssl/err.h>
+#endif
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -565,6 +571,7 @@ class tst_Hashing : public QObject
 private:
     Q_SLOT void sizes_data();
     Q_SLOT void sizes();
+    Q_SLOT void openSsl();
     Q_SLOT void noAlgorithms();
     Q_SLOT void unsupportedAlgorithm();
     Q_SLOT void readsFromStart_data();
@@ -607,6 +614,27 @@ void tst_Hashing::sizes()
         QCOMPARE(hashes[i].algorithm(), allAlgorithms()[i]);
         QCOMPARE(hashes[i].hash(), QCryptographicHash::hash(data, *toQCryptographicHashAlgorithm(allAlgorithms()[i])));
     }
+}
+
+void tst_Hashing::openSsl()
+{
+#ifdef WITH_ENCRYPTION
+    const auto data = testData(3 * BUFFER_SIZE);
+    for (auto algorithm : allAlgorithms()) {
+        if (!Crypto::DigestContext::isSupported(algorithm)) {
+            QVERIFY(Crypto::DigestContext(algorithm).result().isEmpty());
+            continue;
+        }
+        Crypto::DigestContext context(algorithm);
+        context.addData(QByteArrayView(data).first(1000));
+        context.addData(QByteArrayView(data).sliced(1000));
+        QCOMPARE(context.result(), QCryptographicHash::hash(data, *toQCryptographicHashAlgorithm(algorithm)));
+    }
+    QVERIFY(Crypto::DigestContext::isSupported(HashAlgorithm::Sha256));
+    QCOMPARE(ERR_peek_error(), 0ul);
+#else
+    QSKIP("Built without OpenSSL");
+#endif
 }
 
 void tst_Hashing::noAlgorithms()
