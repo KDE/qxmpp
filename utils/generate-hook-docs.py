@@ -48,6 +48,7 @@ GROUP = "qxmpp-hook-list"
 CLASS_OF_FILE = {
     "src/client/QXmppClient.cpp": "QXmppClient",
     "src/client/QXmppEncryptedIqs.cpp": "QXmppClient",
+    "src/client/QXmppKioMetadata.h": None,
     "src/client/QXmppIncomingMessages.cpp": "QXmppClient",
     "src/client/QXmppIqHandling.cpp": "QXmppClient",
     "src/client/QXmppOutgoingMessages.cpp": "QXmppClient",

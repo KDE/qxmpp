@@ -148,6 +148,7 @@ set(INSTALL_HEADER_FILES
     client/QXmppHttpFileSharingProvider.h
     client/QXmppHttpUploadManager.h
     client/QXmppInvokable.h
+    client/QXmppKioMetadata.h
     client/QXmppIqHandling.h
     client/QXmppJingleMessageInitiationManager.h
     client/QXmppMamManager.h

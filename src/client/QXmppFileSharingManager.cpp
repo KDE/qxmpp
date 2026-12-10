@@ -161,6 +161,7 @@ struct MetadataRequest::Data {
 
     \include hook-usage.qdocinc QXmpp::FileSharing::GenerateMetadata
 
+    \sa QXmpp::FileSharing::addKioMetadataGenerator()
     \since QXmpp 1.18
 */
 
@@ -1268,6 +1269,7 @@ public:
     \endcode
 
     Handlers of the hook QXmpp::FileSharing::GenerateMetadata add e.g. thumbnails to the files.
+    Applications using KDE Frameworks can simply call QXmpp::FileSharing::addKioMetadataGenerator().
 
     \section1 Receiving files
 
