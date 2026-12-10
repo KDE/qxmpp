@@ -24,6 +24,12 @@ macro(add_simple_test TEST_NAME)
     endif()
 endmacro()
 
+# The list of supported XEPs is generated from docs/doap.xml, see utils/generate-xep-docs.py
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME xep-docs COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/utils/generate-xep-docs.py --check)
+endif()
+
 add_simple_test(Calls)
 if(WITH_GSTREAMER)
     target_compile_definitions(tst_Calls PRIVATE WITH_GSTREAMER)
