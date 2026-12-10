@@ -14,6 +14,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -223,6 +224,37 @@ public:
 
 private:
     std::vector<QXmppPromise<void>> m_promises;
+};
+
+// A result that is set once and reported to the callers waiting for it and to later callers.
+template<typename T>
+class SharedResult
+{
+public:
+    // The result or nullptr if it has not been set yet.
+    const T *get() const { return m_value ? &*m_value : nullptr; }
+
+    QXmppTask<T> task()
+    {
+        if (m_value) {
+            return makeReadyTask(T(*m_value));
+        }
+        return m_waiting.generateTask();
+    }
+
+    // Sets the result unless it has been set before.
+    void finish(T &&value)
+    {
+        if (m_value) {
+            return;
+        }
+        m_value = std::move(value);
+        m_waiting.finish(T(*m_value));
+    }
+
+private:
+    std::optional<T> m_value;
+    MultiPromise<T> m_waiting;
 };
 
 // Runs of a task that are not run in parallel per key. Starting the task while it is running
