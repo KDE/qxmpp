@@ -26,6 +26,7 @@
 #include "QXmppHttpFileSource.h"
 #include "QXmppHttpUploadIq.h"
 #include "QXmppHttpUploadManager.h"
+#include "QXmppMessageContext.h"
 #include "QXmppMessages.h"
 #include "QXmppOutOfBandUrl.h"
 #include "QXmppServer.h"
@@ -1673,6 +1674,8 @@ private:
     Q_SLOT void attachSourcesCancel();
     Q_SLOT void attachFiles();
     Q_SLOT void attachFilesInvalid();
+    Q_SLOT void receiveOutOfBandData();
+    Q_SLOT void receiveOutOfBandDataIgnored();
 
     std::unique_ptr<TestClient> client;
     QXmppFileSharingManager *manager = nullptr;
@@ -2240,6 +2243,85 @@ void tst_QXmppFileSharingManager::attachFilesInvalid()
 
     QVERIFY(httpProvider->pending.empty());
     client->expectNoPacket();
+}
+
+void tst_QXmppFileSharingManager::receiveOutOfBandData()
+{
+    QObject owner;
+    std::optional<FileSharing::ReceivedFiles> received;
+    std::optional<QXmppMessage> message;
+    client->hooks(&owner).add<Messages::Received>([&](Messages::Context &context) {
+        received = FileSharing::receivedFiles(context);
+        message = context.message();
+        return HookResult::Continue;
+    });
+
+    client->injectMessage(u"<message from='alice@example.org/phone' to='me@example.org/res' type='chat' id='1'>"
+                          "<body>https://upload.example.org/photo.jpg</body>"
+                          "<x xmlns='jabber:x:oob'><url>https://upload.example.org/photo.jpg</url><desc>A photo</desc></x>"
+                          "</message>"_s);
+    QVERIFY(received);
+    QCOMPARE(received->files.size(), 1);
+    QVERIFY(received->bodyIsUrl);
+    const auto file = received->files.constFirst();
+    QCOMPARE(file.metadata().filename(), u"photo.jpg"_s);
+    QCOMPARE(unwrap(file.metadata().mediaType()).name(), u"image/jpeg"_s);
+    QCOMPARE(file.metadata().description(), u"A photo"_s);
+    QCOMPARE(file.httpSources().constFirst().url(), QUrl(u"https://upload.example.org/photo.jpg"_s));
+    // the message is not changed
+    QVERIFY(message->sharedFiles().isEmpty());
+    QVERIFY(message->fallbackMarkers().isEmpty());
+
+    // a body with a text is kept
+    received.reset();
+    client->injectMessage(u"<message from='alice@example.org/phone' to='me@example.org/res' type='chat' id='2'>"
+                          "<body>Look at this</body>"
+                          "<x xmlns='jabber:x:oob'><url>https://upload.example.org/photo.jpg</url></x>"
+                          "</message>"_s);
+    QVERIFY(received);
+    QCOMPARE(received->files.size(), 1);
+    QVERIFY(!received->files.constFirst().metadata().description());
+    QVERIFY(!received->bodyIsUrl);
+
+    // files shared via stateless file sharing
+    received.reset();
+    client->injectMessage(u"<message from='alice@example.org/phone' to='me@example.org/res' type='chat' id='3'>"
+                          "<file-sharing xmlns='urn:xmpp:sfs:0' id='file'><file xmlns='urn:xmpp:file:metadata:0'><name>a.txt</name></file>"
+                          "<sources><url-data xmlns='http://jabber.org/protocol/url-data' target='https://upload.example.org/a.txt'/></sources></file-sharing>"
+                          "</message>"_s);
+    QVERIFY(received);
+    QCOMPARE(received->files.size(), 1);
+    QCOMPARE(received->files.constFirst().id(), u"file"_s);
+    QVERIFY(!received->bodyIsUrl);
+}
+
+void tst_QXmppFileSharingManager::receiveOutOfBandDataIgnored()
+{
+    QObject owner;
+    std::optional<FileSharing::ReceivedFiles> received;
+    client->hooks(&owner).add<Messages::Received>([&](Messages::Context &context) {
+        received = FileSharing::receivedFiles(context);
+        return HookResult::Continue;
+    });
+
+    // not HTTP
+    client->injectMessage(u"<message from='alice@example.org/phone' to='me@example.org/res' type='chat' id='1'>"
+                          "<body>ftp://example.org/photo.jpg</body>"
+                          "<x xmlns='jabber:x:oob'><url>ftp://example.org/photo.jpg</url></x>"
+                          "</message>"_s);
+    QVERIFY(received);
+    QVERIFY(received->files.isEmpty());
+    QVERIFY(!received->bodyIsUrl);
+
+    // the sender supports stateless file sharing and shares the file in another message
+    received.reset();
+    client->injectMessage(u"<message from='alice@example.org/phone' to='me@example.org/res' type='chat' id='2'>"
+                          "<body>https://upload.example.org/photo.jpg</body>"
+                          "<x xmlns='jabber:x:oob'><url>https://upload.example.org/photo.jpg</url></x>"
+                          "<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:sfs:0'><body/></fallback>"
+                          "</message>"_s);
+    QVERIFY(received);
+    QVERIFY(received->files.isEmpty());
 }
 
 }  // namespace FileSharingManager

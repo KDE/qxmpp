@@ -215,6 +215,13 @@ private:
     std::shared_ptr<Data> d;
 };
 
+struct ReceivedFiles {
+    QList<QXmppFileShare> files;
+    bool bodyIsUrl = false;
+};
+
+QXMPP_EXPORT ReceivedFiles receivedFiles(const Messages::Context &context);
+
 }  // namespace QXmpp::FileSharing
 
 class QXMPP_EXPORT QXmppFileSharingManager : public QXmppClientExtension

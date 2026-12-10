@@ -10,6 +10,7 @@
 #include "QXmppClient.h"
 #include "QXmppClient_p.h"
 #include "QXmppConstants_p.h"
+#include "QXmppE2eeMetadata.h"
 #include "QXmppEncryptedFileSource.h"
 #include "QXmppFallback.h"
 #include "QXmppFileMetadata.h"
@@ -17,6 +18,7 @@
 #include "QXmppHashing_p.h"
 #include "QXmppHttpFileSource.h"
 #include "QXmppJid.h"
+#include "QXmppMessageContext.h"
 #include "QXmppOutOfBandUrl.h"
 #include "QXmppOutgoingMessages_p.h"
 #include "QXmppSendResult.h"
@@ -756,6 +758,99 @@ static std::optional<QXmppError> checkEncryption(const QXmppFileShare &fileShare
     return {};
 }
 
+/*!
+    \struct QXmpp::FileSharing::ReceivedFiles
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+
+    \brief Files of a received message, see QXmpp::FileSharing::receivedFiles().
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \variable QXmpp::FileSharing::ReceivedFiles::files
+    \brief The files shared by the message.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::ReceivedFiles::bodyIsUrl
+    \brief Whether the body only contains the URL of the file, so it is no text to be shown.
+*/
+
+/*!
+    Returns the files of the message received with \a context.
+
+    Those are the files shared via \xep{0447}{Stateless file sharing}
+    (QXmppMessage::sharedFiles()). Otherwise, the HTTP URLs of \xep{0066}{Out of Band Data} are
+    returned as files, unless the sender supports stateless file sharing and shares them in another
+    message. Next to an encryption of only the body, only an URL in the body is used, as the
+    elements in the clear are not authenticated. Applications should therefore use this function
+    instead of QXmppMessage::sharedFiles().
+
+    The message itself is not changed.
+
+    \since QXmpp 1.18
+*/
+FileSharing::ReceivedFiles FileSharing::receivedFiles(const Messages::Context &context)
+{
+    const auto &message = context.message();
+    const auto e2eeMetadata = context.e2eeMetadata();
+    // Elements in the clear next to a body-only encryption are not authenticated, only an URL in
+    // the body is.
+    const bool bodyOnly = e2eeMetadata && e2eeMetadata->contentEncryption() == E2ee::ContentEncryption::BodyOnly;
+
+    if (!bodyOnly) {
+        if (auto files = message.sharedFiles(); !files.isEmpty()) {
+            return { std::move(files) };
+        }
+        if (!message.fileSourcesAttachments().isEmpty()) {
+            return {};
+        }
+        // the files are contained in another message of the sender
+        const auto markers = message.fallbackMarkers();
+        if (std::ranges::any_of(markers, [](const QXmppFallback &marker) { return marker.forNamespace() == ns_sfs; })) {
+            return {};
+        }
+    }
+
+    const auto outOfBandUrls = message.outOfBandUrls();
+    const auto body = message.body().trimmed();
+
+    QList<QXmppFileShare> files;
+    for (const auto &outOfBandUrl : outOfBandUrls) {
+        const QUrl url(outOfBandUrl.url());
+        if (!url.isValid() || (url.scheme() != u"https" && url.scheme() != u"http")) {
+            continue;
+        }
+        if (bodyOnly && body != outOfBandUrl.url()) {
+            continue;
+        }
+
+        QXmppFileMetadata metadata;
+        if (const auto fileName = url.fileName(); !fileName.isEmpty()) {
+            metadata.setFilename(fileName);
+            if (const auto mimeTypes = QMimeDatabase().mimeTypesForFileName(fileName); !mimeTypes.isEmpty()) {
+                metadata.setMediaType(mimeTypes.constFirst());
+            }
+        }
+        if (outOfBandUrl.description() && !outOfBandUrl.description()->isEmpty()) {
+            metadata.setDescription(outOfBandUrl.description());
+        }
+
+        QXmppFileShare file;
+        file.setMetadata(metadata);
+        file.setHttpSources({ QXmppHttpFileSource(url) });
+        files.append(std::move(file));
+    }
+    if (files.isEmpty()) {
+        return {};
+    }
+
+    const bool bodyIsUrl = outOfBandUrls.size() == 1 && body == outOfBandUrls.constFirst().url();
+    return { std::move(files), bodyIsUrl };
+}
+
 namespace {
 
 // Wakes up the coroutine sending files once something has changed.
@@ -837,6 +932,11 @@ public:
     m_progressNotifier = sending.files().constFirst().bytesTransferred().addNotifier([] { ... });
     sending.result().then(this, [](QXmpp::FileSharing::Sending::Result &&result) { ... });
     \endcode
+
+    \section1 Receiving files
+
+    QXmpp::FileSharing::receivedFiles() returns the files of a received message, also those sent
+    via \xep{0066}{Out of Band Data} by clients without stateless file sharing.
 
     \include hook-usage.qdocinc QXmppFileSharingManager
 
