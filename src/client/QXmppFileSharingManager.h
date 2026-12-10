@@ -217,6 +217,38 @@ private:
     std::shared_ptr<Data> d;
 };
 
+struct Downloaded {
+    QString filePath;
+    QXmppFileDownload::HashVerificationResult hashVerificationResult;
+};
+
+class QXMPP_EXPORT Download
+{
+public:
+    enum class State {
+        Downloading,
+        Finished,
+        Cancelled,
+        Failed,
+    };
+
+    using Result = std::variant<Downloaded, QXmpp::Cancelled, QXmppError>;
+
+    QBindable<State> state() const;
+    QBindable<quint64> bytesTransferred() const;
+    QBindable<quint64> bytesTotal() const;
+
+    void cancel();
+    QXmppTask<Result> result() const;
+
+private:
+    friend class ::QXmppFileSharingManager;
+    struct Data;
+    Download();
+
+    std::shared_ptr<Data> d;
+};
+
 struct ReceivedFiles {
     QList<QXmppFileShare> files;
     bool bodyIsUrl = false;
@@ -282,6 +314,7 @@ public:
 
     std::shared_ptr<QXmppFileDownload> downloadFile(const QXmppFileShare &fileShare,
                                                     std::unique_ptr<QIODevice> output);
+    QXmpp::FileSharing::Download downloadFile(const QXmppFileShare &fileShare, const QString &directory);
 
     QXmpp::FileSharing::Sending sendFiles(QXmppMessage &&message, QList<QXmpp::FileSharing::FileToSend> files, QXmppSendStanzaParams params = {}, QXmpp::FileSharing::SendMode mode = QXmpp::FileSharing::SendMode::UploadFirst);
     QXmpp::FileSharing::Sending attachFiles(const QXmppMessage &message, QList<QXmpp::FileSharing::FileToSend> files, QXmppSendStanzaParams params = {});
@@ -291,6 +324,7 @@ private:
 
     void internalRegisterProvider(std::type_index, std::shared_ptr<QXmppFileSharingProvider> provider);
     std::shared_ptr<QXmppFileSharingProvider> providerForSource(const std::any &source) const;
+    void downloadNextSource(std::shared_ptr<QXmpp::FileSharing::Download::Data> download, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error);
     QXmpp::FileSharing::Sending startSending(QXmppMessage &&message, QList<QXmpp::FileSharing::FileToSend> &&files, QXmppSendStanzaParams &&params, QXmpp::FileSharing::SendMode mode, bool messageSent);
     QXmppTask<void> sendFilesTask(std::shared_ptr<QXmpp::FileSharing::Sending::Data> sending, QXmppMessage message, QXmppSendStanzaParams params, QXmpp::FileSharing::SendMode mode, bool messageSent);
 
