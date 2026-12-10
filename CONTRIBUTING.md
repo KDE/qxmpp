@@ -86,7 +86,7 @@ Use `/*! ... */` blocks (not `///`) for new documentation, refer to
 parameters with `\a paramname` inline in prose (QDoc has no `\param`
 command), and keep custom XEP links via `\xep{NUM}` or `\xep{NUM} (Title)`.
 
-To correctly view the list of supported XEPs, a local webserver is needed, see the [DOAP rendering documentation][doap-rendering] for details.
+The list of supported XEPs is generated from `docs/doap.xml`, see the [XEP list documentation][doap-rendering] for details.
 
 [ecm]: https://api.kde.org/ecm/
 [apikde]: https://api.kde.org/
@@ -106,7 +106,7 @@ copyright header. This is recommended for large changes.
 
 If the file does not allow such a header, add a `.license` file for the copyright information.
 
-[doap-rendering]: /doc/doap-rendering/README.md
+[doap-rendering]: /docs/doap-rendering/README.md
 [releasing]: /docs/RELEASING.md
 [guidelines]: https://api.kde.org/qxmpp-guidelines.html
 [invent]: https://invent.kde.org/libraries/qxmpp

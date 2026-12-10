@@ -71,26 +71,6 @@ if(TARGET update_hook_docs)
     add_dependencies(generate_docs_${QXMPP_TARGET} update_hook_docs)
 endif()
 
-# DOAP rendering files used by xep.qdoc (iframe in the XEP support page).
-# Copy them next to the generated HTML so the iframe can resolve them in
-# both the local build and the installed location.
-set(DOAP_FILES
-    ${CMAKE_CURRENT_SOURCE_DIR}/doap.xml
-    ${CMAKE_CURRENT_SOURCE_DIR}/doap-rendering/doap.xsl
-    ${CMAKE_CURRENT_SOURCE_DIR}/doap-rendering/xeplist.xml
-    ${CMAKE_CURRENT_SOURCE_DIR}/doap-rendering/doap.css
-)
-
-set(QDOC_HTML_DIR ${DOC_DESTDIR}/qxmpp)
-add_custom_command(
-    TARGET generate_docs_${QXMPP_TARGET}
-    POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${QDOC_HTML_DIR}
-    COMMAND ${CMAKE_COMMAND} -E copy ${DOAP_FILES} ${QDOC_HTML_DIR}/
-    COMMENT "Copying DOAP rendering files into QDoc HTML output"
-    VERBATIM
-)
-
 # QXmpp's landing page is qxmpp-index.html, not index.html: on api.kde.org,
 # DOC_DESTDIR/html is shared across every KDE project, and index.html there
 # belongs to the site-wide front page (kde-qdoc-common/index.qdoc) — writing
@@ -115,8 +95,4 @@ if(_QXMPP_STANDALONE_DOCS_BUILD)
         COMMENT "Adding index.html redirect to qxmpp-index.html for standalone build"
         VERBATIM
     )
-endif()
-
-if(BUILD_DOCUMENTATION)
-    install(FILES ${DOAP_FILES} DESTINATION ${CMAKE_INSTALL_DOCDIR}/qxmpp)
 endif()

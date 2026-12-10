@@ -24,10 +24,12 @@ macro(add_simple_test TEST_NAME)
     endif()
 endmacro()
 
-# The documentation of the hooks is generated from the sources, see utils/generate-hook-docs.py
+# The documentation of the hooks is generated from the sources, see utils/generate-hook-docs.py,
+# the list of supported XEPs from docs/doap.xml, see utils/generate-xep-docs.py
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME hook-docs COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/utils/generate-hook-docs.py --check)
+    add_test(NAME xep-docs COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/utils/generate-xep-docs.py --check)
 endif()
 
 add_simple_test(Calls)

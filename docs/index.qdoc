@@ -10,9 +10,9 @@
 \section1 Introduction
 
 QXmpp is a cross-platform C++ XMPP client and server library built on top of the
-Qt framework (Qt 6.4+). It implements a large number of XMPP Extension Protocols
-(XEPs) and exposes a modern, reactive API based on C++20 and Qt's property
-system.
+Qt framework (Qt 6.4+). It implements a large number of
+\l {XMPP Extension Protocols} {XMPP Extension Protocols (XEPs)} and exposes a modern,
+reactive API based on C++20 and Qt's property system.
 
 \section1 Getting Started
 
