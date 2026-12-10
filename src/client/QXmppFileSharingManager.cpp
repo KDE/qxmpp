@@ -10,6 +10,7 @@
 #include "QXmppClient.h"
 #include "QXmppClient_p.h"
 #include "QXmppConstants_p.h"
+#include "QXmppE2eeMetadata.h"
 #include "QXmppEncryptedFileSource.h"
 #include "QXmppFallback.h"
 #include "QXmppFileMetadata.h"
@@ -17,6 +18,8 @@
 #include "QXmppHashing_p.h"
 #include "QXmppHttpFileSource.h"
 #include "QXmppJid.h"
+#include "QXmppMamManager.h"
+#include "QXmppMessageContext.h"
 #include "QXmppOutOfBandUrl.h"
 #include "QXmppOutgoingMessages_p.h"
 #include "QXmppSendResult.h"
@@ -745,6 +748,63 @@ static std::optional<QXmppError> checkEncryption(const QXmppFileShare &fileShare
     return {};
 }
 
+// Adds Out of Band Data (XEP-0066) with HTTP URLs as shared files (XEP-0447).
+static HookResult parseOutOfBandFiles(Messages::Context &context)
+{
+    auto &message = context.message();
+    if (!message.sharedFiles().isEmpty() || !message.fileSourcesAttachments().isEmpty()) {
+        return HookResult::Continue;
+    }
+    // the files are contained in another message of the sender
+    const auto markers = message.fallbackMarkers();
+    if (std::ranges::any_of(markers, [](const QXmppFallback &marker) { return marker.forNamespace() == ns_sfs; })) {
+        return HookResult::Continue;
+    }
+
+    const auto outOfBandUrls = message.outOfBandUrls();
+    const auto body = message.body().trimmed();
+    const auto e2eeMetadata = context.e2eeMetadata();
+    // Elements in the clear next to a body-only encryption are not authenticated, only an URL in
+    // the body is.
+    const bool bodyOnly = e2eeMetadata && e2eeMetadata->contentEncryption() == E2ee::ContentEncryption::BodyOnly;
+
+    QList<QXmppFileShare> files;
+    for (const auto &outOfBandUrl : outOfBandUrls) {
+        const QUrl url(outOfBandUrl.url());
+        if (!url.isValid() || (url.scheme() != u"https" && url.scheme() != u"http")) {
+            continue;
+        }
+        if (bodyOnly && body != outOfBandUrl.url()) {
+            continue;
+        }
+
+        QXmppFileMetadata metadata;
+        if (const auto fileName = url.fileName(); !fileName.isEmpty()) {
+            metadata.setFilename(fileName);
+            if (const auto mimeTypes = QMimeDatabase().mimeTypesForFileName(fileName); !mimeTypes.isEmpty()) {
+                metadata.setMediaType(mimeTypes.constFirst());
+            }
+        }
+        if (outOfBandUrl.description() && !outOfBandUrl.description()->isEmpty()) {
+            metadata.setDescription(outOfBandUrl.description());
+        }
+
+        QXmppFileShare file;
+        file.setMetadata(metadata);
+        file.setHttpSources({ QXmppHttpFileSource(url) });
+        files.append(std::move(file));
+    }
+    if (files.isEmpty()) {
+        return HookResult::Continue;
+    }
+
+    message.setSharedFiles(files);
+    if (outOfBandUrls.size() == 1 && body == outOfBandUrls.constFirst().url()) {
+        message.setFallbackMarkers(markers + QList { QXmppFallback(ns_sfs.toString(), { QXmppFallback::Reference { QXmppFallback::Body, {} } }) });
+    }
+    return HookResult::Continue;
+}
+
 namespace {
 
 // Wakes up the coroutine sending files once something has changed.
@@ -825,6 +885,12 @@ public:
     sending.result().then(this, [](QXmpp::FileSharing::Sending::Result &&result) { ... });
     \endcode
 
+    \section1 Receiving files
+
+    Received messages with \xep{0066}{Out of Band Data} containing HTTP URLs contain the files in
+    QXmppMessage::sharedFiles(), unless the sender supports stateless file sharing. If the body is
+    the URL of the file, it is marked as fallback for \c urn:xmpp:sfs:0 (QXmppFallback).
+
     \include hook-usage.qdocinc QXmppFileSharingManager
 
     \since QXmpp 1.5
@@ -833,6 +899,9 @@ public:
 QXmppFileSharingManager::QXmppFileSharingManager()
     : d(std::make_unique<QXmppFileSharingManagerPrivate>())
 {
+    // before handlers of applications, so they can use the files
+    hooks().add<Messages::Received>(&parseOutOfBandFiles, HookSequence::Early);
+    hooks().add<Mam::MessageReceived>(&parseOutOfBandFiles, HookSequence::Early);
 }
 
 QXmppFileSharingManager::~QXmppFileSharingManager()

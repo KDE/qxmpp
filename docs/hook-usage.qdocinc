@@ -141,6 +141,11 @@ Run by:
 \li QXmppMamManager
 \endlist
 
+Handlers are added by:
+\list
+\li QXmppFileSharingManager
+\endlist
+
 //! [QXmpp::Mam::MessageReceived]
 
 //! [QXmpp::Messages::ConfirmDelivery]
@@ -189,6 +194,7 @@ Handlers are added by:
 \list
 \li QXmppAtmManager
 \li QXmppCallInviteManager
+\li QXmppFileSharingManager
 \li QXmppJingleMessageInitiationManager
 \li QXmppMessageReceiptManager
 \li QXmppMucManagerV2
@@ -430,10 +436,19 @@ Adds handlers to the hooks:
 //! [QXmppFileSharingManager]
 \section1 Hooks
 
+Adds handlers to the hooks:
+\list
+\li QXmpp::Mam::MessageReceived
+\li QXmpp::Messages::Received
+\endlist
+
 Runs the hooks:
 \list
 \li QXmpp::Messages::SelectEncryption
 \endlist
+
+Requires QXmppMamManager on the client, its handlers of QXmpp::Mam::MessageReceived are only run
+by it.
 
 //! [QXmppFileSharingManager]
 
