@@ -90,7 +90,8 @@ into classic signals are covered in \l{Reactive Properties}.
 
 Managers are the primary way to use XMPP features. Register them with
 QXmppClient and extend QXmppClient by subclassing QXmppClientExtension. See the
-\l{Managers} module for the full list.
+\l{Managers} module for the full list and
+\l {XMPP Extension Protocols} for the supported XEPs and their versions.
 
 \section2 Messaging
 \list
@@ -179,6 +180,7 @@ For direct access to XMPP stanzas:
 \li \l{https://invent.kde.org/libraries/qxmpp}{Project Page}
 \li \l{https://invent.kde.org/libraries/qxmpp/-/issues}{Report Issues}
 \li \l{https://invent.kde.org/libraries/qxmpp/-/releases}{New Releases}
+\li \l{XMPP Extension Protocols}{Supported XEPs}
 \endlist
 
 */
