@@ -97,7 +97,10 @@ public:
     or QXmppError (an error occured while uploading).
 */
 
-QXmppFileUpload::~QXmppFileUpload() = default;
+QXmppFileUpload::~QXmppFileUpload()
+{
+    d->hashesFuture.cancel();
+}
 
 /*! Returns the current progress between 0.0 and 1.0. */
 float QXmppFileUpload::progress() const
@@ -187,6 +190,9 @@ void QXmppFileUpload::reportFinished()
     Q_ASSERT(d->error || d->cancelled || d->success);
     if (!d->finished) {
         d->finished = true;
+        // not needed anymore if the upload has failed
+        d->metadataFuture.cancel();
+        d->hashesFuture.cancel();
         Q_EMIT finished();
     }
 }
@@ -234,7 +240,10 @@ public:
     or QXmppError (an error occured while downloading).
 */
 
-QXmppFileDownload::~QXmppFileDownload() = default;
+QXmppFileDownload::~QXmppFileDownload()
+{
+    d->hashesFuture.cancel();
+}
 
 /*! Returns the current progress between 0.0 and 1.0. */
 float QXmppFileDownload::progress() const
@@ -427,6 +436,8 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
 
     upload->d->metadataFuture = d->metadataGenerator(std::move(metadataIoDevice));
     upload->d->hashesFuture = calculateHashes(std::move(hashesIoDevice), hashAlgorithms());
+    // nothing waits for the result anymore
+    connect(this, &QObject::destroyed, upload.get(), [upload = upload.get()] { upload->d->hashesFuture.cancel(); });
 
     auto onProgress = [upload](quint64 sent, quint64 total) {
         upload->d->bytesSent = sent;
@@ -565,6 +576,7 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
         download->d->hashesFuture = verifyHashes(
             std::move(file),
             transform<std::vector<QXmppHash>>(download->d->hashes, [](auto hash) { return hash; }));
+        connect(this, &QObject::destroyed, download.get(), [download = download.get()] { download->d->hashesFuture.cancel(); });
 
         await(download->d->hashesFuture, this, [download](HashVerificationResultPtr hashResult) {
             // cancelled after the result has been reported
