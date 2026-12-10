@@ -6,10 +6,13 @@
 #define CRYPTO_H
 
 #include "QXmppGlobal.h"
+#include "QXmppHash.h"
 
 #include <QByteArray>
+#include <QByteArrayView>
 
 struct evp_cipher_ctx_st;
+struct evp_md_ctx_st;
 
 namespace QXmpp::Private::Crypto {
 
@@ -91,6 +94,27 @@ public:
 private:
     evp_cipher_ctx_st *m_ctx = nullptr;
     Cipher m_cipher;
+};
+
+// Streaming hash calculation using the SHA instructions of the CPU, which QCryptographicHash does
+// not do. Only supports SHA-2, the other algorithms are not faster than with QCryptographicHash.
+class QXMPP_EXPORT DigestContext
+{
+public:
+    static bool isSupported(HashAlgorithm algorithm);
+
+    explicit DigestContext(HashAlgorithm algorithm);
+    ~DigestContext();
+
+    DigestContext(const DigestContext &) = delete;
+    DigestContext &operator=(const DigestContext &) = delete;
+
+    void addData(QByteArrayView data);
+    // empty on errors
+    QByteArray result();
+
+private:
+    evp_md_ctx_st *m_ctx = nullptr;
 };
 
 }  // namespace QXmpp::Private::Crypto

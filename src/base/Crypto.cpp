@@ -508,4 +508,66 @@ void SecureByteArray::cleanse()
     }
 }
 
+static const EVP_MD *evpDigest(HashAlgorithm algorithm)
+{
+    switch (algorithm) {
+    case HashAlgorithm::Sha224:
+        return EVP_sha224();
+    case HashAlgorithm::Sha256:
+        return EVP_sha256();
+    case HashAlgorithm::Sha384:
+        return EVP_sha384();
+    case HashAlgorithm::Sha512:
+        return EVP_sha512();
+    default:
+        return nullptr;
+    }
+}
+
+bool DigestContext::isSupported(HashAlgorithm algorithm)
+{
+    return evpDigest(algorithm) != nullptr;
+}
+
+DigestContext::DigestContext(HashAlgorithm algorithm)
+    : m_ctx(EVP_MD_CTX_new())
+{
+    ErrorQueueGuard errorQueueGuard;
+
+    const auto *digest = evpDigest(algorithm);
+    if (!m_ctx || !digest || EVP_DigestInit_ex(m_ctx, digest, nullptr) != 1) {
+        EVP_MD_CTX_free(m_ctx);
+        m_ctx = nullptr;
+    }
+}
+
+DigestContext::~DigestContext()
+{
+    EVP_MD_CTX_free(m_ctx);
+}
+
+void DigestContext::addData(QByteArrayView data)
+{
+    ErrorQueueGuard errorQueueGuard;
+
+    if (m_ctx && EVP_DigestUpdate(m_ctx, data.data(), size_t(data.size())) != 1) {
+        EVP_MD_CTX_free(m_ctx);
+        m_ctx = nullptr;
+    }
+}
+
+QByteArray DigestContext::result()
+{
+    ErrorQueueGuard errorQueueGuard;
+
+    if (!m_ctx) {
+        return {};
+    }
+    QByteArray digest(EVP_MD_CTX_get_size(m_ctx), Qt::Uninitialized);
+    if (EVP_DigestFinal_ex(m_ctx, reinterpret_cast<unsigned char *>(digest.data()), nullptr) != 1) {
+        return {};
+    }
+    return digest;
+}
+
 }  // namespace QXmpp::Private::Crypto
