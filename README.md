@@ -149,7 +149,7 @@ Commission:
     </a>
 </p>
 
-[xeps]: https://doc.qxmpp.org/qxmpp-1/xep.html
+[xeps]: https://api.kde.org/qxmpp-xep.html
 [contributing]: /CONTRIBUTING.md
 [examples]: /examples
 [issues]: https://invent.kde.org/libraries/qxmpp/-/issues
