@@ -11,14 +11,20 @@
 #include "QXmppFileShare.h"
 #include "QXmppFileSharingProvider.h"
 #include "QXmppGlobal.h"
+#include "QXmppMessage.h"
+#include "QXmppMessages.h"
+#include "QXmppSendStanzaParams.h"
+#include "QXmppTask.h"
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <typeindex>
 #include <variant>
 
 #include <QFuture>
 #include <QMimeType>
+#include <QProperty>
 #include <QSize>
 
 class QIODevice;
@@ -27,6 +33,19 @@ class QXmppFileMetadata;
 class QXmppFileShare;
 class QXmppFileSharingManagerPrivate;
 class QXmppFileUploadPrivate;
+
+namespace QXmpp::Private {
+struct FileSending;
+}
+
+namespace QXmpp::FileSharing {
+
+struct QXMPP_EXPORT Uploaded {
+    QXmppFileShare fileShare;
+    QXmppBitsOfBinaryDataList dataBlobs;
+};
+
+}  // namespace QXmpp::FileSharing
 
 class QXMPP_EXPORT QXmppFileUpload : public QObject
 {
@@ -38,10 +57,7 @@ class QXMPP_EXPORT QXmppFileUpload : public QObject
     */
     Q_PROPERTY(float progress READ progress NOTIFY progressChanged)
 public:
-    struct FileResult {
-        QXmppFileShare fileShare;
-        QXmppBitsOfBinaryDataList dataBlobs;
-    };
+    using FileResult = QXmpp::FileSharing::Uploaded;
 
     using Result = std::variant<FileResult, QXmpp::Cancelled, QXmppError>;
 
@@ -65,6 +81,7 @@ private:
 
     std::unique_ptr<QXmppFileUploadPrivate> d;
     friend class QXmppFileSharingManager;
+    friend struct QXmpp::Private::FileSending;
 };
 
 class QXMPP_EXPORT QXmppFileDownload : public QObject
@@ -122,6 +139,94 @@ private:
     friend class QXmppFileSharingManager;
 };
 
+class QXmppFileSharingManager;
+
+namespace QXmpp::FileSharing {
+
+enum class UploadFileName {
+    Random,
+    RandomWithExtension,
+    Original,
+};
+
+enum class SendMode {
+    UploadFirst,
+    AttachSources,
+};
+
+struct FileToSend {
+    // path of the file to upload or the result of an earlier upload
+    std::variant<QString, Uploaded> file;
+    std::optional<QString> description;
+    QString id;
+};
+
+class QXMPP_EXPORT SendingFile
+{
+public:
+    enum class State {
+        Uploading,
+        Uploaded,
+        Sent,
+        Cancelled,
+        Failed,
+    };
+
+    QBindable<State> state() const;
+    std::optional<QXmppError> error() const;
+    QBindable<quint64> bytesTransferred() const;
+    QBindable<quint64> bytesTotal() const;
+    QBindable<std::optional<Uploaded>> uploaded() const;
+
+private:
+    friend class ::QXmppFileSharingManager;
+    friend class Sending;
+    friend struct QXmpp::Private::FileSending;
+    struct Data;
+    SendingFile();
+
+    std::shared_ptr<Data> d;
+};
+
+struct Sent {
+    std::optional<QXmpp::Messages::Sent> message;
+};
+
+struct PartiallySent {
+    std::optional<QXmpp::Messages::Sent> message;
+};
+
+class QXMPP_EXPORT Sending
+{
+public:
+    enum class State {
+        Uploading,
+        Sending,
+        Sent,
+        PartiallySent,
+        Cancelled,
+        Failed,
+    };
+
+    using Result = std::variant<Sent, PartiallySent, QXmpp::Cancelled, QXmppError>;
+
+    QBindable<State> state() const;
+    QList<SendingFile> files() const;
+
+    void cancel();
+    QXmppTask<std::optional<QXmpp::Messages::Sent>> sentMessage() const;
+    QXmppTask<Result> result() const;
+
+private:
+    friend class ::QXmppFileSharingManager;
+    struct Data;
+    Sending();
+
+    std::shared_ptr<Data> d;
+};
+
+}  // namespace QXmpp::FileSharing
+
 class QXMPP_EXPORT QXmppFileSharingManager : public QXmppClientExtension
 {
 public:
@@ -156,6 +261,11 @@ public:
 
     void setMetadataGenerator(MetadataGenerator &&generator);
 
+    bool fallbacksEnabled() const;
+    void setFallbacksEnabled(bool enabled);
+    QXmpp::FileSharing::UploadFileName uploadFileName() const;
+    void setUploadFileName(QXmpp::FileSharing::UploadFileName uploadFileName);
+
     /*!
         \brief Register a provider for automatic downloads.
 
@@ -176,11 +286,16 @@ public:
     std::shared_ptr<QXmppFileDownload> downloadFile(const QXmppFileShare &fileShare,
                                                     std::unique_ptr<QIODevice> output);
 
+    QXmpp::FileSharing::Sending sendFiles(QXmppMessage message, QList<QXmpp::FileSharing::FileToSend> files, QXmpp::FileSharing::SendMode mode = QXmpp::FileSharing::SendMode::UploadFirst, QXmppSendStanzaParams params = {});
+    QXmpp::FileSharing::Sending attachFiles(const QXmppMessage &message, QList<QXmpp::FileSharing::FileToSend> files, QXmppSendStanzaParams params = {});
+
 private:
     friend class QXmppEncryptedFileSharingProvider;
 
     void internalRegisterProvider(std::type_index, std::shared_ptr<QXmppFileSharingProvider> provider);
     std::shared_ptr<QXmppFileSharingProvider> providerForSource(const std::any &source) const;
+    QXmpp::FileSharing::Sending startSending(QXmppMessage &&message, QList<QXmpp::FileSharing::FileToSend> &&files, QXmppSendStanzaParams &&params, QXmpp::FileSharing::SendMode mode, bool messageSent);
+    QXmppTask<void> sendFilesTask(std::shared_ptr<QXmpp::FileSharing::Sending::Data> sending, QXmppMessage message, QXmppSendStanzaParams params, QXmpp::FileSharing::SendMode mode, bool messageSent);
 
     std::unique_ptr<QXmppFileSharingManagerPrivate> d;
 };
