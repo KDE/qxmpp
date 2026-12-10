@@ -499,6 +499,20 @@ const std::optional<QXmppE2eeMetadata> &Context::e2eeMetadata() const
 }
 
 /*!
+    Returns whether the whole content of the message was encrypted and has been decrypted.
+
+    If \c false, a server could have added or changed elements like shared files, corrections or
+    retractions. That is also the case for messages whose encryption protects only the body
+    (QXmpp::E2ee::ContentEncryption::BodyOnly, e.g. OMEMO 0). Such elements must not be applied to
+    messages whose whole content was encrypted.
+*/
+bool Context::isContentEncrypted() const
+{
+    return d->decryptionState == DecryptionState::Decrypted && d->e2eeMetadata &&
+        d->e2eeMetadata->contentEncryption() == E2ee::ContentEncryption::Sce;
+}
+
+/*!
     Returns the error if the decryption failed.
 */
 const std::optional<QXmppError> &Context::decryptionError() const

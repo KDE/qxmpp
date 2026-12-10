@@ -6714,8 +6714,10 @@ void tst_QXmppMessages::messagesDecrypt()
     QXmppMessage decryptedMessage;
     std::optional<QXmppE2eeMetadata> decryptedMetadata;
     QString decryptedEncryption, contextEncryption;
+    QList<bool> contentEncrypted;
     client.hooks(&owner).add<Received>([&](Context &context) {
         delivered.emplace_back(context.message().id(), context.decryptionState(), context.message().body());
+        contentEncrypted.append(context.isContentEncrypted());
         if (context.decryptionState() == DecryptionState::Decrypted) {
             decryptedMessage = context.message();
             decryptedMetadata = context.e2eeMetadata();
@@ -6748,6 +6750,9 @@ void tst_QXmppMessages::messagesDecrypt()
     QVERIFY(!decryptedMessage.extensions().contains<Xml::Element>());
     QVERIFY(decryptedMessage.publicExtensions().contains<Xml::Element>());
     QCOMPARE(decryptedMetadata->contentEncryption(), E2ee::ContentEncryption::Sce);
+    QCOMPARE(contentEncrypted.at(0), false);
+    QCOMPARE(contentEncrypted.at(1), true);
+    QCOMPARE(contentEncrypted.at(2), false);
     QCOMPARE(decryptedMessage.e2eeFallbackBody(), u"fallback"_s);
     QCOMPARE(decryptedEncryption, TestEncryption);
     QCOMPARE(contextEncryption, TestEncryption);
@@ -7710,10 +7715,12 @@ void tst_QXmppMessages::bodyOnlyDecrypt()
     std::optional<QXmppMessage> received;
     std::optional<QXmppE2eeMetadata> metadata;
     std::optional<DecryptionState> state;
+    bool contentEncrypted = true;
     client.hooks(&owner).add<Received>([&](Context &context) {
         received = context.message();
         metadata = context.e2eeMetadata();
         state = context.decryptionState();
+        contentEncrypted = context.isContentEncrypted();
         return HookResult::Continue;
     });
 
@@ -7727,6 +7734,7 @@ void tst_QXmppMessages::bodyOnlyDecrypt()
 
     QVERIFY(received);
     QCOMPARE(state, DecryptionState::Decrypted);
+    QVERIFY(!contentEncrypted);
     QCOMPARE(received->body(), u"secret"_s);
     QCOMPARE(received->e2eeFallbackBody(), u"fallback"_s);
     // the other elements are sent in the clear
