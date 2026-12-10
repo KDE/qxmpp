@@ -223,7 +223,7 @@ DecryptionDevice::DecryptionDevice(std::unique_ptr<QIODevice> input,
 
     setOpenMode(m_output->openMode() & QIODevice::WriteOnly);
 
-    Q_ASSERT(m_cipher->validKeyLength(int(key.length())));
+    // Key and IV are set by the sender of the file, decrypting fails if they are invalid.
 }
 
 DecryptionDevice::~DecryptionDevice() = default;
