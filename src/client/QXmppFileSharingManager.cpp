@@ -801,6 +801,91 @@ QXmppTask<FileSharing::Download::Result> FileSharing::Download::result() const
 }
 
 /*!
+    \struct QXmpp::FileSharing::SourcesTarget
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+
+    \brief A file whose sources are attached by a received message, see
+    QXmpp::FileSharing::acceptedSources().
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \variable QXmpp::FileSharing::SourcesTarget::hashes
+
+    The hashes of the file as received in the message it has been shared in. They decide whether
+    other senders may attach sources.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::SourcesTarget::sameSender
+
+    Whether the message with the file has been sent by the sender of the message attaching the
+    sources. In group chats, senders should be compared via their occupant IDs
+    (QXmppMessage::mucOccupantId()), since others can take over a nickname.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::SourcesTarget::encrypted
+
+    Whether the message with the file has been end-to-end encrypted.
+*/
+
+// Removes the HTTP sources without TLS.
+static QList<QXmppHttpFileSource> secureHttpSources(QList<QXmppHttpFileSource> sources)
+{
+    sources.removeIf([](const QXmppHttpFileSource &source) { return source.url().scheme() != u"https"; });
+    return sources;
+}
+
+/*!
+    Returns the sources of \a sources attached to the file of \a target by a received message
+    (\xep{0447}{Stateless file sharing}) that may be used for downloading it, or nothing if there
+    are none.
+
+    \a contentEncrypted is whether the content of the message attaching them has been encrypted
+    end-to-end, i.e. QXmpp::Messages::Context::isContentEncrypted(). The application looks up the
+    message with the file via QXmppMessage::attachId() and the file via
+    QXmppFileSourcesAttachment::id().
+
+    Sources for a file of an end-to-end encrypted message are only accepted from a message with
+    encrypted content, since a server could inject them otherwise. Other senders than the one of
+    the file may only attach sources if the file has a secure hash, which is verified when
+    downloading the file. Without such a hash, sources using HTTP without TLS are ignored.
+
+    \since QXmpp 1.18
+*/
+std::optional<QXmppFileSourcesAttachment> FileSharing::acceptedSources(const QXmppFileSourcesAttachment &sources, bool contentEncrypted, const SourcesTarget &target)
+{
+    if (target.encrypted && !contentEncrypted) {
+        return {};
+    }
+
+    const bool hasSecureHash = std::ranges::any_of(target.hashes, [](const QXmppHash &hash) {
+        return !hash.hash().isEmpty() && isHashingAlgorithmSecure(hash.algorithm());
+    });
+    if (!hasSecureHash && !target.sameSender) {
+        return {};
+    }
+
+    auto accepted = sources;
+    if (!hasSecureHash) {
+        accepted.setHttpSources(secureHttpSources(sources.httpSources()));
+        auto encryptedSources = sources.encryptedSources();
+        for (auto &source : encryptedSources) {
+            source.setHttpSources(secureHttpSources(source.httpSources()));
+        }
+        encryptedSources.removeIf([](const QXmppEncryptedFileSource &source) { return source.httpSources().isEmpty(); });
+        accepted.setEncryptedSources(encryptedSources);
+    }
+    if (accepted.httpSources().isEmpty() && accepted.encryptedSources().isEmpty()) {
+        return {};
+    }
+    return accepted;
+}
+
+/*!
     Adds a thumbnail with \a data of type \a mimeType and \a size in pixels, e.g. to an earlier
     upload sent via QXmpp::FileSharing::FileToSend.
 
