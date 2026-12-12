@@ -730,6 +730,110 @@ QXmppTask<FileSharing::Download::Result> FileSharing::Download::result() const
 }
 
 /*!
+    \enum QXmpp::FileSharing::Encryption
+
+    Whether a file is uploaded encrypted, see QXmppFileSharingManager::uploadFile().
+
+    \value None The file is uploaded unencrypted, for messages without end-to-end encryption.
+    \value Encrypted The file is encrypted before uploading it, for end-to-end encrypted messages.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \class QXmpp::FileSharing::Upload
+    \inmodule QXmpp
+
+    \brief Uploads a file, see QXmppFileSharingManager::uploadFile().
+
+    Cheap to copy, all copies share the same state. The file is uploaded also if no copy is left.
+
+    The QBindable objects returned by its functions are only valid while a copy of the handle exists.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \enum QXmpp::FileSharing::Upload::State
+
+    \value Uploading The file is being uploaded or its metadata is being generated.
+    \value Finished The file has been uploaded, see result().
+    \value Cancelled The upload has been cancelled.
+    \value Failed The file could not be uploaded, see result().
+*/
+
+/*!
+    \typedef QXmpp::FileSharing::Upload::Result
+
+    Contains QXmpp::FileSharing::Uploaded, QXmpp::Cancelled or QXmppError.
+*/
+
+struct FileSharing::Upload::Data {
+    QProperty<State> state { State::Uploading };
+    QProperty<quint64> bytesTransferred { 0 };
+    QProperty<quint64> bytesTotal { 0 };
+    SharedResult<Result> result;
+    std::shared_ptr<QXmppFileUpload> upload;
+
+    void finish(Result &&value)
+    {
+        if (result.get()) {
+            return;
+        }
+        state = std::visit(
+            overloaded {
+                [](const FileSharing::Uploaded &) { return State::Finished; },
+                [](const Cancelled &) { return State::Cancelled; },
+                [](const QXmppError &) { return State::Failed; },
+            },
+            value);
+        result.finish(std::move(value));
+    }
+};
+
+FileSharing::Upload::Upload()
+    : d(std::make_shared<Data>())
+{
+}
+
+/*! Returns the state of the upload. */
+QBindable<FileSharing::Upload::State> FileSharing::Upload::state() const
+{
+    return &d->state;
+}
+
+/*! Returns the number of bytes that have been uploaded. */
+QBindable<quint64> FileSharing::Upload::bytesTransferred() const
+{
+    return &d->bytesTransferred;
+}
+
+/*! Returns the number of bytes to be uploaded or 0 if unknown. */
+QBindable<quint64> FileSharing::Upload::bytesTotal() const
+{
+    return &d->bytesTotal;
+}
+
+/*! Cancels the upload. */
+void FileSharing::Upload::cancel()
+{
+    auto data = d;
+    if (data->result.get()) {
+        return;
+    }
+    data->finish(Cancelled());
+    if (auto upload = data->upload) {
+        upload->cancel();
+    }
+}
+
+/*! Returns the result of the upload. */
+QXmppTask<FileSharing::Upload::Result> FileSharing::Upload::result() const
+{
+    return d->result.task();
+}
+
+/*!
     \struct QXmpp::FileSharing::SourcesTarget
     \inmodule QXmpp
     \inheaderfile QXmppFileSharingManager.h
@@ -1376,6 +1480,8 @@ public:
     sending.result().then(this, [](QXmpp::FileSharing::Sending::Result &&result) { ... });
     \endcode
 
+    uploadFile() only uploads a file, e.g. for sending it later via sendFiles().
+
     Handlers of the hook QXmpp::FileSharing::GenerateMetadata add e.g. thumbnails to the files.
 
     \section1 Receiving files
@@ -1458,6 +1564,11 @@ void QXmppFileSharingManager::setMetadataGenerator(MetadataGenerator &&generator
     d->metadataGenerator = std::move(generator);
 }
 
+static QXmppError noUploadProviderError(bool encrypted)
+{
+    return { encrypted ? u"No provider for uploading encrypted files has been registered"_s : u"No provider for uploading files has been registered"_s, {} };
+}
+
 /*!
     \brief Upload a file in a way that it can be attached to a message.
 
@@ -1467,10 +1578,91 @@ void QXmppFileSharingManager::setMetadataGenerator(MetadataGenerator &&generator
 
     Returns an object that allows to track the progress of the upload.
     Once the upload is finished, the finished signal is emitted on it.
+
+    \deprecated [1.18] Use uploadFile(const QString &, QXmpp::FileSharing::Encryption, const std::optional<QString> &),
+    which selects the provider.
 */
 std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared_ptr<QXmppFileSharingProvider> provider,
                                                                      const QString &filePath,
                                                                      const std::optional<QString> &description)
+{
+    return startUpload(std::move(provider), filePath, description);
+}
+
+/*!
+    Uploads the file at \a filePath with an optional \a description, e.g. for sending it later via
+    sendFiles() (QXmpp::FileSharing::FileToSend).
+
+    With \a encryption QXmpp::FileSharing::Encryption::Encrypted, the file is uploaded via the
+    provider registered for QXmppEncryptedFileSource, otherwise via the one for
+    QXmppHttpFileSource. The metadata is generated as for files sent via sendFiles().
+
+    \code
+    auto upload = manager->uploadFile(u"/home/me/beach.jpg"_s, QXmpp::FileSharing::Encryption::Encrypted);
+    m_progressNotifier = upload.bytesTransferred().addNotifier([] { ... });
+    upload.result().then(this, [](QXmpp::FileSharing::Upload::Result &&result) { ... });
+    \endcode
+
+    \since QXmpp 1.18
+*/
+FileSharing::Upload QXmppFileSharingManager::uploadFile(const QString &filePath, FileSharing::Encryption encryption, const std::optional<QString> &description)
+{
+    FileSharing::Upload upload;
+    auto data = upload.d;
+    const bool encrypted = encryption == FileSharing::Encryption::Encrypted;
+    auto provider = uploadProvider(encrypted);
+    if (!provider) {
+        data->finish(noUploadProviderError(encrypted));
+        return upload;
+    }
+    data->bytesTotal = quint64(std::max<qint64>(QFileInfo(filePath).size(), 0));
+
+    auto transfer = startUpload(std::move(provider), filePath, description);
+    auto finish = [this, data] {
+        auto transfer = std::exchange(data->upload, {});
+        if (!transfer) {
+            return;
+        }
+        data->bytesTransferred = transfer->bytesTransferred();
+        data->bytesTotal = transfer->bytesTotal();
+        auto result = transfer->result();
+        if (auto *file = std::get_if<FileSharing::Uploaded>(&result)) {
+            data->finish(std::move(*file));
+        } else if (auto *error = std::get_if<QXmppError>(&result)) {
+            data->finish(std::move(*error));
+        } else {
+            data->finish(Cancelled());
+        }
+        // The upload holds this handler, so it must not be destroyed while running it.
+        QMetaObject::invokeMethod(this, [transfer] { }, Qt::QueuedConnection);
+    };
+    data->upload = transfer;
+    if (transfer->isFinished()) {
+        finish();
+        return upload;
+    }
+    connect(transfer.get(), &QXmppFileUpload::progressChanged, this, [data] {
+        if (const auto &transfer = data->upload; transfer && transfer->bytesTotal() > 0) {
+            data->bytesTransferred = transfer->bytesTransferred();
+            data->bytesTotal = transfer->bytesTotal();
+        }
+    });
+    connect(transfer.get(), &QXmppFileUpload::finished, this, finish);
+    return upload;
+}
+
+std::shared_ptr<QXmppFileSharingProvider> QXmppFileSharingManager::uploadProvider(bool encrypted) const
+{
+    const auto &sourceType = encrypted ? typeid(QXmppEncryptedFileSource) : typeid(QXmppHttpFileSource);
+    if (auto itr = d->providers.find(std::type_index(sourceType)); itr != d->providers.end()) {
+        return itr->second;
+    }
+    return {};
+}
+
+std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::shared_ptr<QXmppFileSharingProvider> provider,
+                                                                      const QString &filePath,
+                                                                      const std::optional<QString> &description)
 {
     QFileInfo fileInfo(filePath);
     auto metadata = QXmppFileMetadata::fromFileInfo(fileInfo);
@@ -2190,15 +2382,13 @@ QXmppTask<void> QXmppFileSharingManager::sendFilesTask(std::shared_ptr<FileShari
             continue;
         }
         if (!provider) {
-            const auto &sourceType = encrypted ? typeid(QXmppEncryptedFileSource) : typeid(QXmppHttpFileSource);
-            if (auto itr = d->providers.find(std::type_index(sourceType)); itr != d->providers.end()) {
-                provider = itr->second;
-            } else {
-                fail(QXmppError { encrypted ? u"No provider for uploading encrypted files has been registered"_s : u"No provider for uploading files has been registered"_s, {} });
+            provider = uploadProvider(encrypted);
+            if (!provider) {
+                fail(noUploadProviderError(encrypted));
                 co_return;
             }
         }
-        file.d->upload = uploadFile(provider, file.d->filePath, file.d->description);
+        file.d->upload = startUpload(provider, file.d->filePath, file.d->description);
     }
     Steps::watchUploads(this, files, events);
 

@@ -801,6 +801,10 @@ void tst_QXmppTransferManager::testSendFile()
 
 // ============================================================
 
+// tests the deprecated uploadFile() taking a provider
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
+
 namespace FileHashing {
 
 using namespace QXmpp;
@@ -1015,6 +1019,8 @@ void tst_FileHashing::downloadCancelledWhileHashing()
 }
 
 }  // namespace FileHashing
+
+QT_WARNING_POP
 
 // ============================================================
 
@@ -1722,6 +1728,8 @@ private:
     Q_SLOT void attachSourcesCancel();
     Q_SLOT void attachFiles();
     Q_SLOT void attachFilesInvalid();
+    Q_SLOT void upload();
+    Q_SLOT void uploadCancel();
     Q_SLOT void downloadUnsupportedSource();
     Q_SLOT void downloadCancelVerifying();
     Q_SLOT void download();
@@ -2449,6 +2457,48 @@ static QXmppFileShare downloadableFile(const QString &name, size_t sourceCount =
         fileShare.addSource(std::any(HttpProvider::createSource(i)));
     }
     return fileShare;
+}
+
+void tst_QXmppFileSharingManager::upload()
+{
+    auto upload = manager->uploadFile(RESOURCE_FILE, FileSharing::Encryption::None, u"An image"_s);
+    QCOMPARE(upload.bytesTotal().value(), RESOURCE_FILE_SIZE);
+    auto task = upload.result();
+    QTRY_VERIFY(task.isFinished());
+    auto file = expectFutureVariant<QXmpp::FileSharing::Uploaded>(task);
+    QCOMPARE(upload.state().value(), FileSharing::Upload::State::Finished);
+    QCOMPARE(upload.bytesTransferred().value(), RESOURCE_FILE_SIZE);
+    QCOMPARE(file.fileShare.metadata().description(), u"An image"_s);
+    QVERIFY(!file.fileShare.metadata().hashes().isEmpty());
+    QCOMPARE(file.fileShare.httpSources().constFirst().url(), QUrl(u"https://upload.example.org/file0"_s));
+
+    // a result requested afterwards
+    QVERIFY(upload.result().isFinished());
+
+    // no provider for encrypted files is registered
+    auto encrypted = manager->uploadFile(RESOURCE_FILE, FileSharing::Encryption::Encrypted);
+    QCOMPARE(encrypted.state().value(), FileSharing::Upload::State::Failed);
+    auto encryptedTask = encrypted.result();
+    QVERIFY(encryptedTask.isFinished());
+    expectFutureVariant<QXmppError>(encryptedTask);
+}
+
+void tst_QXmppFileSharingManager::uploadCancel()
+{
+    httpProvider->autoFinish = false;
+    auto upload = manager->uploadFile(RESOURCE_FILE, FileSharing::Encryption::None);
+    auto task = upload.result();
+    QTRY_COMPARE(httpProvider->pending.size(), 1);
+
+    httpProvider->pending.at(0).reportProgress(100, 3000);
+    QCOMPARE(upload.bytesTransferred().value(), 100);
+    QCOMPARE(upload.bytesTotal().value(), 3000);
+
+    upload.cancel();
+    QVERIFY(task.isFinished());
+    expectFutureVariant<Cancelled>(task);
+    QCOMPARE(upload.state().value(), FileSharing::Upload::State::Cancelled);
+    QVERIFY(!httpProvider->pending.at(0).reportFinished);
 }
 
 void tst_QXmppFileSharingManager::downloadUnsupportedSource()
