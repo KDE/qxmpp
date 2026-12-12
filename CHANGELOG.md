@@ -127,6 +127,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - FileSharingManager: Add `downloadFile()` downloading a file into a directory with a safe and unused name; deprecate the one writing into a `QIODevice` (@lnj, !875)
  - FileShare: Add `thumbnailData()`; FileSharing: Add `Uploaded::addThumbnail()` (@lnj, !875)
  - FileSharing: Add `QXmpp::FileSharing::acceptedSources()` for checking sources attached to a received file (@lnj, !875)
+ - FileSharingManager: Add `uploadFile()` selecting the provider by the encryption and returning the handle `QXmpp::FileSharing::Upload`; deprecate the one taking a provider (@lnj, !875)
  - Add `QXmpp::Messages::Context::isContentEncrypted()` (@lnj, !875)
  - FileSharingManager: Add the hook `QXmpp::FileSharing::GenerateMetadata` for generating e.g. thumbnails of sent files; deprecate `setMetadataGenerator()` (@lnj, !875)
 

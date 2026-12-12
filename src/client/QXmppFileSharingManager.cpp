@@ -38,6 +38,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -56,6 +57,68 @@ using namespace QXmpp::Private;
 
 using MetadataGenerator = QXmppFileSharingManager::MetadataGenerator;
 using MetadataGeneratorResult = QXmppFileSharingManager::MetadataGeneratorResult;
+
+static FileSharing::TransferError::Type transferErrorType(const QXmppError &error)
+{
+    using Type = FileSharing::TransferError::Type;
+    if (const auto networkError = error.value<QNetworkReply::NetworkError>()) {
+        switch (*networkError) {
+        case QNetworkReply::SslHandshakeFailedError:
+            return Type::Other;
+        case QNetworkReply::ContentNotFoundError:
+        case QNetworkReply::ContentGoneError:
+            return Type::NotFound;
+        case QNetworkReply::InternalServerError:
+        case QNetworkReply::ServiceUnavailableError:
+        case QNetworkReply::UnknownServerError:
+            return Type::ServiceUnavailable;
+        default:
+            // errors of the network and of proxies
+            return *networkError < QNetworkReply::ContentAccessDenied ? Type::ConnectionFailed : Type::Other;
+        }
+    }
+    if (const auto stanzaError = error.value<QXmppStanza::Error>()) {
+        if (stanzaError->fileTooLarge()) {
+            return Type::FileTooLarge;
+        }
+        return stanzaError->type() == QXmppStanza::Error::Wait ? Type::ServiceUnavailable : Type::Other;
+    }
+    if (const auto sendError = error.value<SendError>()) {
+        return *sendError == SendError::Disconnected || *sendError == SendError::SocketWriteError || *sendError == SendError::ConfirmationTimeout
+            ? Type::ConnectionFailed
+            : Type::Other;
+    }
+    if (error.holdsType<TimeoutError>()) {
+        return Type::ConnectionFailed;
+    }
+    if (error.isFileError()) {
+        return Type::FileError;
+    }
+    return Type::Other;
+}
+
+// Converts an error of uploading or downloading a file into a FileSharing::TransferError keeping
+// the original error as its details.
+static QXmppError transferError(QXmppError &&error)
+{
+    if (!error.holdsType<FileSharing::TransferError>()) {
+        const auto type = transferErrorType(error);
+        error.error = FileSharing::TransferError { type, error.description, std::move(error.error) };
+    }
+    return std::move(error);
+}
+
+static QXmppError transferError(QString description, FileSharing::TransferError::Type type)
+{
+    return QXmppError { description, FileSharing::TransferError { type, description, {} } };
+}
+
+// The FileSharing::TransferError of an error of uploading or downloading a file.
+static FileSharing::TransferError toTransferError(QXmppError &&error)
+{
+    auto converted = transferError(std::move(error));
+    return std::any_cast<FileSharing::TransferError>(std::move(converted.error));
+}
 
 // The name of a file in the URL it is uploaded to.
 static QString createUploadFileName(const QXmppFileMetadata &metadata, FileSharing::UploadFileName uploadFileName)
@@ -119,6 +182,65 @@ static void appendThumbnail(QXmppFileMetadata &metadata, QXmppBitsOfBinaryDataLi
     metadata.setThumbnails(thumbnails);
     dataBlobs.append(std::move(blob));
 }
+
+// The strong hash of a file that is verified when downloading it, the one that can be calculated
+// the fastest.
+static std::optional<QXmppHash> hashToVerify(const QList<QXmppHash> &hashes)
+{
+    using enum HashAlgorithm;
+    // SHA-2 first, which is calculated via OpenSSL if available
+    for (auto algorithm : { Sha256, Sha224, Blake2b_256, Blake2b_512, Sha512, Sha384, Sha3_256, Sha3_512 }) {
+        Q_ASSERT(isHashingAlgorithmSecure(algorithm) && toQCryptographicHashAlgorithm(algorithm));
+        const auto hash = std::ranges::find_if(hashes, [&](const QXmppHash &hash) {
+            return hash.algorithm() == algorithm && !hash.hash().isEmpty();
+        });
+        if (hash != hashes.end()) {
+            return *hash;
+        }
+    }
+    return {};
+}
+
+// State of verifying a download, shared by the device writing it and the handler of its result.
+struct DownloadVerification {
+    QByteArray expectedHash;
+    std::unique_ptr<Hasher> digest;
+};
+
+// Writes the downloaded data to the output and hashes it on the way, so the hash can be verified
+// for any device without reading the data again.
+class VerifyingDevice : public QIODevice
+{
+public:
+    VerifyingDevice(std::unique_ptr<QIODevice> output, std::shared_ptr<DownloadVerification> verification)
+        : m_output(std::move(output)), m_verification(std::move(verification))
+    {
+        setOpenMode(m_output->openMode());
+    }
+
+    void close() override
+    {
+        QIODevice::close();
+        m_output->close();
+    }
+    qint64 readData(char *, qint64) override { return -1; }
+    qint64 writeData(const char *data, qint64 len) override
+    {
+        auto &verification = *m_verification;
+        if (m_output->write(data, len) != len) {
+            setErrorString(m_output->errorString());
+            return -1;
+        }
+        if (verification.digest) {
+            verification.digest->addData(QByteArrayView(data, len));
+        }
+        return len;
+    }
+
+private:
+    std::unique_ptr<QIODevice> m_output;
+    std::shared_ptr<DownloadVerification> m_verification;
+};
 
 class QXmppFileUploadPrivate
 {
@@ -417,8 +539,6 @@ class QXmppFileDownloadPrivate
 {
 public:
     std::shared_ptr<QXmppFileSharingProvider::Download> providerDownload;
-    QFuture<HashVerificationResultPtr> hashesFuture;
-    QList<QXmppHash> hashes;
     QXmppFileDownload::Result result;
     quint64 bytesReceived = 0;
     quint64 bytesTotal = 0;
@@ -456,10 +576,7 @@ public:
     or QXmppError (an error occured while downloading).
 */
 
-QXmppFileDownload::~QXmppFileDownload()
-{
-    d->hashesFuture.cancel();
-}
+QXmppFileDownload::~QXmppFileDownload() = default;
 
 /*! Returns the current progress between 0.0 and 1.0. */
 float QXmppFileDownload::progress() const
@@ -478,12 +595,6 @@ void QXmppFileDownload::cancel()
 {
     if (d->providerDownload) {
         d->providerDownload->cancel();
-    }
-    d->hashesFuture.cancel();
-
-    // the handler of the cancelled future is not called
-    if (!d->providerDownload && !d->finished) {
-        reportFinished(Cancelled());
     }
 }
 
@@ -625,6 +736,55 @@ struct FileSharing::Sending::Data {
 */
 
 /*!
+    \struct QXmpp::FileSharing::TransferError
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+
+    \brief Why a file could not be uploaded or downloaded.
+
+    It is the error of QXmpp::FileSharing::Upload::Result and QXmpp::FileSharing::Download::Result.
+    The QXmppError of failed uploads of QXmpp::FileSharing::Sending holds it.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \enum QXmpp::FileSharing::TransferError::Type
+
+    \value ConnectionFailed The server or the service storing the file could not be reached, or the
+    connection has been lost. Trying again later may succeed.
+    \value ServiceUnavailable The service storing the file is temporarily unable to handle the
+    request, e.g. because of an internal error. Trying again later may succeed.
+    \value NoUploadService The server does not provide a service for uploading files, or no
+    provider for uploading such files has been registered.
+    \value FileTooLarge The file is larger than the service accepts.
+    \value NotFound The file is not available anymore, e.g. because it has been deleted from the
+    server.
+    \value NoSupportedSource The file has no source that can be downloaded.
+    \value IntegrityError The downloaded data does not match the checksums or the authentication tag
+    of the file.
+    \value FileError The local file could not be read or written.
+    \value Other Any other error, e.g. an untrusted certificate or an invalid response of the
+    service.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::TransferError::type
+    \brief The type of the error.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::TransferError::description
+    \brief A text describing the error, for logs or for showing it to the user.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::TransferError::details
+    \brief The error causing it, if any, e.g. a QNetworkReply::NetworkError, a QXmppStanza::Error, a
+    QXmpp::SendError or a QFileDevice::FileError.
+*/
+
+/*!
     \enum QXmpp::FileSharing::UploadFileName
 
     Name that a file gets when it is uploaded, see QXmppFileSharingManager::setUploadFileName().
@@ -715,7 +875,7 @@ struct FileSharing::Sending::Data {
 /*!
     \typedef QXmpp::FileSharing::Download::Result
 
-    Contains QXmpp::FileSharing::Downloaded, QXmpp::Cancelled or QXmppError.
+    Contains QXmpp::FileSharing::Downloaded, QXmpp::Cancelled or QXmpp::FileSharing::TransferError.
 */
 
 struct FileSharing::Download::Data {
@@ -751,11 +911,13 @@ struct FileSharing::Download::Data {
             overloaded {
                 [](const Downloaded &) { return State::Finished; },
                 [](const Cancelled &) { return State::Cancelled; },
-                [](const QXmppError &) { return State::Failed; },
+                [](const TransferError &) { return State::Failed; },
             },
             value);
         result.finish(std::move(value));
     }
+
+    void finish(QXmppError &&error) { finish(Result(toTransferError(std::move(error)))); }
 };
 
 FileSharing::Download::Download()
@@ -796,6 +958,113 @@ void FileSharing::Download::cancel()
 
 /*! Returns the result of the download. */
 QXmppTask<FileSharing::Download::Result> FileSharing::Download::result() const
+{
+    return d->result.task();
+}
+
+/*!
+    \enum QXmpp::FileSharing::Encryption
+
+    Whether a file is uploaded encrypted, see QXmppFileSharingManager::uploadFile().
+
+    \value None The file is uploaded unencrypted, for messages without end-to-end encryption.
+    \value Encrypted The file is encrypted before uploading it, for end-to-end encrypted messages.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \class QXmpp::FileSharing::Upload
+    \inmodule QXmpp
+
+    \brief Uploads a file, see QXmppFileSharingManager::uploadFile().
+
+    Cheap to copy, all copies share the same state. The file is uploaded also if no copy is left.
+
+    The QBindable objects returned by its functions are valid while a copy of the handle exists or
+    the file is being uploaded. Notifiers added to them may outlive them.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \enum QXmpp::FileSharing::Upload::State
+
+    \value Uploading The file is being uploaded or its metadata is being generated.
+    \value Finished The file has been uploaded, see result().
+    \value Cancelled The upload has been cancelled.
+    \value Failed The file could not be uploaded, see result().
+*/
+
+/*!
+    \typedef QXmpp::FileSharing::Upload::Result
+
+    Contains QXmpp::FileSharing::Uploaded, QXmpp::Cancelled or QXmpp::FileSharing::TransferError.
+*/
+
+struct FileSharing::Upload::Data {
+    QProperty<State> state { State::Uploading };
+    QProperty<quint64> bytesTransferred { 0 };
+    QProperty<quint64> bytesTotal { 0 };
+    SharedResult<Result> result;
+    std::shared_ptr<QXmppFileUpload> upload;
+
+    void finish(Result &&value)
+    {
+        if (result.get()) {
+            return;
+        }
+        state = std::visit(
+            overloaded {
+                [](const FileSharing::Uploaded &) { return State::Finished; },
+                [](const Cancelled &) { return State::Cancelled; },
+                [](const TransferError &) { return State::Failed; },
+            },
+            value);
+        result.finish(std::move(value));
+    }
+
+    void finish(QXmppError &&error) { finish(Result(toTransferError(std::move(error)))); }
+};
+
+FileSharing::Upload::Upload()
+    : d(std::make_shared<Data>())
+{
+}
+
+/*! Returns the state of the upload. */
+QBindable<FileSharing::Upload::State> FileSharing::Upload::state() const
+{
+    return &d->state;
+}
+
+/*! Returns the number of bytes that have been uploaded. */
+QBindable<quint64> FileSharing::Upload::bytesTransferred() const
+{
+    return &d->bytesTransferred;
+}
+
+/*! Returns the number of bytes to be uploaded or 0 if unknown. */
+QBindable<quint64> FileSharing::Upload::bytesTotal() const
+{
+    return &d->bytesTotal;
+}
+
+/*! Cancels the upload. */
+void FileSharing::Upload::cancel()
+{
+    auto data = d;
+    if (data->result.get()) {
+        return;
+    }
+    data->finish(Cancelled());
+    if (auto upload = data->upload) {
+        upload->cancel();
+    }
+}
+
+/*! Returns the result of the upload. */
+QXmppTask<FileSharing::Upload::Result> FileSharing::Upload::result() const
 {
     return d->result.task();
 }
@@ -1120,7 +1389,9 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
 /*!
     \typedef QXmpp::FileSharing::Sending::Result
 
-    Contains QXmpp::FileSharing::Sent, QXmpp::Cancelled or QXmppError.
+    Contains QXmpp::FileSharing::Sent, QXmpp::FileSharing::PartiallySent, QXmpp::Cancelled or
+    QXmppError. Cancelled and errors mean that nothing has been sent. Errors of uploading a file
+    hold a QXmpp::FileSharing::TransferError, errors of sending a message a QXmpp::SendError.
 */
 
 FileSharing::SendingFile::SendingFile()
@@ -1134,7 +1405,12 @@ QBindable<FileSharing::SendingFile::State> FileSharing::SendingFile::state() con
     return &d->state;
 }
 
-/*! Returns why the file could not be uploaded or sent, if its state is State::Failed. */
+/*!
+    Returns why the file could not be uploaded or sent, if its state is State::Failed.
+
+    Errors of uploading the file hold a QXmpp::FileSharing::TransferError, errors of sending its
+    sources a QXmpp::SendError.
+*/
 std::optional<QXmppError> FileSharing::SendingFile::error() const
 {
     return d->error;
@@ -1484,6 +1760,8 @@ public:
     sending.result().then(this, [](QXmpp::FileSharing::Sending::Result &&result) { ... });
     \endcode
 
+    uploadFile() only uploads a file, e.g. for sending it later via sendFiles().
+
     Handlers of the hook QXmpp::FileSharing::GenerateMetadata add e.g. thumbnails to the files.
 
     \section1 Receiving files
@@ -1595,6 +1873,12 @@ void QXmppFileSharingManager::setMetadataGenerator(MetadataGenerator &&generator
     d->metadataGenerator = std::move(generator);
 }
 
+static QXmppError noUploadProviderError(bool encrypted)
+{
+    return transferError(encrypted ? u"No provider for uploading encrypted files has been registered"_s : u"No provider for uploading files has been registered"_s,
+                         FileSharing::TransferError::Type::NoUploadService);
+}
+
 /*!
     \brief Upload a file in a way that it can be attached to a message.
 
@@ -1604,10 +1888,98 @@ void QXmppFileSharingManager::setMetadataGenerator(MetadataGenerator &&generator
 
     Returns an object that allows to track the progress of the upload.
     Once the upload is finished, the finished signal is emitted on it.
+
+    \deprecated [1.18] Use uploadFile(const QString &, QXmpp::FileSharing::Encryption, const std::optional<QString> &),
+    which selects the provider.
 */
 std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared_ptr<QXmppFileSharingProvider> provider,
                                                                      const QString &filePath,
                                                                      const std::optional<QString> &description)
+{
+    return startUpload(std::move(provider), filePath, description);
+}
+
+/*!
+    Uploads the file at \a filePath with an optional \a description, e.g. for sending it later via
+    sendFiles() (QXmpp::FileSharing::FileToSend).
+
+    The application decides via \a encryption whether the file is encrypted. With
+    QXmpp::FileSharing::Encryption::Encrypted, the file is uploaded via the provider registered for
+    QXmppEncryptedFileSource, otherwise via the one for QXmppHttpFileSource. The metadata is
+    generated as for files sent via sendFiles().
+
+    A file uploaded without encryption can not be sent in an end-to-end encrypted message later,
+    sendFiles() fails then, since the file would not be protected. If the chat is encrypted in the
+    meantime, the file must be uploaded again. An encrypted file can be sent in an unencrypted
+    message, but only clients supporting \xep{0448}{Encryption for stateless file sharing} can
+    download it then.
+
+    \code
+    auto upload = manager->uploadFile(u"/home/me/beach.jpg"_s, QXmpp::FileSharing::Encryption::Encrypted);
+    m_progressNotifier = upload.bytesTransferred().addNotifier([] { ... });
+    upload.result().then(this, [](QXmpp::FileSharing::Upload::Result &&result) { ... });
+    \endcode
+
+    \since QXmpp 1.18
+*/
+FileSharing::Upload QXmppFileSharingManager::uploadFile(const QString &filePath, FileSharing::Encryption encryption, const std::optional<QString> &description)
+{
+    FileSharing::Upload upload;
+    auto data = upload.d;
+    const bool encrypted = encryption == FileSharing::Encryption::Encrypted;
+    auto provider = uploadProvider(encrypted);
+    if (!provider) {
+        data->finish(noUploadProviderError(encrypted));
+        return upload;
+    }
+    data->bytesTotal = quint64(std::max<qint64>(QFileInfo(filePath).size(), 0));
+
+    auto transfer = startUpload(std::move(provider), filePath, description);
+    auto finish = [this, data] {
+        auto transfer = std::exchange(data->upload, {});
+        if (!transfer) {
+            return;
+        }
+        data->bytesTransferred = transfer->bytesTransferred();
+        data->bytesTotal = transfer->bytesTotal();
+        auto result = transfer->result();
+        if (auto *file = std::get_if<FileSharing::Uploaded>(&result)) {
+            data->finish(std::move(*file));
+        } else if (auto *error = std::get_if<QXmppError>(&result)) {
+            data->finish(std::move(*error));
+        } else {
+            data->finish(Cancelled());
+        }
+        // The upload holds this handler, so it must not be destroyed while running it.
+        QMetaObject::invokeMethod(this, [transfer] { }, Qt::QueuedConnection);
+    };
+    data->upload = transfer;
+    if (transfer->isFinished()) {
+        finish();
+        return upload;
+    }
+    connect(transfer.get(), &QXmppFileUpload::progressChanged, this, [data] {
+        if (const auto &transfer = data->upload; transfer && transfer->bytesTotal() > 0) {
+            data->bytesTransferred = transfer->bytesTransferred();
+            data->bytesTotal = transfer->bytesTotal();
+        }
+    });
+    connect(transfer.get(), &QXmppFileUpload::finished, this, finish);
+    return upload;
+}
+
+std::shared_ptr<QXmppFileSharingProvider> QXmppFileSharingManager::uploadProvider(bool encrypted) const
+{
+    const auto &sourceType = encrypted ? typeid(QXmppEncryptedFileSource) : typeid(QXmppHttpFileSource);
+    if (auto itr = d->providers.find(std::type_index(sourceType)); itr != d->providers.end()) {
+        return itr->second;
+    }
+    return {};
+}
+
+std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::shared_ptr<QXmppFileSharingProvider> provider,
+                                                                      const QString &filePath,
+                                                                      const std::optional<QString> &description)
 {
     QFileInfo fileInfo(filePath);
     auto metadata = QXmppFileMetadata::fromFileInfo(fileInfo);
@@ -1767,13 +2139,17 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
 /*!
     \brief Download a file from a QXmppFileShare
 
-    \warning This function currently does not check the hash of the downloaded file.
-
     Make sure to register the provider
     that handles the sources used in this file share before calling this function.
 
     \a fileShare is the file share object which you want to download. \a output is an open
     QIODevice that the data should be written into, in most cases a QFile.
+
+    The data is written to \a output before it has been verified completely. It must not be used
+    unless the result is QXmppFileDownload::Downloaded. If \a output is a QFile, it is truncated
+    to its previous size if the download fails.
+
+    The strong hash of the file is verified while downloading (QXmppFileDownload::HashVerified).
 
     Returns an object that allows to track the progress of the download.
 */
@@ -1782,94 +2158,67 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
     std::unique_ptr<QIODevice> output)
 {
     std::shared_ptr<QXmppFileDownload> download(new QXmppFileDownload());
-    download->d->hashes = fileShare.metadata().hashes();
 
-    // currently hashing does only work with QFiles
-    auto filePath = [&]() -> QString {
-        if (auto *file = dynamic_cast<QFile *>(output.get())) {
-            return file->fileName();
-        }
-        return {};
-    }();
+    auto verification = std::make_shared<DownloadVerification>();
+    if (const auto hash = hashToVerify(fileShare.metadata().hashes())) {
+        verification->expectedHash = hash->hash();
+        verification->digest = std::make_unique<Hasher>(hash->algorithm());
+    }
+
+    // unverified data must not stay in a file
+    std::optional<std::pair<QString, qint64>> fileToRestore;
+    if (auto *file = dynamic_cast<QFile *>(output.get())) {
+        fileToRestore = { file->fileName(), file->size() };
+    }
 
     auto onProgress = [download](quint64 received, quint64 total) {
         download->reportProgress(received, total);
     };
-    auto onFinished = [this, download, filePath](QXmppFileSharingProvider::DownloadResult result) mutable {
+    auto onFinished = [download, verification, fileToRestore](QXmppFileSharingProvider::DownloadResult result) mutable {
         // reduce ref count
         download->d->providerDownload.reset();
 
-        // pass errors directly
-        if (std::holds_alternative<Cancelled>(result)) {
-            download->reportFinished(Cancelled());
-            return;
-        }
-        if (std::holds_alternative<QXmppError>(result)) {
-            download->reportFinished(std::get<QXmppError>(std::move(result)));
-            return;
-        }
-
-        // try to do hash verification
-        if (filePath.isEmpty()) {
-            warning(u"Can't verify hashes of other io devices than QFile!"_s);
-            download->reportFinished(QXmppFileDownload::Downloaded { QXmppFileDownload::NoStrongHashes });
-            return;
-        }
-
-        auto file = std::make_unique<QFile>(filePath);
-        if (!file->open(QIODevice::ReadOnly)) {
-            download->reportFinished(QXmppError::fromFileDevice(*file));
-            return;
-        }
-
-        download->d->hashesFuture = verifyHashes(
-            std::move(file),
-            transform<std::vector<QXmppHash>>(download->d->hashes, [](auto hash) { return hash; }));
-        connect(this, &QObject::destroyed, download.get(), [download = download.get()] { download->d->hashesFuture.cancel(); });
-
-        await(download->d->hashesFuture, this, [download](HashVerificationResultPtr hashResult) {
-            // The file must be closed, e.g. for renaming or removing it on Windows.
-            hashResult->data.reset();
-            // cancelled after the result has been reported
-            if (download->d->finished) {
-                return;
+        auto finish = [&](QXmppFileDownload::Result &&result) {
+            if (fileToRestore && !std::holds_alternative<QXmppFileDownload::Downloaded>(result)) {
+                QFile::resize(fileToRestore->first, fileToRestore->second);
             }
-            auto convert = overloaded {
-                [](HashVerificationResult::NoStrongHashes) {
-                    return QXmppFileDownload::Downloaded {
-                        QXmppFileDownload::NoStrongHashes
-                    };
-                },
-                [](HashVerificationResult::NotMatching) {
-                    return QXmppError {
-                        u"Checksum does not match"_s,
-                        {}
-                    };
-                },
-                [](HashVerificationResult::Verified) {
-                    return QXmppFileDownload::Downloaded {
-                        QXmppFileDownload::HashVerified
-                    };
-                }
-            };
-            download->reportFinished(map<QXmppFileDownload::Result>(convert, hashResult->result));
-        });
+            download->reportFinished(std::move(result));
+        };
+
+        if (std::holds_alternative<Cancelled>(result)) {
+            finish(Cancelled());
+            return;
+        }
+        if (auto *error = std::get_if<QXmppError>(&result)) {
+            finish(std::move(*error));
+            return;
+        }
+        if (!verification->digest) {
+            finish(QXmppFileDownload::Downloaded { QXmppFileDownload::NoStrongHashes });
+            return;
+        }
+        if (verification->digest->result() != verification->expectedHash) {
+            finish(transferError(u"Checksum does not match"_s, FileSharing::TransferError::Type::IntegrityError));
+            return;
+        }
+        finish(QXmppFileDownload::Downloaded { QXmppFileDownload::HashVerified });
     };
 
     bool hasProvider = false;
     fileShare.visitSources([&](const std::any &source) {
-        if (auto provider = providerForSource(source)) {
-            hasProvider = true;
-            auto providerDownload = provider->downloadFile(source, std::move(output), std::move(onProgress), std::move(onFinished));
-            if (!download->d->finished) {
-                download->d->providerDownload = std::move(providerDownload);
-            }
-            return true;
+        auto provider = providerForSource(source);
+        if (!provider) {
+            return false;
         }
-        return false;
+        hasProvider = true;
+        auto providerDownload = provider->downloadFile(source, std::make_unique<VerifyingDevice>(std::move(output), verification), std::move(onProgress), std::move(onFinished));
+        if (!download->d->finished) {
+            download->d->providerDownload = std::move(providerDownload);
+        }
+        return true;
     });
     if (!hasProvider) {
-        download->reportFinished(QXmppError { u"The file has no source that can be downloaded"_s, {} });
+        download->reportFinished(transferError(u"The file has no source that can be downloaded"_s, FileSharing::TransferError::Type::NoSupportedSource));
     }
 
     return download;
@@ -1901,7 +2250,7 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
     data.fileName = createFileName(fileShare.metadata());
 
     if (!data.directory.mkpath(u"."_s)) {
-        data.finish(QXmppError { u"The directory for the file could not be created"_s, {} });
+        data.finish(transferError(u"The directory for the file could not be created"_s, FileSharing::TransferError::Type::FileError));
         return download;
     }
     data.partialFilePath = data.directory.absoluteFilePath(u'.' + QXmppUtils::generateStanzaHash(16) + u".part"_s);
@@ -1913,7 +2262,7 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
         }
         return false;
     });
-    downloadNextSource(download.d, fileShare, std::move(sources), QXmppError { u"The file has no source that can be downloaded"_s, {} });
+    downloadNextSource(download.d, fileShare, std::move(sources), transferError(u"The file has no source that can be downloaded"_s, FileSharing::TransferError::Type::NoSupportedSource));
     return download;
 }
 
@@ -1955,7 +2304,7 @@ void QXmppFileSharingManager::downloadNextSource(std::shared_ptr<FileSharing::Do
                 const auto integrity = downloaded->hashVerificationResult == QXmppFileDownload::HashVerified ? FileSharing::Integrity::HashVerified : FileSharing::Integrity::Unverified;
                 data->finish(FileSharing::Downloaded { *filePath, integrity });
             } else {
-                data->finish(QXmppError { u"The downloaded file could not be renamed"_s, {} });
+                data->finish(transferError(u"The downloaded file could not be renamed"_s, FileSharing::TransferError::Type::FileError));
             }
         } else if (auto *error = std::get_if<QXmppError>(&result)) {
             downloadNextSource(data, fileShare, sources, *error);
@@ -2105,7 +2454,7 @@ struct QXmpp::Private::FileSending {
     {
         return std::visit(
             overloaded {
-                [](QXmppError &&error) -> FileSharing::Sending::Result { return std::move(error); },
+                [](QXmppError &&error) -> FileSharing::Sending::Result { return transferError(std::move(error)); },
                 [](Cancelled &&cancelled) -> FileSharing::Sending::Result { return cancelled; },
                 [](FileSharing::Uploaded &&) -> FileSharing::Sending::Result { Q_UNREACHABLE(); },
             },
@@ -2142,7 +2491,7 @@ struct QXmpp::Private::FileSending {
                         file->uploaded = std::move(*fileResult);
                         file->state = SendingFile::State::Uploaded;
                     } else if (auto *error = std::get_if<QXmppError>(&result)) {
-                        file->finish(SendingFile::State::Failed, std::move(*error));
+                        file->finish(SendingFile::State::Failed, transferError(std::move(*error)));
                     } else {
                         file->finish(SendingFile::State::Cancelled);
                     }
@@ -2330,15 +2679,13 @@ QXmppTask<void> QXmppFileSharingManager::sendFilesTask(std::shared_ptr<FileShari
             continue;
         }
         if (!provider) {
-            const auto &sourceType = encrypted ? typeid(QXmppEncryptedFileSource) : typeid(QXmppHttpFileSource);
-            if (auto itr = d->providers.find(std::type_index(sourceType)); itr != d->providers.end()) {
-                provider = itr->second;
-            } else {
-                fail(QXmppError { encrypted ? u"No provider for uploading encrypted files has been registered"_s : u"No provider for uploading files has been registered"_s, {} });
+            provider = uploadProvider(encrypted);
+            if (!provider) {
+                fail(noUploadProviderError(encrypted));
                 co_return;
             }
         }
-        file.d->upload = uploadFile(provider, file.d->filePath, file.d->description);
+        file.d->upload = startUpload(provider, file.d->filePath, file.d->description);
     }
     Steps::watchUploads(this, files, events);
 

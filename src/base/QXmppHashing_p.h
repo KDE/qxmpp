@@ -21,7 +21,33 @@ template<typename T>
 class QFuture;
 class QXmppHash;
 
+namespace QXmpp::Private::Crypto {
+class DigestContext;
+}
+
 namespace QXmpp::Private {
+
+// Streaming hash calculation, via OpenSSL for SHA-2 if available, which uses the SHA instructions of
+// the CPU unlike QCryptographicHash.
+class QXMPP_EXPORT Hasher
+{
+public:
+    explicit Hasher(HashAlgorithm algorithm);
+    ~Hasher();
+
+    Hasher(const Hasher &) = delete;
+    Hasher &operator=(const Hasher &) = delete;
+    Hasher(Hasher &&) noexcept;
+    Hasher &operator=(Hasher &&) noexcept;
+
+    void addData(QByteArrayView data);
+    // empty if the algorithm is not supported
+    QByteArray result();
+
+private:
+    std::unique_ptr<Crypto::DigestContext> m_digest;
+    std::unique_ptr<QCryptographicHash> m_qtHash;
+};
 
 // XEP-0300 names, which include the IANA Hash Function Textual Names
 template<>

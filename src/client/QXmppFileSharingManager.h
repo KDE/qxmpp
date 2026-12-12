@@ -17,6 +17,7 @@
 #include "QXmppSendStanzaParams.h"
 #include "QXmppTask.h"
 
+#include <any>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -178,6 +179,23 @@ struct GenerateMetadata {
     using Signature = QXmppTask<void>(MetadataRequest request);
 };
 
+struct TransferError {
+    enum class Type {
+        ConnectionFailed,
+        ServiceUnavailable,
+        NoUploadService,
+        FileTooLarge,
+        NotFound,
+        NoSupportedSource,
+        IntegrityError,
+        FileError,
+        Other,
+    };
+    Type type = Type::Other;
+    QString description;
+    std::any details;
+};
+
 enum class UploadFileName {
     Random,
     RandomWithExtension,
@@ -260,6 +278,38 @@ private:
     std::shared_ptr<Data> d;
 };
 
+enum class Encryption {
+    None,
+    Encrypted,
+};
+
+class QXMPP_EXPORT Upload
+{
+public:
+    enum class State {
+        Uploading,
+        Finished,
+        Cancelled,
+        Failed,
+    };
+
+    using Result = std::variant<Uploaded, QXmpp::Cancelled, TransferError>;
+
+    QBindable<State> state() const;
+    QBindable<quint64> bytesTransferred() const;
+    QBindable<quint64> bytesTotal() const;
+
+    void cancel();
+    QXmppTask<Result> result() const;
+
+private:
+    friend class ::QXmppFileSharingManager;
+    struct Data;
+    Upload();
+
+    std::shared_ptr<Data> d;
+};
+
 enum class Integrity {
     Unverified,
     Authenticated,
@@ -281,7 +331,7 @@ public:
         Failed,
     };
 
-    using Result = std::variant<Downloaded, QXmpp::Cancelled, QXmppError>;
+    using Result = std::variant<Downloaded, QXmpp::Cancelled, TransferError>;
 
     QBindable<State> state() const;
     QBindable<quint64> bytesTransferred() const;
@@ -373,9 +423,13 @@ public:
         internalRegisterProvider(index, manager);
     }
 
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use uploadFile(filePath, encryption, description)")]]
     std::shared_ptr<QXmppFileUpload> uploadFile(std::shared_ptr<QXmppFileSharingProvider> provider,
                                                 const QString &filePath,
                                                 const std::optional<QString> &description = {});
+#endif
+    QXmpp::FileSharing::Upload uploadFile(const QString &filePath, QXmpp::FileSharing::Encryption encryption, const std::optional<QString> &description = {});
 
 #if QXMPP_DEPRECATED_SINCE(1, 18)
     [[deprecated("Use downloadFile(fileShare, directory)")]]
@@ -392,6 +446,8 @@ private:
     friend struct QXmpp::Private::FileSending;
 
     void internalRegisterProvider(std::type_index, std::shared_ptr<QXmppFileSharingProvider> provider);
+    std::shared_ptr<QXmppFileSharingProvider> uploadProvider(bool encrypted) const;
+    std::shared_ptr<QXmppFileUpload> startUpload(std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description);
     std::shared_ptr<QXmppFileSharingProvider> providerForSource(const std::any &source) const;
     void downloadNextSource(std::shared_ptr<QXmpp::FileSharing::Download::Data> download, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error);
     QXmpp::FileSharing::Sending startSending(QXmppMessage &&message, QList<QXmpp::FileSharing::FileToSend> &&files, QXmppSendStanzaParams &&params, QXmpp::FileSharing::SendMode mode, bool messageSent);
