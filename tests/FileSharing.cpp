@@ -1733,6 +1733,7 @@ private:
     Q_SLOT void thumbnails();
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
+    Q_SLOT void acceptedSources();
 
     std::unique_ptr<TestClient> client;
     QXmppFileSharingManager *manager = nullptr;
@@ -2760,6 +2761,60 @@ void tst_QXmppFileSharingManager::receiveOutOfBandDataIgnored()
                           "</message>"_s);
     QVERIFY(received);
     QVERIFY(received->files.isEmpty());
+}
+
+static QXmppHash hash(HashAlgorithm algorithm)
+{
+    QXmppHash hash;
+    hash.setAlgorithm(algorithm);
+    hash.setHash("hash"_ba);
+    return hash;
+}
+
+void tst_QXmppFileSharingManager::acceptedSources()
+{
+    QXmppFileSourcesAttachment sources;
+    sources.setId(u"file"_s);
+    sources.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/a"_s)), QXmppHttpFileSource(QUrl(u"http://upload.example.org/b"_s)) });
+
+    SourcesTarget target { {}, true, false };
+
+    // without a hash, only sources with TLS from the sender of the file are accepted
+    auto accepted = FileSharing::acceptedSources(sources, false, target);
+    QVERIFY(accepted);
+    QCOMPARE(accepted->id(), u"file"_s);
+    QCOMPARE(accepted->httpSources().size(), 1);
+    QCOMPARE(accepted->httpSources().constFirst().url(), QUrl(u"https://upload.example.org/a"_s));
+    target.sameSender = false;
+    QVERIFY(!FileSharing::acceptedSources(sources, false, target));
+
+    // an insecure hash is not enough
+    target.hashes = { hash(HashAlgorithm::Sha1) };
+    QVERIFY(!FileSharing::acceptedSources(sources, false, target));
+
+    // all sources are accepted from anyone if the file has a secure hash
+    target.hashes = { hash(HashAlgorithm::Sha256) };
+    accepted = FileSharing::acceptedSources(sources, false, target);
+    QVERIFY(accepted);
+    QCOMPARE(accepted->httpSources().size(), 2);
+
+    // sources for an encrypted file must be encrypted
+    target = { {}, true, true };
+    QXmppEncryptedFileSource encryptedSource;
+    encryptedSource.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/c"_s)) });
+    QXmppEncryptedFileSource insecureSource;
+    insecureSource.setHttpSources({ QXmppHttpFileSource(QUrl(u"http://upload.example.org/d"_s)) });
+    sources.setHttpSources({});
+    sources.setEncryptedSources({ encryptedSource, insecureSource });
+    QVERIFY(!FileSharing::acceptedSources(sources, false, target));
+    accepted = FileSharing::acceptedSources(sources, true, target);
+    QVERIFY(accepted);
+    QCOMPARE(accepted->encryptedSources().size(), 1);
+    QCOMPARE(accepted->encryptedSources().constFirst().httpSources().constFirst().url(), QUrl(u"https://upload.example.org/c"_s));
+
+    // nothing is left
+    sources.setEncryptedSources({ insecureSource });
+    QVERIFY(!FileSharing::acceptedSources(sources, true, target));
 }
 
 }  // namespace FileSharingManager

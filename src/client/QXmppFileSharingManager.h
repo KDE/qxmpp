@@ -11,6 +11,7 @@
 #include "QXmppFileShare.h"
 #include "QXmppFileSharingProvider.h"
 #include "QXmppGlobal.h"
+#include "QXmppHash.h"
 #include "QXmppMessage.h"
 #include "QXmppMessages.h"
 #include "QXmppSendStanzaParams.h"
@@ -281,12 +282,19 @@ private:
     std::shared_ptr<Data> d;
 };
 
+struct SourcesTarget {
+    QList<QXmppHash> hashes;
+    bool sameSender = false;
+    bool encrypted = false;
+};
+
 struct ReceivedFiles {
     QList<QXmppFileShare> files;
     bool bodyIsUrl = false;
 };
 
 QXMPP_EXPORT ReceivedFiles receivedFiles(const Messages::Context &context);
+QXMPP_EXPORT std::optional<QXmppFileSourcesAttachment> acceptedSources(const QXmppFileSourcesAttachment &sources, bool contentEncrypted, const SourcesTarget &target);
 
 }  // namespace QXmpp::FileSharing
 
