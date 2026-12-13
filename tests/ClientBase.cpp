@@ -1698,6 +1698,7 @@ class tst_QXmppDiscoveryManager : public QObject
 {
     Q_OBJECT
 private:
+    Q_SLOT void identityEnums();
     Q_SLOT void testInfo();
     Q_SLOT void legacyDiscoveryFeatures();
     Q_SLOT void testItems();
@@ -1791,6 +1792,17 @@ void tst_QXmppDiscoveryManager::legacyDiscoveryFeatures()
     QVERIFY(std::any_of(identities.begin(), identities.end(), [](const auto &identity) {
         return identity.category() == u"automation" && identity.type() == u"legacy";
     }));
+}
+
+void tst_QXmppDiscoveryManager::identityEnums()
+{
+    QXmppDiscoIdentity identity(Disco::Category::Client, Disco::Type::Pc, u"name"_s, u"en"_s);
+    QCOMPARE(identity, QXmppDiscoIdentity(u"client"_s, u"pc"_s, u"name"_s, u"en"_s));
+
+    identity.setCategory(Disco::Category::PubSub);
+    identity.setType(Disco::Type::Pep);
+    QCOMPARE(identity.category(), u"pubsub"_s);
+    QCOMPARE(identity.type(), u"pep"_s);
 }
 
 void tst_QXmppDiscoveryManager::testInfo()

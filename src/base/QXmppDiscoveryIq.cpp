@@ -96,6 +96,37 @@ std::optional<QXmppDiscoIdentity> QXmppDiscoIdentity::fromDom(const QDomElement 
     return identity;
 }
 
+/*!
+    Constructs an identity with a registered \a category and \a type, a human-readable \a name
+    and the language \a lang of the name.
+
+    \since QXmpp 1.18
+*/
+QXmppDiscoIdentity::QXmppDiscoIdentity(QXmpp::Disco::Category category, QXmpp::Disco::Type type, const QString &name, const QString &lang)
+    : QXmppDiscoIdentity(Enums::toString(category), Enums::toString(type), name, lang)
+{
+}
+
+/*!
+    Sets the registered category \a newCategory.
+
+    \since QXmpp 1.18
+*/
+void QXmppDiscoIdentity::setCategory(QXmpp::Disco::Category newCategory)
+{
+    m_category = Enums::toString(newCategory);
+}
+
+/*!
+    Sets the registered type \a newType.
+
+    \since QXmpp 1.18
+*/
+void QXmppDiscoIdentity::setType(QXmpp::Disco::Type newType)
+{
+    m_type = Enums::toString(newType);
+}
+
 void QXmppDiscoIdentity::toXml(QXmlStreamWriter *writer) const
 {
     XmlWriter(writer).write(Element {

@@ -210,6 +210,8 @@ public:
     explicit QXmppDiscoIdentity(const QString &category, const QString &type = {}, const QString &name = {}, const QString &lang = {})
         : m_category(category), m_type(type), m_name(name), m_language(lang) { }
 
+    explicit QXmppDiscoIdentity(QXmpp::Disco::Category category, QXmpp::Disco::Type type, const QString &name = {}, const QString &lang = {});
+
     /*! Returns the category of the identity. */
     const QString &category() const { return m_category; }
     /*!
@@ -218,6 +220,7 @@ public:
         \a newCategory.
     */
     void setCategory(const QString &newCategory) { m_category = newCategory; }
+    void setCategory(QXmpp::Disco::Category newCategory);
 
     /*!
         Returns the service type in this category.
@@ -233,6 +236,7 @@ public:
         \a newType.
     */
     void setType(const QString &newType) { m_type = newType; }
+    void setType(QXmpp::Disco::Type newType);
 
     /*! Returns the human-readable name of the service. */
     const QString &name() const { return m_name; }
