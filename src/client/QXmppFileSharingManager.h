@@ -17,6 +17,7 @@
 #include "QXmppSendStanzaParams.h"
 #include "QXmppTask.h"
 
+#include <any>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -176,6 +177,22 @@ private:
 struct GenerateMetadata {
     static constexpr QStringView Name = u"org.qxmpp.file-sharing.generate-metadata";
     using Signature = QXmppTask<void>(MetadataRequest request);
+};
+
+struct TransferError {
+    enum class Type {
+        ConnectionFailed,
+        ServiceUnavailable,
+        NoUploadService,
+        FileTooLarge,
+        NotFound,
+        NoSupportedSource,
+        IntegrityError,
+        FileError,
+        Other,
+    };
+    Type type = Type::Other;
+    std::any details;
 };
 
 enum class SendMode {

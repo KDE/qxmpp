@@ -57,6 +57,61 @@ using namespace QXmpp::Private;
 using MetadataGenerator = QXmppFileSharingManager::MetadataGenerator;
 using MetadataGeneratorResult = QXmppFileSharingManager::MetadataGeneratorResult;
 
+static FileSharing::TransferError::Type transferErrorType(const QXmppError &error)
+{
+    using Type = FileSharing::TransferError::Type;
+    if (const auto networkError = error.value<QNetworkReply::NetworkError>()) {
+        switch (*networkError) {
+        case QNetworkReply::SslHandshakeFailedError:
+            return Type::Other;
+        case QNetworkReply::ContentNotFoundError:
+        case QNetworkReply::ContentGoneError:
+            return Type::NotFound;
+        case QNetworkReply::InternalServerError:
+        case QNetworkReply::ServiceUnavailableError:
+        case QNetworkReply::UnknownServerError:
+            return Type::ServiceUnavailable;
+        default:
+            // errors of the network and of proxies
+            return *networkError < QNetworkReply::ContentAccessDenied ? Type::ConnectionFailed : Type::Other;
+        }
+    }
+    if (const auto stanzaError = error.value<QXmppStanza::Error>()) {
+        if (stanzaError->fileTooLarge()) {
+            return Type::FileTooLarge;
+        }
+        return stanzaError->type() == QXmppStanza::Error::Wait ? Type::ServiceUnavailable : Type::Other;
+    }
+    if (const auto sendError = error.value<SendError>()) {
+        return *sendError == SendError::Disconnected || *sendError == SendError::SocketWriteError || *sendError == SendError::ConfirmationTimeout
+            ? Type::ConnectionFailed
+            : Type::Other;
+    }
+    if (error.holdsType<TimeoutError>()) {
+        return Type::ConnectionFailed;
+    }
+    if (error.isFileError()) {
+        return Type::FileError;
+    }
+    return Type::Other;
+}
+
+// Converts an error of uploading or downloading a file into a FileSharing::TransferError keeping
+// the original error as its details.
+static QXmppError transferError(QXmppError &&error)
+{
+    if (!error.holdsType<FileSharing::TransferError>()) {
+        const auto type = transferErrorType(error);
+        error.error = FileSharing::TransferError { type, std::move(error.error) };
+    }
+    return std::move(error);
+}
+
+static QXmppError transferError(QString description, FileSharing::TransferError::Type type)
+{
+    return QXmppError { std::move(description), FileSharing::TransferError { type, {} } };
+}
+
 // Calls the handler with the result of the future, unless it has been cancelled.
 template<typename T, typename Handler>
 static void awaitResult(const QFuture<T> &future, QObject *context, Handler handler)
@@ -595,6 +650,50 @@ struct FileSharing::Sending::Data {
 */
 
 /*!
+    \struct QXmpp::FileSharing::TransferError
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+
+    \brief Why a file could not be uploaded or downloaded.
+
+    It is held by the QXmppError of a failed upload or download, e.g. of
+    QXmpp::FileSharing::Upload::Result or QXmpp::FileSharing::Download::Result.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \enum QXmpp::FileSharing::TransferError::Type
+
+    \value ConnectionFailed The server or the service storing the file could not be reached, or the
+    connection has been lost. Trying again later may succeed.
+    \value ServiceUnavailable The service storing the file is temporarily unable to handle the
+    request, e.g. because of an internal error. Trying again later may succeed.
+    \value NoUploadService The server does not provide a service for uploading files, or no
+    provider for uploading such files has been registered.
+    \value FileTooLarge The file is larger than the service accepts.
+    \value NotFound The file is not available anymore, e.g. because it has been deleted from the
+    server.
+    \value NoSupportedSource The file has no source that can be downloaded.
+    \value IntegrityError The downloaded data does not match the checksums or the authentication tag
+    of the file.
+    \value FileError The local file could not be read or written.
+    \value Other Any other error, e.g. an untrusted certificate or an invalid response of the
+    service.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::TransferError::type
+    \brief The type of the error.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::TransferError::details
+    \brief The error causing it, if any, e.g. a QNetworkReply::NetworkError, a QXmppStanza::Error, a
+    QXmpp::SendError or a QFileDevice::FileError.
+*/
+
+/*!
     \enum QXmpp::FileSharing::SendMode
 
     How QXmppFileSharingManager::sendFiles() sends files.
@@ -644,7 +743,8 @@ struct FileSharing::Sending::Data {
 /*!
     \typedef QXmpp::FileSharing::Download::Result
 
-    Contains QXmpp::FileSharing::Downloaded, QXmpp::Cancelled or QXmppError.
+    Contains QXmpp::FileSharing::Downloaded, QXmpp::Cancelled or QXmppError holding a
+    QXmpp::FileSharing::TransferError.
 */
 
 struct FileSharing::Download::Data {
@@ -675,6 +775,9 @@ struct FileSharing::Download::Data {
         }
         if (!std::holds_alternative<Downloaded>(value)) {
             removePartialFile();
+        }
+        if (auto *error = std::get_if<QXmppError>(&value)) {
+            *error = transferError(std::move(*error));
         }
         state = std::visit(
             overloaded {
@@ -765,7 +868,8 @@ QXmppTask<FileSharing::Download::Result> FileSharing::Download::result() const
 /*!
     \typedef QXmpp::FileSharing::Upload::Result
 
-    Contains QXmpp::FileSharing::Uploaded, QXmpp::Cancelled or QXmppError.
+    Contains QXmpp::FileSharing::Uploaded, QXmpp::Cancelled or QXmppError holding a
+    QXmpp::FileSharing::TransferError.
 */
 
 struct FileSharing::Upload::Data {
@@ -779,6 +883,9 @@ struct FileSharing::Upload::Data {
     {
         if (result.get()) {
             return;
+        }
+        if (auto *error = std::get_if<QXmppError>(&value)) {
+            *error = transferError(std::move(*error));
         }
         state = std::visit(
             overloaded {
@@ -1122,7 +1229,8 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
 /*!
     \typedef QXmpp::FileSharing::Sending::Result
 
-    Contains QXmpp::FileSharing::Sent, QXmpp::Cancelled or QXmppError.
+    Contains QXmpp::FileSharing::Sent, QXmpp::Cancelled or QXmppError. Errors of uploading a file
+    hold a QXmpp::FileSharing::TransferError, errors of sending a message a QXmpp::SendError.
 */
 
 FileSharing::SendingFile::SendingFile()
@@ -1136,7 +1244,12 @@ QBindable<FileSharing::SendingFile::State> FileSharing::SendingFile::state() con
     return &d->state;
 }
 
-/*! Returns why the file could not be uploaded or sent, if its state is State::Failed. */
+/*!
+    Returns why the file could not be uploaded or sent, if its state is State::Failed.
+
+    Errors of uploading the file hold a QXmpp::FileSharing::TransferError, errors of sending its
+    sources a QXmpp::SendError.
+*/
 std::optional<QXmppError> FileSharing::SendingFile::error() const
 {
     return d->error;
@@ -1566,7 +1679,8 @@ void QXmppFileSharingManager::setMetadataGenerator(MetadataGenerator &&generator
 
 static QXmppError noUploadProviderError(bool encrypted)
 {
-    return { encrypted ? u"No provider for uploading encrypted files has been registered"_s : u"No provider for uploading files has been registered"_s, {} };
+    return transferError(encrypted ? u"No provider for uploading encrypted files has been registered"_s : u"No provider for uploading files has been registered"_s,
+                         FileSharing::TransferError::Type::NoUploadService);
 }
 
 /*!
@@ -1892,10 +2006,7 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
                     };
                 },
                 [](HashVerificationResult::NotMatching) {
-                    return QXmppError {
-                        u"Checksum does not match"_s,
-                        {}
-                    };
+                    return transferError(u"Checksum does not match"_s, FileSharing::TransferError::Type::IntegrityError);
                 },
                 [](HashVerificationResult::Verified) {
                     return QXmppFileDownload::Downloaded {
@@ -1921,7 +2032,7 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
         return false;
     });
     if (!hasProvider) {
-        download->reportFinished(QXmppError { u"The file has no source that can be downloaded"_s, {} });
+        download->reportFinished(transferError(u"The file has no source that can be downloaded"_s, FileSharing::TransferError::Type::NoSupportedSource));
     }
 
     return download;
@@ -1953,7 +2064,7 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
     data.fileName = createFileName(fileShare.metadata());
 
     if (!data.directory.mkpath(u"."_s)) {
-        data.finish(QXmppError { u"The directory for the file could not be created"_s, {} });
+        data.finish(transferError(u"The directory for the file could not be created"_s, FileSharing::TransferError::Type::FileError));
         return download;
     }
     data.partialFilePath = data.directory.absoluteFilePath(u'.' + QXmppUtils::generateStanzaHash(16) + u".part"_s);
@@ -1965,7 +2076,7 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
         }
         return false;
     });
-    downloadNextSource(download.d, fileShare, std::move(sources), QXmppError { u"The file has no source that can be downloaded"_s, {} });
+    downloadNextSource(download.d, fileShare, std::move(sources), transferError(u"The file has no source that can be downloaded"_s, FileSharing::TransferError::Type::NoSupportedSource));
     return download;
 }
 
@@ -2002,7 +2113,7 @@ void QXmppFileSharingManager::downloadNextSource(std::shared_ptr<FileSharing::Do
             if (auto filePath = moveToUniqueName(data->partialFilePath, data->directory, data->fileName)) {
                 data->finish(FileSharing::Downloaded { *filePath, downloaded->hashVerificationResult });
             } else {
-                data->finish(QXmppError { u"The downloaded file could not be renamed"_s, {} });
+                data->finish(transferError(u"The downloaded file could not be renamed"_s, FileSharing::TransferError::Type::FileError));
             }
         } else if (auto *error = std::get_if<QXmppError>(&result)) {
             downloadNextSource(data, fileShare, sources, *error);
@@ -2146,7 +2257,7 @@ struct QXmpp::Private::FileSending {
     {
         return std::visit(
             overloaded {
-                [](QXmppError &&error) -> FileSharing::Sending::Result { return std::move(error); },
+                [](QXmppError &&error) -> FileSharing::Sending::Result { return transferError(std::move(error)); },
                 [](Cancelled &&cancelled) -> FileSharing::Sending::Result { return cancelled; },
                 [](FileSharing::Uploaded &&) -> FileSharing::Sending::Result { Q_UNREACHABLE(); },
             },
@@ -2183,7 +2294,7 @@ struct QXmpp::Private::FileSending {
                         file->uploaded = std::move(*fileResult);
                         file->state = SendingFile::State::Uploaded;
                     } else if (auto *error = std::get_if<QXmppError>(&result)) {
-                        file->finish(SendingFile::State::Failed, std::move(*error));
+                        file->finish(SendingFile::State::Failed, transferError(std::move(*error)));
                     } else {
                         file->finish(SendingFile::State::Cancelled);
                     }

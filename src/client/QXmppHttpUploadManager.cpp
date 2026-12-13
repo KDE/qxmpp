@@ -7,6 +7,7 @@
 
 #include "QXmppClient.h"
 #include "QXmppDiscoveryManager_p.h"
+#include "QXmppFileSharingManager.h"
 #include "QXmppHttpUploadIq.h"
 #include "QXmppTask.h"
 #include "QXmppUtils_p.h"
@@ -671,7 +672,7 @@ QXmppTask<QXmppHttpUploadManager::SlotResult> QXmppHttpUploadManager::requestSlo
         const auto services = servicesWatch.services().value();
         if (services.isEmpty()) {
             co_return SlotResult(QXmppError {
-                u"Couldn't request upload slot: No service found."_s, {} });
+                u"Couldn't request upload slot: No service found."_s, QXmpp::FileSharing::TransferError { QXmpp::FileSharing::TransferError::Type::NoUploadService, {} } });
         }
         iq.setTo(services.first().jid());
     }

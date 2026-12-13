@@ -1716,6 +1716,8 @@ private:
     Q_SLOT void sendUploadedEncryptionMismatch();
     Q_SLOT void cancel();
     Q_SLOT void uploadFailure();
+    Q_SLOT void uploadErrorTypes_data();
+    Q_SLOT void uploadErrorTypes();
     Q_SLOT void missingProvider();
     Q_SLOT void attachSources();
     Q_SLOT void fallbacksDisabled();
@@ -2100,6 +2102,47 @@ void tst_QXmppFileSharingManager::uploadFailure()
     client->expectNoPacket();
 }
 
+void tst_QXmppFileSharingManager::uploadErrorTypes_data()
+{
+    using Type = TransferError::Type;
+    QTest::addColumn<std::any>("details");
+    QTest::addColumn<Type>("type");
+
+    QXmppStanza::Error tooLarge(QXmppStanza::Error::Modify, QXmppStanza::Error::NotAcceptable);
+    tooLarge.setFileTooLarge(true);
+
+    QTest::newRow("connection refused") << std::any(QNetworkReply::ConnectionRefusedError) << Type::ConnectionFailed;
+    QTest::newRow("proxy") << std::any(QNetworkReply::ProxyTimeoutError) << Type::ConnectionFailed;
+    QTest::newRow("certificate") << std::any(QNetworkReply::SslHandshakeFailedError) << Type::Other;
+    QTest::newRow("server error") << std::any(QNetworkReply::InternalServerError) << Type::ServiceUnavailable;
+    QTest::newRow("not implemented") << std::any(QNetworkReply::OperationNotImplementedError) << Type::Other;
+    QTest::newRow("access denied") << std::any(QNetworkReply::ContentAccessDenied) << Type::Other;
+    QTest::newRow("stanza wait") << std::any(QXmppStanza::Error(QXmppStanza::Error::Wait, QXmppStanza::Error::ResourceConstraint)) << Type::ServiceUnavailable;
+    QTest::newRow("file too large") << std::any(tooLarge) << Type::FileTooLarge;
+    QTest::newRow("disconnected") << std::any(SendError::Disconnected) << Type::ConnectionFailed;
+    QTest::newRow("file") << std::any(QFileDevice::ReadError) << Type::FileError;
+    QTest::newRow("unknown") << std::any() << Type::Other;
+}
+
+void tst_QXmppFileSharingManager::uploadErrorTypes()
+{
+    QFETCH(std::any, details);
+    QFETCH(TransferError::Type, type);
+
+    httpProvider->autoFinish = false;
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } });
+    auto task = sending.result();
+    httpProvider->finish(0, QXmppError { u"Upload failed"_s, details });
+    QTRY_VERIFY(task.isFinished());
+
+    for (const auto &error : { expectFutureVariant<QXmppError>(task), *sending.files().constFirst().error() }) {
+        const auto transferError = error.value<TransferError>();
+        QVERIFY(transferError);
+        QCOMPARE(transferError->type, type);
+        QCOMPARE(transferError->details.type(), details.type());
+    }
+}
+
 void tst_QXmppFileSharingManager::missingProvider()
 {
     QXmppSendStanzaParams params;
@@ -2107,7 +2150,7 @@ void tst_QXmppFileSharingManager::missingProvider()
     auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, params);
     auto task = sending.result();
     QVERIFY(task.isFinished());
-    expectFutureVariant<QXmppError>(task);
+    QCOMPARE(expectFutureVariant<QXmppError>(task).value<TransferError>()->type, TransferError::Type::NoUploadService);
     QVERIFY(httpProvider->pending.empty());
 }
 
@@ -2673,31 +2716,34 @@ void tst_QXmppFileSharingManager::downloadCancel()
 void tst_QXmppFileSharingManager::downloadFailure()
 {
     QTemporaryDir directory;
-    auto expectFailure = [&](Download download, const QString &text) {
+    using Type = TransferError::Type;
+    auto expectFailure = [&](Download download, const QString &text, Type type) {
         auto task = download.result();
         QTRY_VERIFY(task.isFinished());
-        QCOMPARE(expectFutureVariant<QXmppError>(task).description, text);
+        const auto error = expectFutureVariant<QXmppError>(task);
+        QCOMPARE(error.description, text);
+        QCOMPARE(error.value<TransferError>()->type, type);
         QCOMPARE(download.state().value(), Download::State::Failed);
         QVERIFY(allFiles(directory.path()).isEmpty());
     };
 
     // no sources
-    expectFailure(manager->downloadFile(downloadableFile(u"a.txt"_s, 0), directory.path()), u"The file has no source that can be downloaded"_s);
+    expectFailure(manager->downloadFile(downloadableFile(u"a.txt"_s, 0), directory.path()), u"The file has no source that can be downloaded"_s, Type::NoSupportedSource);
 
     // no provider
     TestFileShare encrypted;
     encrypted.addSource(std::any(EncryptedProvider::createSource(0)));
-    expectFailure(manager->downloadFile(encrypted, directory.path()), u"The file has no source that can be downloaded"_s);
+    expectFailure(manager->downloadFile(encrypted, directory.path()), u"The file has no source that can be downloaded"_s, Type::NoSupportedSource);
 
     // the last error is reported
     auto download = manager->downloadFile(downloadableFile(u"a.txt"_s, 2), directory.path());
     httpProvider->finishDownload(0, QXmppError { u"First"_s, {} }, "data"_ba);
-    httpProvider->finishDownload(1, QXmppError { u"Second"_s, {} });
-    expectFailure(download, u"Second"_s);
+    httpProvider->finishDownload(1, QXmppError { u"Second"_s, QNetworkReply::ContentNotFoundError });
+    expectFailure(download, u"Second"_s, Type::NotFound);
 
     // reported immediately
     httpProvider->failDownloads = true;
-    expectFailure(manager->downloadFile(downloadableFile(u"a.txt"_s, 2), directory.path()), u"Download failed"_s);
+    expectFailure(manager->downloadFile(downloadableFile(u"a.txt"_s, 2), directory.path()), u"Download failed"_s, Type::Other);
     httpProvider->failDownloads = false;
 
     // wrong hash
@@ -2710,13 +2756,13 @@ void tst_QXmppFileSharingManager::downloadFailure()
     fileShare.setMetadata(metadata);
     auto wrongHash = manager->downloadFile(fileShare, directory.path());
     httpProvider->finishDownload(2, Success(), "data"_ba);
-    expectFailure(wrongHash, u"Checksum does not match"_s);
+    expectFailure(wrongHash, u"Checksum does not match"_s, Type::IntegrityError);
 
     // not a directory
     QFile file(directory.filePath(u"file"_s));
     QVERIFY(file.open(QIODevice::WriteOnly));
     auto task = manager->downloadFile(downloadableFile(u"a.txt"_s), file.fileName()).result();
-    expectFutureVariant<QXmppError>(task);
+    QCOMPARE(expectFutureVariant<QXmppError>(task).value<TransferError>()->type, Type::FileError);
 }
 
 void tst_QXmppFileSharingManager::thumbnails()
