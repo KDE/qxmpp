@@ -1703,7 +1703,8 @@ void OptOut::toXml(QXmlStreamWriter *writer) const
     \brief Handle to the devices of a JID, returned by OmemoManager::watchDevices().
 
     Cheap to copy: all copies share the same state. While a copy exists, the devices are kept up to
-    date, see OmemoManager::watchDevices().
+    date, see OmemoManager::watchDevices(). The QBindable objects returned by its functions are
+    only valid while a copy of the watch exists.
 
     \since QXmpp 1.18
 */

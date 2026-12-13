@@ -312,6 +312,8 @@ static bool isKnown(QXmppDiscoInfoWatch::State state)
     watches on the same entity share the same underlying state. When the last copy goes out
     of scope, the watch is automatically unregistered from the discovery manager.
 
+    The QBindable objects returned by its functions are only valid while a copy of the watch exists.
+
     \since QXmpp 1.17
 */
 
@@ -536,6 +538,8 @@ QXmppDiscoFeatureWatch QXmppDiscoInfoWatch::watchFeatures(const QList<QXmpp::Nam
     Cheap to copy — all copies share the same underlying state. The feature watch keeps the
     info watch it has been created from alive.
 
+    The QBindable objects returned by its functions are only valid while a copy of the watch exists.
+
     \since QXmpp 1.17
 */
 
@@ -664,6 +668,8 @@ QXmppDiscoServicesWatch::Data::Data()
     underlying state. When the last copy goes out of scope, the watch is automatically
     unregistered from the discovery manager.
 
+    The QBindable objects returned by its functions are only valid while a copy of the watch exists.
+
     The services are discovered once per stream while any services watch exists. Managers
     return QXmpp::Disco::ServicesWatch, which converts the services to their own type.
 
@@ -789,6 +795,8 @@ QBindable<bool> QXmppDiscoServicesWatch::loaded() const
     Managers return this from their \c watchServices() functions, e.g.
     QXmppHttpUploadManager::watchServices(). It has the same state as the underlying
     QXmppDiscoServicesWatch and keeps it alive.
+
+    The QBindable objects returned by its functions are only valid while a copy of the watch exists.
 
     \code
     auto watch = manager->watchServices();
