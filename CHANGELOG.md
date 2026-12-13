@@ -7,6 +7,7 @@ SPDX-License-Identifier: CC0-1.0
 QXmpp 1.18.0 (UNRELEASED)
 -------------------------
 
+ - DiscoveryManager: Add `QXmppDiscoFeatureWatch::knownSupport()`, which has no value as long as it is not known whether the features are supported (@lnj, !888)
  - Add `QXmpp::Jid` for parsing, validating and comparing JIDs according to RFC 7622 (PRECIS, IDNA2008), with access to localpart, domainpart and resourcepart, XEP-0106: JID Escaping and `fromUserInput()` for JIDs entered by users (@lnj, !857)
  - Compare JIDs according to RFC 7622 when checking senders and recipients (IQ responses, carbon copies, roster pushes, SCE affixes, MUC, Jingle, file transfers) (@lnj, !857)
  - Ignore received stanzas with malformed `from` or `to` addresses (@lnj, !857)

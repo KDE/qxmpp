@@ -3842,11 +3842,13 @@ void tst_QXmppDiscoveryManager::watchFeature()
     auto mam = disco->watchServerInfo().watchFeature(u"urn:xmpp:mam:2"_s);
     auto blocking = disco->watchServerInfo().watchFeature(u"urn:xmpp:blocking"_s);
     QVERIFY(!mam.supported().value());
+    QCOMPARE(mam.knownSupport().value(), std::nullopt);
     QCOMPARE(mam.state().value(), State::Unknown);
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
     QVERIFY(!mam.supported().value());
+    QCOMPARE(mam.knownSupport().value(), std::nullopt);
     QCOMPARE(mam.state().value(), State::Loading);
 
     // feature watches share the request of their info watch
@@ -3858,6 +3860,8 @@ void tst_QXmppDiscoveryManager::watchFeature()
     QCOMPARE(mam.state().value(), State::Loaded);
     QVERIFY(!blocking.supported().value());
     QCOMPARE(blocking.state().value(), State::Loaded);
+    QCOMPARE(mam.knownSupport().value(), std::optional(true));
+    QCOMPARE(blocking.knownSupport().value(), std::optional(false));
 }
 
 void tst_QXmppDiscoveryManager::watchFeatures()
@@ -3904,6 +3908,8 @@ void tst_QXmppDiscoveryManager::watchFeatureStale()
 
     int supportedChanges = 0;
     auto notifier = mam.supported().addNotifier([&] { supportedChanges++; });
+    int supportChanges = 0;
+    auto supportNotifier = mam.knownSupport().addNotifier([&] { supportChanges++; });
 
     // the support stays available while the information is refreshed
     test.streamPrivate()->iqManager.cancelAll();
@@ -3911,12 +3917,14 @@ void tst_QXmppDiscoveryManager::watchFeatureStale()
     test.simulateConnected();
     QCOMPARE(mam.state().value(), State::Stale);
     QVERIFY(mam.supported().value());
+    QCOMPARE(mam.knownSupport().value(), std::optional(true));
 
     test.expect(infoRequest(u"example.org"_s));
     test.inject(infoResponse(u"example.org"_s, u"urn:xmpp:mam:2"_s));
     QCOMPARE(mam.state().value(), State::Loaded);
     QVERIFY(mam.supported().value());
     QCOMPARE(supportedChanges, 0);
+    QCOMPARE(supportChanges, 0);
 
     // changed support is applied
     test.streamPrivate()->iqManager.cancelAll();
@@ -3924,7 +3932,9 @@ void tst_QXmppDiscoveryManager::watchFeatureStale()
     test.expect(infoRequest(u"example.org"_s));
     test.inject(infoResponse(u"example.org"_s, u"urn:xmpp:blocking"_s));
     QVERIFY(!mam.supported().value());
+    QCOMPARE(mam.knownSupport().value(), std::optional(false));
     QCOMPARE(supportedChanges, 1);
+    QCOMPARE(supportChanges, 1);
 }
 
 void tst_QXmppDiscoveryManager::watchFeatureError()
@@ -3945,6 +3955,7 @@ void tst_QXmppDiscoveryManager::watchFeatureError()
 
     QCOMPARE(muc.state().value(), State::Error);
     QVERIFY(!muc.supported().value());
+    QCOMPARE(muc.knownSupport().value(), std::optional(false));
 }
 
 void tst_QXmppDiscoveryManager::watchFeatureLifetime()
@@ -4000,6 +4011,7 @@ void tst_QXmppDiscoveryManager::watchFeatureDefault()
     QXmppDiscoFeatureWatch watch;
     QCOMPARE(watch.state().value(), QXmppDiscoInfoWatch::State::Unknown);
     QVERIFY(!watch.supported().value());
+    QCOMPARE(watch.knownSupport().value(), std::nullopt);
 }
 
 void tst_QXmppDiscoveryManager::resolveFeature()
