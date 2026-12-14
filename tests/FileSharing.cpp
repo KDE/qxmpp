@@ -34,6 +34,7 @@
 #include "QXmppThumbnail.h"
 #include "QXmppTransferManager.h"
 #include "QXmppUploadRequestManager.h"
+#include "QXmppXmlRegistry.h"
 
 #ifdef WITH_ENCRYPTION
 #include "QXmppFileEncryption.h"
@@ -1684,6 +1685,7 @@ private:
     Q_SLOT void thumbnails();
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
+    Q_SLOT void receiveUndecryptable();
     Q_SLOT void acceptedSources();
 
     std::unique_ptr<TestClient> client;
@@ -2887,6 +2889,66 @@ void tst_QXmppFileSharingManager::receiveOutOfBandDataIgnored()
                           "</message>"_s);
     QVERIFY(received);
     QVERIFY(received->files.isEmpty());
+}
+
+struct TestEncrypted {
+    static constexpr std::tuple XmlTag = { u"encrypted", TestEncryption };
+
+    static std::optional<TestEncrypted> fromDom(const QDomElement &) { return TestEncrypted {}; }
+    void toXml(QXmlStreamWriter *) const { }
+};
+
+// Files in the clear next to encrypted content that could not be decrypted may have been added by
+// the server.
+void tst_QXmppFileSharingManager::receiveUndecryptable()
+{
+    Xml::Registry::registerEncryptedContainer<TestEncrypted>(Xml::Scope::Message);
+    auto unregister = qScopeGuard([] { Xml::Registry::unregisterElement<TestEncrypted>(); });
+
+    QObject owner;
+    std::optional<FileSharing::ReceivedFiles> received;
+    std::optional<Messages::DecryptionState> state;
+    client->hooks(&owner).add<Messages::Received>([&](Messages::Context &context) {
+        received = FileSharing::receivedFiles(context);
+        state = context.decryptionState();
+        return HookResult::Continue;
+    });
+    const auto message = u"<message from='alice@example.org/phone' to='me@example.org/res' type='chat' id='1'>"
+                         "<body>https://upload.example.org/photo.jpg</body>"
+                         "<x xmlns='jabber:x:oob'><url>https://upload.example.org/photo.jpg</url></x>"
+                         "<file-sharing xmlns='urn:xmpp:sfs:0' id='file'><file xmlns='urn:xmpp:file:metadata:0'><name>a.txt</name></file>"
+                         "<sources><url-data xmlns='http://jabber.org/protocol/url-data' target='https://upload.example.org/a.txt'/></sources></file-sharing>"
+                         "<encrypted xmlns='urn:test:e2ee'/>"
+                         "</message>"_s;
+
+    // no provider, the message is parsed completely
+    client->injectMessage(message);
+    QCOMPARE(state, Messages::DecryptionState::Unsupported);
+    QVERIFY(received && received->files.isEmpty());
+
+    // only the body is encrypted, the other elements are parsed completely
+    E2ee::DecryptResult result = QXmppError { u"No session"_s, {} };
+    E2ee::Providers(client->hooks(&owner)).add(E2ee::Provider {
+        .encryption = TestEncryption,
+        .contentEncryption = E2ee::ContentEncryption::BodyOnly,
+        .decryptMessage = [&](E2ee::DecryptRequest) { return makeReadyTask<E2ee::DecryptResult>(E2ee::DecryptResult(result)); },
+    });
+    received.reset();
+    client->injectMessage(message);
+    QCOMPARE(state, Messages::DecryptionState::Failed);
+    QVERIFY(received && received->files.isEmpty());
+
+    result = E2ee::NoEnvelope {};
+    received.reset();
+    client->injectMessage(message);
+    QCOMPARE(state, Messages::DecryptionState::NoEnvelope);
+    QVERIFY(received && received->files.isEmpty());
+
+    // unencrypted
+    received.reset();
+    client->injectMessage(QString(message).remove(u"<encrypted xmlns='urn:test:e2ee'/>"_s));
+    QCOMPARE(state, Messages::DecryptionState::NotEncrypted);
+    QVERIFY(received && received->files.size() == 1);
 }
 
 static QXmppHash hash(HashAlgorithm algorithm)

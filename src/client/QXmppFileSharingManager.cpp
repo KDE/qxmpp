@@ -1513,12 +1513,19 @@ static std::optional<QXmppError> checkEncryption(const QXmppFileShare &fileShare
     elements in the clear are not authenticated. Applications should therefore use this function
     instead of QXmppMessage::sharedFiles().
 
-    The message itself is not changed.
+    The message itself is not changed. Messages that are encrypted but could not be decrypted
+    (e.g. QXmpp::Messages::DecryptionState::Failed) have no files.
 
     \since QXmpp 1.18
 */
 FileSharing::ReceivedFiles FileSharing::receivedFiles(const Messages::Context &context)
 {
+    // The elements of a message that could not be decrypted may have been added by anyone on the
+    // path, e.g. the server. Without a provider, all elements of an encrypted message are parsed.
+    if (context.decryptionState() != Messages::DecryptionState::NotEncrypted && context.decryptionState() != Messages::DecryptionState::Decrypted) {
+        return {};
+    }
+
     const auto &message = context.message();
     const auto e2eeMetadata = context.e2eeMetadata();
     // Elements in the clear next to a body-only encryption are not authenticated, only an URL in
