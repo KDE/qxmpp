@@ -5,6 +5,8 @@
 #ifndef QXMPPHTTPTRANSFERS_P_H
 #define QXMPPHTTPTRANSFERS_P_H
 
+#include "QXmppGlobal.h"
+
 #include <chrono>
 
 #include <QNetworkAccessManager>
@@ -25,6 +27,9 @@
 //
 
 namespace QXmpp::Private {
+
+// Sets the first delay before continuing an interrupted download, for tests.
+QXMPP_PRIVATE_EXPORT void setHttpRetryDelay(std::chrono::milliseconds delay);
 
 // Transfers of files without any progress for this time are aborted, e.g. if the connection is
 // broken without being closed. They fail with an error, so they can be started again.
