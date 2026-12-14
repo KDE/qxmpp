@@ -1667,6 +1667,11 @@ QString QXmppMessage::readFallbackRemovedText(QXmppFallback::Element element, co
     // collect references with correct namespace and element type (body or subject)
     QList<QXmppFallback::Range> references;
     for (const auto &markerReferences : markers) {
+        // XEP-0428, section 2.2: a fallback element without children applies to every body and
+        // subject in the message
+        if (markerReferences.isEmpty()) {
+            return {};
+        }
         for (const auto &ref : markerReferences) {
             if (ref.element == element) {
                 // early exit: element without range means whole text is fallback
@@ -1726,6 +1731,11 @@ QString QXmppMessage::readFallbackText(QXmppFallback::Element element, QStringVi
     // collect references with correct namespace and element type (body or subject)
     QList<QXmppFallback::Range> references;
     for (const auto &markerReferences : markers) {
+        // XEP-0428, section 2.2: a fallback element without children applies to every body and
+        // subject in the message
+        if (markerReferences.isEmpty()) {
+            return fullText;
+        }
         for (const auto &ref : markerReferences) {
             if (ref.element == element) {
                 // early exit: element without range means whole text is fallback
