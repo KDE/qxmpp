@@ -38,6 +38,7 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QObject>
+#include <QPromise>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -69,6 +70,7 @@ private:
     Q_SLOT void testMultiPromise();
     Q_SLOT void testCoalescedRuns();
     Q_SLOT void testCoalescedLater();
+    Q_SLOT void testAwaitCancelled();
 };
 
 void tst_QXmppUtils::testJoinTasks()
@@ -167,6 +169,22 @@ void tst_QXmppUtils::testCoalescedLater()
     coalesced.schedule();
     QCoreApplication::processEvents();
     QCOMPARE(calls, 2);
+}
+
+void tst_QXmppUtils::testAwaitCancelled()
+{
+    QObject context;
+    QPromise<int> promise;
+    promise.start();
+    auto future = promise.future();
+    bool called = false;
+    await(future, &context, [&](int) { called = true; });
+
+    future.cancel();
+    promise.addResult(1);
+    promise.finish();
+    QTest::qWait(10);
+    QVERIFY(!called);
 }
 
 void tst_QXmppUtils::testFindValue()

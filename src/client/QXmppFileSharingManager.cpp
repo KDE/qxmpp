@@ -119,6 +119,12 @@ void QXmppFileUpload::cancel()
     }
     d->metadataFuture.cancel();
     d->hashesFuture.cancel();
+
+    // the handlers of cancelled futures are not called
+    if (!d->providerUpload && !d->finished) {
+        d->cancelled = true;
+        reportFinished();
+    }
 }
 
 /*! \brief Returns whether the file transfer is finished. */
@@ -249,6 +255,11 @@ void QXmppFileDownload::cancel()
         d->providerDownload->cancel();
     }
     d->hashesFuture.cancel();
+
+    // the handler of the cancelled future is not called
+    if (!d->providerDownload && !d->finished) {
+        reportFinished(Cancelled());
+    }
 }
 
 /*! \brief Returns whether the file transfer is finished. */
@@ -428,6 +439,10 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
         if (std::holds_alternative<std::any>(uploadResult)) {
             upload->d->source = std::get<std::any>(std::move(uploadResult));
             await(upload->d->metadataFuture, this, [this, upload](auto &&result) mutable {
+                // cancelled after the result has been reported
+                if (upload->d->finished) {
+                    return;
+                }
                 if (result->dimensions) {
                     upload->d->metadata.setWidth(result->dimensions->width());
                     upload->d->metadata.setHeight(result->dimensions->height());
@@ -458,6 +473,9 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
                 }
 
                 await(upload->d->hashesFuture, this, [upload](auto hashResult) mutable {
+                    if (upload->d->finished) {
+                        return;
+                    }
                     auto &hashValue = hashResult->result;
                     if (std::holds_alternative<std::vector<QXmppHash>>(hashValue)) {
                         auto hashes = transform<QList<QXmppHash>>(std::get<std::vector<QXmppHash>>(std::move(hashValue)), [](auto &&hash) {
@@ -549,6 +567,10 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
             transform<std::vector<QXmppHash>>(download->d->hashes, [](auto hash) { return hash; }));
 
         await(download->d->hashesFuture, this, [download](HashVerificationResultPtr hashResult) {
+            // cancelled after the result has been reported
+            if (download->d->finished) {
+                return;
+            }
             auto convert = overloaded {
                 [](HashVerificationResult::NoStrongHashes) {
                     return QXmppFileDownload::Downloaded {

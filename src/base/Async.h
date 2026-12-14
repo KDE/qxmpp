@@ -51,14 +51,18 @@ auto makeReadyFuture(T &&value)
 using QtFuture::makeReadyFuture;
 #endif
 
+// The handler is not called if the future has been cancelled before a result was reported.
 template<typename T, typename Handler>
 void await(const QFuture<T> &future, QObject *context, Handler handler)
 {
     auto *watcher = new QFutureWatcher<T>(context);
     QObject::connect(watcher, &QFutureWatcherBase::finished,
                      context, [watcher, handler = std::move(handler)]() mutable {
-                         handler(watcher->result());
                          watcher->deleteLater();
+                         // results reported after cancellation are dropped
+                         if (watcher->future().resultCount() > 0) {
+                             handler(watcher->result());
+                         }
                      });
     watcher->setFuture(future);
 }
