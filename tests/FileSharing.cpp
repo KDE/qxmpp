@@ -15,6 +15,7 @@
 #include "QXmppBitsOfBinaryContentId.h"
 #include "QXmppClient.h"
 #include "QXmppDiscoveryManager.h"
+#include "QXmppE2eeMetadata.h"
 #include "QXmppE2eeProvider.h"
 #include "QXmppEncryptedFileSource.h"
 #include "QXmppFallback.h"
@@ -28,6 +29,7 @@
 #include "QXmppHttpUploadIq.h"
 #include "QXmppHttpUploadManager.h"
 #include "QXmppMessageContext.h"
+#include "QXmppMessageContext_p.h"
 #include "QXmppMessages.h"
 #include "QXmppOutOfBandUrl.h"
 #include "QXmppServer.h"
@@ -1689,6 +1691,7 @@ private:
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
     Q_SLOT void receiveUndecryptable();
+    Q_SLOT void receiveOutOfBandDataBodyOnly();
     Q_SLOT void acceptedSources();
 
     std::unique_ptr<TestClient> client;
@@ -3070,6 +3073,39 @@ void tst_QXmppFileSharingManager::receiveUndecryptable()
     client->injectMessage(QString(message).remove(u"<encrypted xmlns='urn:test:e2ee'/>"_s));
     QCOMPARE(state, Messages::DecryptionState::NotEncrypted);
     QVERIFY(received && received->files.size() == 1);
+}
+
+// Next to an encryption of only the body, the elements in the clear are not authenticated.
+void tst_QXmppFileSharingManager::receiveOutOfBandDataBodyOnly()
+{
+    auto receive = [](const QString &body) {
+        QXmppMessage message(u"alice@example.org/phone"_s, u"me@example.org/res"_s, body);
+        QXmppOutOfBandUrl outOfBandUrl;
+        outOfBandUrl.setUrl(u"https://upload.example.org/photo.jpg"_s);
+        outOfBandUrl.setDescription(u"Injected"_s);
+        message.setOutOfBandUrls({ outOfBandUrl });
+        QXmppFileShare file;
+        file.setId(u"injected"_s);
+        message.setSharedFiles({ file });
+
+        Messages::Context context(std::move(message), Messages::Origin::Stream);
+        auto &data = MessageContextAccess::d(context);
+        data.decryptionState = Messages::DecryptionState::Decrypted;
+        QXmppE2eeMetadata metadata;
+        metadata.setContentEncryption(E2ee::ContentEncryption::BodyOnly);
+        data.e2eeMetadata = metadata;
+        return FileSharing::receivedFiles(context);
+    };
+
+    // the URL is authenticated by the body, the description is not
+    auto received = receive(u"https://upload.example.org/photo.jpg"_s);
+    QCOMPARE(received.files.size(), 1);
+    QVERIFY(received.bodyIsUrl);
+    QCOMPARE(received.files.constFirst().httpSources().constFirst().url(), QUrl(u"https://upload.example.org/photo.jpg"_s));
+    QVERIFY(!received.files.constFirst().metadata().description());
+
+    // a URL only in the clear
+    QVERIFY(receive(u"Hello"_s).files.isEmpty());
 }
 
 static QXmppHash hash(HashAlgorithm algorithm)
