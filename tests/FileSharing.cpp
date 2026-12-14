@@ -872,9 +872,7 @@ private:
     Q_SLOT void uploadDestroyed();
     Q_SLOT void uploadFailed();
     Q_SLOT void uploadManagerDestroyed();
-    Q_SLOT void downloadManagerDestroyed();
     Q_SLOT void uploadCancelledWhileHashing();
-    Q_SLOT void downloadCancelledWhileHashing();
 };
 
 void tst_FileHashing::uploadSuccess()
@@ -937,34 +935,6 @@ void tst_FileHashing::uploadManagerDestroyed()
     });
 }
 
-void tst_FileHashing::downloadManagerDestroyed()
-{
-    QXmppFileMetadata metadata;
-    QXmppHash hash;
-    hash.setAlgorithm(HashAlgorithm::Sha256);
-    hash.setHash(QByteArray(32, 'x'));
-    metadata.setHashes({ hash });
-    QXmppFileShare fileShare;
-    fileShare.setMetadata(metadata);
-    fileShare.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://example.org/file"_s)) });
-
-    std::vector<std::shared_ptr<QXmppFileDownload>> downloads;
-    testNotBlocked([&] {
-        QXmppClient client;
-        auto *manager = client.addNewExtension<QXmppFileSharingManager>();
-        auto provider = std::make_shared<TestProvider>();
-        manager->registerProvider(provider);
-
-        auto output = std::make_unique<QFile>(u"/dev/zero"_s);
-        QVERIFY(output->open(QIODevice::WriteOnly));
-        auto download = manager->downloadFile(fileShare, std::move(output));
-        // also releases the references to the download held by the provider
-        std::exchange(provider->finishDownload, {})(Success());
-        QVERIFY(!download->isFinished());
-        downloads.push_back(std::move(download));
-    });
-}
-
 void tst_FileHashing::uploadCancelledWhileHashing()
 {
     if (!QFile::exists(u"/dev/zero"_s)) {
@@ -982,38 +952,6 @@ void tst_FileHashing::uploadCancelledWhileHashing()
     upload->cancel();
     QVERIFY(upload->isFinished());
     expectVariant<Cancelled>(upload->result());
-    QTest::qWait(50);
-    QCOMPARE(finished.size(), 1);
-}
-
-void tst_FileHashing::downloadCancelledWhileHashing()
-{
-    if (!QFile::exists(u"/dev/zero"_s)) {
-        QSKIP("Requires an endless file");
-    }
-    QXmppFileMetadata metadata;
-    QXmppHash hash;
-    hash.setAlgorithm(HashAlgorithm::Sha256);
-    hash.setHash(QByteArray(32, 'x'));
-    metadata.setHashes({ hash });
-    QXmppFileShare fileShare;
-    fileShare.setMetadata(metadata);
-    fileShare.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://example.org/file"_s)) });
-
-    QXmppClient client;
-    auto *manager = client.addNewExtension<QXmppFileSharingManager>();
-    auto provider = std::make_shared<TestProvider>();
-    manager->registerProvider(provider);
-    auto output = std::make_unique<QFile>(u"/dev/zero"_s);
-    QVERIFY(output->open(QIODevice::WriteOnly));
-    auto download = manager->downloadFile(fileShare, std::move(output));
-    std::exchange(provider->finishDownload, {})(Success());
-    QVERIFY(!download->isFinished());
-
-    QSignalSpy finished(download.get(), &QXmppFileDownload::finished);
-    download->cancel();
-    QVERIFY(download->isFinished());
-    expectVariant<Cancelled>(download->result());
     QTest::qWait(50);
     QCOMPARE(finished.size(), 1);
 }
@@ -1733,7 +1671,8 @@ private:
     Q_SLOT void upload();
     Q_SLOT void uploadCancel();
     Q_SLOT void downloadUnsupportedSource();
-    Q_SLOT void downloadCancelVerifying();
+    Q_SLOT void downloadVerifyHash();
+    Q_SLOT void downloadRestoreFile();
     Q_SLOT void download();
     Q_SLOT void downloadFileName_data();
     Q_SLOT void downloadFileName();
@@ -2557,28 +2496,6 @@ void tst_QXmppFileSharingManager::downloadUnsupportedSource()
     }
 }
 
-void tst_QXmppFileSharingManager::downloadCancelVerifying()
-{
-    auto fileShare = downloadableFile(u"a.txt"_s);
-    auto metadata = fileShare.metadata();
-    QXmppHash hash;
-    hash.setAlgorithm(HashAlgorithm::Sha256);
-    hash.setHash(QByteArray(32, 'a'));
-    metadata.setHashes({ hash });
-    fileShare.setMetadata(metadata);
-
-    QTemporaryFile output;
-    QVERIFY(output.open());
-    auto outputFile = std::make_unique<QFile>(output.fileName());
-    QVERIFY(outputFile->open(QIODevice::WriteOnly));
-    auto download = manager->downloadFile(fileShare, std::move(outputFile));
-    // verifying the hash takes some time
-    httpProvider->finishDownload(0, Success(), QByteArray(10'000'000, 'a'));
-    download->cancel();
-    QTRY_VERIFY(download->isFinished());
-    QVERIFY(std::holds_alternative<Cancelled>(download->result()));
-}
-
 static QStringList allFiles(const QString &directory)
 {
     return QDir(directory).entryList(QDir::Files | QDir::Hidden, QDir::Name);
@@ -2588,6 +2505,73 @@ static QByteArray fileData(const QString &path)
 {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+static QXmppHash sha256Hash(const QByteArray &data)
+{
+    QXmppHash hash;
+    hash.setAlgorithm(HashAlgorithm::Sha256);
+    hash.setHash(QCryptographicHash::hash(data, QCryptographicHash::Sha256));
+    return hash;
+}
+
+static QXmppFileShare withHashes(QXmppFileShare fileShare, const QList<QXmppHash> &hashes)
+{
+    auto metadata = fileShare.metadata();
+    metadata.setHashes(hashes);
+    fileShare.setMetadata(metadata);
+    return fileShare;
+}
+
+// The hash is verified for any device while downloading.
+void tst_QXmppFileSharingManager::downloadVerifyHash()
+{
+    auto blake2b = sha256Hash("data"_ba);
+    blake2b.setAlgorithm(HashAlgorithm::Blake2b_256);
+    blake2b.setHash(QCryptographicHash::hash("data"_ba, QCryptographicHash::Blake2b_256));
+    auto weak = sha256Hash("data"_ba);
+    weak.setAlgorithm(HashAlgorithm::Sha1);
+    weak.setHash("wrong"_ba);
+
+    struct Row {
+        QList<QXmppHash> hashes;
+        QByteArray data;
+        bool success;
+    };
+    for (const auto &[hashes, data, success] : {
+             Row { { sha256Hash("data"_ba) }, "data"_ba, true },
+             Row { { sha256Hash("data"_ba) }, "atad"_ba, false },
+             Row { { weak, sha256Hash("data"_ba) }, "data"_ba, true },
+             Row { { blake2b }, "data"_ba, true },
+             Row { { blake2b }, "atad"_ba, false },
+         }) {
+        auto output = std::make_unique<QBuffer>();
+        QVERIFY(output->open(QIODevice::WriteOnly));
+        auto download = manager->downloadFile(withHashes(downloadableFile(u"a.txt"_s), hashes), std::move(output));
+        httpProvider->finishDownload(httpProvider->downloads.size() - 1, Success(), data);
+        QVERIFY(download->isFinished());
+        if (success) {
+            QCOMPARE(std::get<QXmppFileDownload::Downloaded>(download->result()).hashVerificationResult, QXmppFileDownload::HashVerified);
+        } else {
+            QCOMPARE(std::get<QXmppError>(download->result()).value<TransferError>()->type, TransferError::Type::IntegrityError);
+        }
+    }
+}
+
+// Unverified data does not stay in a file.
+void tst_QXmppFileSharingManager::downloadRestoreFile()
+{
+    QTemporaryFile output;
+    QVERIFY(output.open());
+    output.write("existing"_ba);
+    output.close();
+
+    auto outputFile = std::make_unique<QFile>(output.fileName());
+    QVERIFY(outputFile->open(QIODevice::Append));
+    auto download = manager->downloadFile(withHashes(downloadableFile(u"a.txt"_s), { sha256Hash("data"_ba) }), std::move(outputFile));
+    httpProvider->finishDownload(0, Success(), "atad"_ba);
+    QVERIFY(std::holds_alternative<QXmppError>(download->result()));
+    QCOMPARE(fileData(output.fileName()), "existing"_ba);
 }
 
 void tst_QXmppFileSharingManager::download()
@@ -2695,14 +2679,15 @@ void tst_QXmppFileSharingManager::downloadCancel()
     QVERIFY(allFiles(directory.path()).isEmpty());
     download.cancel();
 
-    // while the hashes are verified
+    // after it has been downloaded
     auto fileShare = downloadableFile(u"a.txt"_s);
     auto download2 = manager->downloadFile(fileShare, directory.path());
     httpProvider->finishDownload(1, Success(), "data"_ba);
+    QTRY_COMPARE(download2.state().value(), Download::State::Finished);
     download2.cancel();
-    QTest::qWait(50);
-    QCOMPARE(download2.state().value(), Download::State::Cancelled);
-    QVERIFY(allFiles(directory.path()).isEmpty());
+    QCOMPARE(download2.state().value(), Download::State::Finished);
+    QCOMPARE(allFiles(directory.path()), QStringList { u"a.txt"_s });
+    QVERIFY(QFile::remove(directory.filePath(u"a.txt"_s)));
 
     // the manager is destroyed
     auto download3 = manager->downloadFile(fileShare, directory.path());

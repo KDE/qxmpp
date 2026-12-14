@@ -38,6 +38,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -151,6 +152,65 @@ static void appendThumbnail(QXmppFileMetadata &metadata, QXmppBitsOfBinaryDataLi
     metadata.setThumbnails(thumbnails);
     dataBlobs.append(std::move(blob));
 }
+
+// The strong hash of a file that is verified when downloading it, the one that can be calculated
+// the fastest.
+static std::optional<QXmppHash> hashToVerify(const QList<QXmppHash> &hashes)
+{
+    using enum HashAlgorithm;
+    // SHA-2 first, which is calculated via OpenSSL if available
+    for (auto algorithm : { Sha256, Sha224, Blake2b_256, Blake2b_512, Sha512, Sha384, Sha3_256, Sha3_512 }) {
+        Q_ASSERT(isHashingAlgorithmSecure(algorithm) && toQCryptographicHashAlgorithm(algorithm));
+        const auto hash = std::ranges::find_if(hashes, [&](const QXmppHash &hash) {
+            return hash.algorithm() == algorithm && !hash.hash().isEmpty();
+        });
+        if (hash != hashes.end()) {
+            return *hash;
+        }
+    }
+    return {};
+}
+
+// State of verifying a download, shared by the device writing it and the handler of its result.
+struct DownloadVerification {
+    QByteArray expectedHash;
+    std::unique_ptr<Hasher> digest;
+};
+
+// Writes the downloaded data to the output and hashes it on the way, so the hash can be verified
+// for any device without reading the data again.
+class VerifyingDevice : public QIODevice
+{
+public:
+    VerifyingDevice(std::unique_ptr<QIODevice> output, std::shared_ptr<DownloadVerification> verification)
+        : m_output(std::move(output)), m_verification(std::move(verification))
+    {
+        setOpenMode(m_output->openMode());
+    }
+
+    void close() override
+    {
+        QIODevice::close();
+        m_output->close();
+    }
+    qint64 readData(char *, qint64) override { return -1; }
+    qint64 writeData(const char *data, qint64 len) override
+    {
+        auto &verification = *m_verification;
+        if (m_output->write(data, len) != len) {
+            setErrorString(m_output->errorString());
+            return -1;
+        }
+        if (verification.digest) {
+            verification.digest->addData(QByteArrayView(data, len));
+        }
+        return len;
+    }
+
+private:
+    std::unique_ptr<QIODevice> m_output;
+    std::shared_ptr<DownloadVerification> m_verification;
+};
 
 class QXmppFileUploadPrivate
 {
@@ -447,8 +507,6 @@ class QXmppFileDownloadPrivate
 {
 public:
     std::shared_ptr<QXmppFileSharingProvider::Download> providerDownload;
-    QFuture<HashVerificationResultPtr> hashesFuture;
-    QList<QXmppHash> hashes;
     QXmppFileDownload::Result result;
     quint64 bytesReceived = 0;
     quint64 bytesTotal = 0;
@@ -486,10 +544,7 @@ public:
     or QXmppError (an error occured while downloading).
 */
 
-QXmppFileDownload::~QXmppFileDownload()
-{
-    d->hashesFuture.cancel();
-}
+QXmppFileDownload::~QXmppFileDownload() = default;
 
 /*! Returns the current progress between 0.0 and 1.0. */
 float QXmppFileDownload::progress() const
@@ -508,12 +563,6 @@ void QXmppFileDownload::cancel()
 {
     if (d->providerDownload) {
         d->providerDownload->cancel();
-    }
-    d->hashesFuture.cancel();
-
-    // the handler of the cancelled future is not called
-    if (!d->providerDownload && !d->finished) {
-        reportFinished(Cancelled());
     }
 }
 
@@ -1932,13 +1981,17 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::share
 /*!
     \brief Download a file from a QXmppFileShare
 
-    \warning This function currently does not check the hash of the downloaded file.
-
     Make sure to register the provider
     that handles the sources used in this file share before calling this function.
 
     \a fileShare is the file share object which you want to download. \a output is an open
     QIODevice that the data should be written into, in most cases a QFile.
+
+    The data is written to \a output before it has been verified completely. It must not be used
+    unless the result is QXmppFileDownload::Downloaded. If \a output is a QFile, it is truncated
+    to its previous size if the download fails.
+
+    The strong hash of the file is verified while downloading (QXmppFileDownload::HashVerified).
 
     Returns an object that allows to track the progress of the download.
 */
@@ -1947,89 +2000,64 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
     std::unique_ptr<QIODevice> output)
 {
     std::shared_ptr<QXmppFileDownload> download(new QXmppFileDownload());
-    download->d->hashes = fileShare.metadata().hashes();
 
-    // currently hashing does only work with QFiles
-    auto filePath = [&]() -> QString {
-        if (auto *file = dynamic_cast<QFile *>(output.get())) {
-            return file->fileName();
-        }
-        return {};
-    }();
+    auto verification = std::make_shared<DownloadVerification>();
+    if (const auto hash = hashToVerify(fileShare.metadata().hashes())) {
+        verification->expectedHash = hash->hash();
+        verification->digest = std::make_unique<Hasher>(hash->algorithm());
+    }
+
+    // unverified data must not stay in a file
+    std::optional<std::pair<QString, qint64>> fileToRestore;
+    if (auto *file = dynamic_cast<QFile *>(output.get())) {
+        fileToRestore = { file->fileName(), file->size() };
+    }
 
     auto onProgress = [download](quint64 received, quint64 total) {
         download->reportProgress(received, total);
     };
-    auto onFinished = [this, download, filePath](QXmppFileSharingProvider::DownloadResult result) mutable {
+    auto onFinished = [download, verification, fileToRestore](QXmppFileSharingProvider::DownloadResult result) mutable {
         // reduce ref count
         download->d->providerDownload.reset();
 
-        // pass errors directly
-        if (std::holds_alternative<Cancelled>(result)) {
-            download->reportFinished(Cancelled());
-            return;
-        }
-        if (std::holds_alternative<QXmppError>(result)) {
-            download->reportFinished(std::get<QXmppError>(std::move(result)));
-            return;
-        }
-
-        // try to do hash verification
-        if (filePath.isEmpty()) {
-            warning(u"Can't verify hashes of other io devices than QFile!"_s);
-            download->reportFinished(QXmppFileDownload::Downloaded { QXmppFileDownload::NoStrongHashes });
-            return;
-        }
-
-        auto file = std::make_unique<QFile>(filePath);
-        if (!file->open(QIODevice::ReadOnly)) {
-            download->reportFinished(QXmppError::fromFileDevice(*file));
-            return;
-        }
-
-        download->d->hashesFuture = verifyHashes(
-            std::move(file),
-            transform<std::vector<QXmppHash>>(download->d->hashes, [](auto hash) { return hash; }));
-        connect(this, &QObject::destroyed, download.get(), [download = download.get()] { download->d->hashesFuture.cancel(); });
-
-        await(download->d->hashesFuture, this, [download](HashVerificationResultPtr hashResult) {
-            // The file must be closed, e.g. for renaming or removing it on Windows.
-            hashResult->data.reset();
-            // cancelled after the result has been reported
-            if (download->d->finished) {
-                return;
+        auto finish = [&](QXmppFileDownload::Result &&result) {
+            if (fileToRestore && !std::holds_alternative<QXmppFileDownload::Downloaded>(result)) {
+                QFile::resize(fileToRestore->first, fileToRestore->second);
             }
-            auto convert = overloaded {
-                [](HashVerificationResult::NoStrongHashes) {
-                    return QXmppFileDownload::Downloaded {
-                        QXmppFileDownload::NoStrongHashes
-                    };
-                },
-                [](HashVerificationResult::NotMatching) {
-                    return transferError(u"Checksum does not match"_s, FileSharing::TransferError::Type::IntegrityError);
-                },
-                [](HashVerificationResult::Verified) {
-                    return QXmppFileDownload::Downloaded {
-                        QXmppFileDownload::HashVerified
-                    };
-                }
-            };
-            download->reportFinished(map<QXmppFileDownload::Result>(convert, hashResult->result));
-        });
-        watcher->setFuture(download->d->hashesFuture);
+            download->reportFinished(std::move(result));
+        };
+
+        if (std::holds_alternative<Cancelled>(result)) {
+            finish(Cancelled());
+            return;
+        }
+        if (auto *error = std::get_if<QXmppError>(&result)) {
+            finish(std::move(*error));
+            return;
+        }
+        if (!verification->digest) {
+            finish(QXmppFileDownload::Downloaded { QXmppFileDownload::NoStrongHashes });
+            return;
+        }
+        if (verification->digest->result() != verification->expectedHash) {
+            finish(transferError(u"Checksum does not match"_s, FileSharing::TransferError::Type::IntegrityError));
+            return;
+        }
+        finish(QXmppFileDownload::Downloaded { QXmppFileDownload::HashVerified });
     };
 
     bool hasProvider = false;
     fileShare.visitSources([&](const std::any &source) {
-        if (auto provider = providerForSource(source)) {
-            hasProvider = true;
-            auto providerDownload = provider->downloadFile(source, std::move(output), std::move(onProgress), std::move(onFinished));
-            if (!download->d->finished) {
-                download->d->providerDownload = std::move(providerDownload);
-            }
-            return true;
+        auto provider = providerForSource(source);
+        if (!provider) {
+            return false;
         }
-        return false;
+        hasProvider = true;
+        auto providerDownload = provider->downloadFile(source, std::make_unique<VerifyingDevice>(std::move(output), verification), std::move(onProgress), std::move(onFinished));
+        if (!download->d->finished) {
+            download->d->providerDownload = std::move(providerDownload);
+        }
+        return true;
     });
     if (!hasProvider) {
         download->reportFinished(transferError(u"The file has no source that can be downloaded"_s, FileSharing::TransferError::Type::NoSupportedSource));
