@@ -19,6 +19,7 @@
 #include "QXmppHashing_p.h"
 #include "QXmppHttpFileSource.h"
 #include "QXmppJid.h"
+#include "QXmppJid_p.h"
 #include "QXmppMessageContext.h"
 #include "QXmppOutOfBandUrl.h"
 #include "QXmppOutgoingMessages_p.h"
@@ -1112,7 +1113,8 @@ QXmppTask<FileSharing::Upload::Result> FileSharing::Upload::result() const
 
     Whether the message with the file has been sent by the sender of the message attaching the
     sources. In group chats, senders should be compared via their occupant IDs
-    (QXmppMessage::mucOccupantId()), since others can take over a nickname.
+    (QXmppMessage::mucOccupantId()) in MUC rooms and their participant IDs
+    (QXmppMessage::mixParticipantId()) in MIX channels, since others can take over a nickname.
 */
 
 /*!
@@ -1136,7 +1138,8 @@ static QList<QXmppHttpFileSource> secureHttpSources(QList<QXmppHttpFileSource> s
     \a contentEncrypted is whether the content of the message attaching them has been encrypted
     end-to-end, i.e. QXmpp::Messages::Context::isContentEncrypted(). The application looks up the
     message with the file via QXmppMessage::attachId() and the file via
-    QXmppFileSourcesAttachment::id().
+    QXmppFileSourcesAttachment::id(). In group chats, the ID is the stanza ID assigned by the group
+    chat (\xep{0367}{Message Attaching}), otherwise the origin ID or the ID of the message.
 
     Sources for a file of an end-to-end encrypted message are only accepted from a message with
     encrypted content, since a server could inject them otherwise. Other senders than the one of
@@ -1625,6 +1628,20 @@ static void addFiles(QXmppMessage &message, const QList<QXmppFileShare> &fileSha
     }
 }
 
+// The ID that messages attached to a message refer to (XEP-0367, Business Rules): the stanza ID
+// assigned by the group chat for groupchat messages, otherwise the origin ID or the stanza's ID.
+// Empty if a groupchat message has no stanza ID of the group chat.
+static QString attachToId(const QXmppMessage &message)
+{
+    if (message.type() == QXmppMessage::GroupChat) {
+        const auto chatJid = jidOrNull(message.to()).bare().toString();
+        const auto stanzaIds = message.stanzaIds();
+        const auto stanzaId = std::ranges::find(stanzaIds, chatJid, &QXmppStanzaId::by);
+        return stanzaId == stanzaIds.end() ? QString() : stanzaId->id;
+    }
+    return message.originId().isEmpty() ? message.id() : message.originId();
+}
+
 // Creates a message attaching the sources of a file to the message containing it (XEP-0447), with
 // a fallback for clients not supporting stateless file sharing if the file has a URL.
 static QXmppMessage createAttachment(const QXmppMessage &message, const QXmppFileShare &fileShare, bool fallbacksEnabled)
@@ -1638,7 +1655,7 @@ static QXmppMessage createAttachment(const QXmppMessage &message, const QXmppFil
     attachment.setTo(message.to());
     attachment.setType(message.type());
     setReflectionIds(attachment);
-    attachment.setAttachId(message.id());
+    attachment.setAttachId(attachToId(message));
     attachment.setFileSourcesAttachments({ sources });
     if (const auto url = fallbacksEnabled ? fallbackUrl(fileShare) : std::nullopt) {
         setFallbackBody(attachment, *url, fileShare.metadata().description());
@@ -1835,6 +1852,12 @@ public:
     attached afterwards. Messages sent in the meantime are not held back: applications that want
     the message to keep its place among them can send them after
     QXmpp::FileSharing::Sending::sentMessage() has been reported.
+
+    The additional messages refer to the message with the files (\xep{0367}{Message Attaching}).
+    In group chats, they use the stanza ID assigned by the group chat, which QXmppMucManagerV2 and
+    QXmppMixManager report once the message has been reflected
+    (QXmpp::Messages::Sent::archiveId()). Without it, the sources of files uploaded after sending
+    the message can not be attached and the fallbacks of the other files are not sent.
 
     \code
     auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Holidays"_s),
@@ -2463,7 +2486,10 @@ FileSharing::Sending QXmppFileSharingManager::sendFiles(QXmppMessage message, QL
     the files, e.g. via sendFiles() with QXmpp::FileSharing::SendMode::AttachSources before the
     application was closed.
 
-    The recipient, the type and the ID of \a message are used. The IDs of the files
+    The recipient, the type and the ID of \a message are used. For groupchat messages, \a message
+    must contain the stanza ID assigned by the group chat (QXmppMessage::stanzaIds(), see
+    QXmpp::Messages::Sent::archiveId()), which the sources are attached to (\xep{0367}{Message
+    Attaching}). The IDs of the files
     (QXmpp::FileSharing::FileToSend::id) must be the ones in \a message. \a params should force
     the encryption of \a message (QXmppSendStanzaParams::setForcedEncryption()), otherwise it is
     selected again via QXmpp::Messages::SelectEncryption.
@@ -2476,6 +2502,8 @@ FileSharing::Sending QXmppFileSharingManager::attachFiles(const QXmppMessage &me
     reference.setTo(message.to());
     reference.setType(message.type());
     reference.setId(message.id());
+    reference.setOriginId(message.originId());
+    reference.setStanzaIds(message.stanzaIds());
     return startSending(std::move(reference), std::move(files), std::move(params), FileSharing::SendMode::AttachSources, true);
 }
 
@@ -2725,8 +2753,8 @@ QXmppTask<void> QXmppFileSharingManager::sendFilesTask(std::shared_ptr<FileShari
         fail(QXmppError { u"No files to send"_s, {} });
         co_return;
     }
-    if (messageSent && message.id().isEmpty()) {
-        fail(QXmppError { u"The message to attach the files to has no ID"_s, {} });
+    if (messageSent && attachToId(message).isEmpty()) {
+        fail(QXmppError { u"The message to attach the files to has no ID, or no stanza ID of the group chat"_s, {} });
         co_return;
     }
     if (messageSent && std::ranges::any_of(files, [](const auto &file) { return file.d->id.isEmpty(); })) {
@@ -2831,8 +2859,14 @@ QXmppTask<void> QXmppFileSharingManager::sendFilesTask(std::shared_ptr<FileShari
     std::vector<bool> handled(fileCount, false);
     std::vector<std::optional<QXmppTask<Result<Messages::Sent>>>> attachmentTasks(fileCount);
 
+    // files whose sources are contained in the message, so attaching them is only a fallback
+    std::vector<bool> inMessage(fileCount, false);
+
     if (!messageSent) {
         setReflectionIds(message);
+        for (size_t i = 0; i < fileCount; i++) {
+            inMessage[i] = Steps::isUploaded(files.at(i));
+        }
         client()->sendMessage(Steps::createFileMessage(message, files, fallbacksEnabled, handled), params).then(this, finishMessage);
         while (!sending->messageResult) {
             co_await wait().withContext(this);
@@ -2840,6 +2874,12 @@ QXmppTask<void> QXmppFileSharingManager::sendFilesTask(std::shared_ptr<FileShari
         if (auto *error = std::get_if<QXmppError>(&*sending->messageResult)) {
             fail(QXmppError(*error));
             co_return;
+        }
+        // Messages are attached to groupchat messages via the stanza ID assigned by the group chat
+        // (XEP-0367), reported by e.g. QXmppMucManagerV2 or QXmppMixManager once it is reflected.
+        if (const auto &archiveId = std::get<Messages::Sent>(*sending->messageResult).archiveId();
+            archiveId && message.type() == QXmppMessage::GroupChat) {
+            message.setStanzaIds({ *archiveId });
         }
         for (size_t i = 0; i < fileCount; i++) {
             if (handled[i]) {
@@ -2857,6 +2897,16 @@ QXmppTask<void> QXmppFileSharingManager::sendFilesTask(std::shared_ptr<FileShari
             }
             handled[i] = true;
             if (const auto &uploaded = file.d->uploaded.value()) {
+                if (attachToId(message).isEmpty()) {
+                    // Without a stanza ID of the group chat, only the fallback of a file contained in
+                    // the message is missing.
+                    if (inMessage[i]) {
+                        file.d->finish(SendingFile::State::Sent);
+                    } else {
+                        file.d->finish(SendingFile::State::Failed, QXmppError { u"The sources can not be attached, since the group chat has not assigned a stanza ID to the message"_s, {} });
+                    }
+                    continue;
+                }
                 attachmentTasks[i] = client()->sendMessage(createAttachment(message, uploaded->fileShare, fallbacksEnabled), params);
             }
             // otherwise the upload failed or has been cancelled, which is the state of the file
