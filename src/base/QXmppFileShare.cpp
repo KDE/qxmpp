@@ -426,8 +426,8 @@ constexpr QStringView HTTPS_SCHEME = u"https";
 
 std::optional<QString> aesGcmUrl(const QXmppEncryptedFileSource &source)
 {
-    if (source.cipher() != Aes256GcmNoPad || source.key().size() != KEY_SIZE ||
-        (source.iv().size() != IV_SIZE && source.iv().size() != LEGACY_IV_SIZE)) {
+    // XEP-0454 requires 12 bytes, the IVs of early implementations are only accepted when receiving
+    if (source.cipher() != Aes256GcmNoPad || source.key().size() != KEY_SIZE || source.iv().size() != IV_SIZE) {
         return {};
     }
     for (const auto &httpSource : source.httpSources()) {

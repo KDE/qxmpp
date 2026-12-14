@@ -1121,6 +1121,11 @@ void tst_OmemoMediaSharing::aesGcmUrl_data()
     source.setIv(QByteArray(32, 'i'));
     QTest::newRow("iv-size") << source << std::optional<QString>();
 
+    // XEP-0454: 12 bytes, the 16 bytes of early implementations are only accepted when receiving
+    source = exampleSource();
+    source.setIv(QByteArray(16, 'i'));
+    QTest::newRow("legacy-iv-size") << source << std::optional<QString>();
+
     source = exampleSource();
     source.setHttpSources({ QXmppHttpFileSource(QUrl(u"http://download.montague.tld/file.jpg"_s)) });
     QTest::newRow("http") << source << std::optional<QString>();
@@ -1182,7 +1187,8 @@ void tst_OmemoMediaSharing::parseBody()
     QCOMPARE(source.key(), QByteArray::fromHex(EXAMPLE_KEY));
     QCOMPARE(source.httpSources().size(), 1);
     QCOMPARE(source.httpSources().constFirst().url(), QUrl(QString(EXAMPLE_URL)));
-    QCOMPARE(OmemoMediaSharing::aesGcmUrl(source), url);
+    // not sent with a legacy IV
+    QCOMPARE(OmemoMediaSharing::aesGcmUrl(source), source.iv().size() == 12 ? std::optional(url) : std::nullopt);
 
     const bool hasThumbnail = body.contains(u"data:");
     QCOMPARE(file.metadata().thumbnails().size(), hasThumbnail ? 1 : 0);
