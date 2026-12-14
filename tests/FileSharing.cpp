@@ -69,6 +69,10 @@
 #include <QTimer>
 #include <QUrl>
 
+#ifdef Q_OS_MACOS
+#include <sys/xattr.h>
+#endif
+
 // tests also of the deprecated QXmppUploadRequestManager
 QT_WARNING_PUSH
 QT_WARNING_DISABLE_DEPRECATED
@@ -1684,6 +1688,7 @@ private:
     Q_SLOT void download();
     Q_SLOT void downloadFileName_data();
     Q_SLOT void downloadFileName();
+    Q_SLOT void downloadMarked();
     Q_SLOT void downloadSources();
     Q_SLOT void downloadCancel();
     Q_SLOT void downloadFailure();
@@ -2821,6 +2826,33 @@ void tst_QXmppFileSharingManager::downloadFileName()
     QTRY_VERIFY(task.isFinished());
     expectFutureVariant<Downloaded>(task);
     QCOMPARE(allFiles(directory.path()), QStringList { expected });
+}
+
+// Downloaded files are marked as coming from the internet, also while they are incomplete.
+void tst_QXmppFileSharingManager::downloadMarked()
+{
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    auto isMarked = [](const QString &path) {
+#ifdef Q_OS_WIN
+        QFile zoneIdentifier(path + u":Zone.Identifier"_s);
+        return zoneIdentifier.open(QIODevice::ReadOnly) && zoneIdentifier.readAll().contains("ZoneId=3");
+#else
+        return getxattr(QFile::encodeName(path).constData(), "com.apple.quarantine", nullptr, 0, 0, 0) > 0;
+#endif
+    };
+
+    QTemporaryDir directory;
+    auto task = manager->downloadFile(downloadableFile(u"a.txt"_s), directory.path()).result();
+    const auto partialFiles = allFiles(directory.path());
+    QCOMPARE(partialFiles.size(), 1);
+    QVERIFY(isMarked(directory.filePath(partialFiles.constFirst())));
+
+    httpProvider->finishDownload(0, Success(), "data"_ba);
+    QTRY_VERIFY(task.isFinished());
+    QVERIFY(isMarked(expectFutureVariant<Downloaded>(task).filePath));
+#else
+    QSKIP("Files are only marked on Windows and macOS");
+#endif
 }
 
 // The next source is used if downloading fails.

@@ -40,7 +40,9 @@
 #include <unordered_map>
 #include <utility>
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -52,6 +54,10 @@
 #include <QNetworkReply>
 #include <QRegularExpression>
 #include <QTimer>
+
+#ifdef Q_OS_MACOS
+#include <sys/xattr.h>
+#endif
 
 using namespace std::chrono_literals;
 using namespace QXmpp;
@@ -1233,6 +1239,25 @@ static QString createFileName(const QXmppFileMetadata &metadata)
     return fileName;
 }
 
+// Marks a downloaded file as coming from the internet, so the system warns before opening it, e.g.
+// if it is an executable: Mark of the Web on Windows, quarantine on macOS. Fails silently, e.g. on
+// file systems without alternate data streams or extended attributes.
+static void markAsDownloaded(const QString &filePath)
+{
+#if defined(Q_OS_WIN)
+    QFile zoneIdentifier(filePath + u":Zone.Identifier"_s);
+    if (zoneIdentifier.open(QIODevice::WriteOnly)) {
+        // the internet zone
+        zoneIdentifier.write("[ZoneTransfer]\r\nZoneId=3\r\n");
+    }
+#elif defined(Q_OS_MACOS)
+    const auto value = (u"0081;"_s + QString::number(QDateTime::currentSecsSinceEpoch(), 16) + u';' + QCoreApplication::applicationName() + u';').toUtf8();
+    setxattr(QFile::encodeName(filePath).constData(), "com.apple.quarantine", value.constData(), size_t(value.size()), 0, 0);
+#else
+    Q_UNUSED(filePath)
+#endif
+}
+
 // Moves a file to a name not used yet in the directory. Returns the path.
 static std::optional<QString> moveToUniqueName(const QString &filePath, const QDir &directory, const QString &fileName)
 {
@@ -2208,6 +2233,9 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
     exists and characters that are not allowed are removed. The file does not appear before it has
     been downloaded, decrypted and verified completely.
 
+    On Windows and macOS, the file is marked as downloaded from the internet (Mark of the Web,
+    quarantine), so the system warns before opening e.g. an executable.
+
     If the file has several sources, the next one is used if downloading fails.
 
     \code
@@ -2256,6 +2284,8 @@ void QXmppFileSharingManager::downloadNextSource(std::shared_ptr<FileSharing::Do
         data->finish(QXmppError::fromFileDevice(*output));
         return;
     }
+    // also the incomplete file, e.g. if it is left after a crash; the mark is kept when renaming it
+    markAsDownloaded(data->partialFilePath);
 
     QXmppFileShare source;
     source.setMetadata(fileShare.metadata());
