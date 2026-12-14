@@ -129,6 +129,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - FileSharingManager: Add `uploadFile()` selecting the provider by the encryption and returning the handle `QXmpp::FileSharing::Upload`; deprecate the one taking a provider (@lnj, !875)
  - Add `QXmpp::Messages::Context::isContentEncrypted()` (@lnj, !875)
  - FileSharingManager: Add the hook `QXmpp::FileSharing::GenerateMetadata` for generating e.g. thumbnails of sent files; deprecate `setMetadataGenerator()` (@lnj, !875)
+ - FileSharingManager: Upload at most three files and generate the metadata of at most two files at the same time; open files only when hashing or uploading them (@lnj, !875)
  - HttpFileSharingProvider: Report cancelled downloads as cancelled instead of failed (@lnj, !875)
 
 Breaking changes:

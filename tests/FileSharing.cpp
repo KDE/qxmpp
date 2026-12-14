@@ -1665,6 +1665,8 @@ private:
     Q_SLOT void sendUploadedEncryptionMismatch();
     Q_SLOT void cancel();
     Q_SLOT void uploadFailure();
+    Q_SLOT void uploadQueue();
+    Q_SLOT void generateMetadataQueue();
     Q_SLOT void statesBeforeResults();
     Q_SLOT void uploadErrorTypes_data();
     Q_SLOT void uploadErrorTypes();
@@ -2060,6 +2062,66 @@ void tst_QXmppFileSharingManager::uploadFailure()
     QCOMPARE(sending.state().value(), Sending::State::Failed);
     QVERIFY(!httpProvider->pending.at(0).reportFinished);
     client->expectNoPacket();
+}
+
+void tst_QXmppFileSharingManager::uploadQueue()
+{
+    httpProvider->autoFinish = false;
+    QList<FileToSend> files;
+    for (int i = 0; i < 5; i++) {
+        files.append(FileToSend { RESOURCE_FILE });
+    }
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), files);
+    auto task = sending.result();
+
+    // only some files are uploaded at the same time
+    QCOMPARE(httpProvider->pending.size(), size_t(3));
+    httpProvider->finish(1, std::any(HttpProvider::createSource(1)));
+    QCOMPARE(httpProvider->pending.size(), size_t(4));
+    httpProvider->finish(0, QXmppError { u"Upload failed"_s, {} });
+
+    // the waiting files are not uploaded anymore
+    QTRY_VERIFY(task.isFinished());
+    expectFutureVariant<QXmppError>(task);
+    QCOMPARE(httpProvider->pending.size(), size_t(4));
+    for (const auto &file : sending.files()) {
+        QVERIFY(file.state().value() == SendingFile::State::Failed || file.state().value() == SendingFile::State::Cancelled);
+    }
+
+    // the queue is free again
+    auto upload = manager->uploadFile(RESOURCE_FILE, FileSharing::Encryption::None);
+    QCOMPARE(httpProvider->pending.size(), size_t(5));
+    upload.cancel();
+}
+
+void tst_QXmppFileSharingManager::generateMetadataQueue()
+{
+    int running = 0;
+    int maxRunning = 0;
+    std::vector<QXmppPromise<void>> promises;
+    client->hooks(this).add<FileSharing::GenerateMetadata>([&](FileSharing::MetadataRequest) -> QXmppTask<void> {
+        running++;
+        maxRunning = std::max(maxRunning, running);
+        promises.emplace_back();
+        co_await promises.back().task();
+        running--;
+    });
+    // only the message with the files is sent
+    manager->setFallbacksEnabled(false);
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } });
+    auto task = sending.result();
+
+    QCOMPARE(promises.size(), size_t(2));
+    for (size_t i = 0; i < 3; i++) {
+        QTRY_VERIFY(promises.size() > i);
+        auto promise = std::move(promises.at(i));
+        promise.finish();
+    }
+    QTRY_VERIFY(client->hasPacket());
+    QCOMPARE(maxRunning, 2);
+    takeMessage(*client);
+    acknowledge(*client, 1);
+    expectFutureVariant<Sent>(task);
 }
 
 void tst_QXmppFileSharingManager::statesBeforeResults()
