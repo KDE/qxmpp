@@ -1385,13 +1385,21 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
         });
     };
 
+    bool hasProvider = false;
     fileShare.visitSources([&](const std::any &source) {
         if (auto provider = providerForSource(source)) {
-            download->d->providerDownload = provider->downloadFile(source, std::move(output), std::move(onProgress), std::move(onFinished));
+            hasProvider = true;
+            auto providerDownload = provider->downloadFile(source, std::move(output), std::move(onProgress), std::move(onFinished));
+            if (!download->d->finished) {
+                download->d->providerDownload = std::move(providerDownload);
+            }
             return true;
         }
         return false;
     });
+    if (!hasProvider) {
+        download->reportFinished(QXmppError { u"The file has no source that can be downloaded"_s, {} });
+    }
 
     return download;
 }

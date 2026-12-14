@@ -123,6 +123,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - FileSharingManager: Add `setUploadFileName()`; uploaded files get a random name with the extension of the file by default, unencrypted ones kept their name before (@lnj, !875)
  - FileSharing: `QXmppFileUpload::FileResult` is now an alias of `QXmpp::FileSharing::Uploaded` (@lnj, !875)
  - FileSharing: Add `QXmpp::FileSharing::receivedFiles()` returning the files of a received message, also those sent via Out of Band Data (XEP-0066) (@lnj, !875)
+ - FileSharingManager: Downloads of files without a supported source fail instead of never finishing (@lnj, !875)
  - FileShare: Add `thumbnailData()`; FileSharing: Add `Uploaded::addThumbnail()` (@lnj, !875)
  - Add `QXmpp::Messages::Context::isContentEncrypted()` (@lnj, !875)
 
