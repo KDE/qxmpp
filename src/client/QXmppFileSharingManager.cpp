@@ -837,6 +837,7 @@ struct FileSharing::Download::Data {
     // used until the file is complete
     QString partialFilePath;
     std::function<void()> cancelTransfer;
+    bool cancelled = false;
 
     ~Data() { removePartialFile(); }
 
@@ -896,13 +897,15 @@ QBindable<quint64> FileSharing::Download::bytesTotal() const
 void FileSharing::Download::cancel()
 {
     auto data = d;
-    if (data->result.get()) {
+    if (data->result.get() || data->cancelled) {
         return;
     }
-    data->finish(Cancelled());
+    data->cancelled = true;
+    // The partial file is removed afterwards, it must have been closed, e.g. on Windows.
     if (auto cancelTransfer = std::exchange(data->cancelTransfer, {})) {
         cancelTransfer();
     }
+    data->finish(Cancelled());
 }
 
 /*! Returns the result of the download. */
@@ -2325,9 +2328,8 @@ void QXmppFileSharingManager::downloadNextSource(std::shared_ptr<FileSharing::Do
     auto onFinished = [this, data, weakTransfer, fileShare, sources]() {
         const auto transfer = weakTransfer.lock();
         data->cancelTransfer = {};
-        if (data->result.get()) {
-            // cancelled
-            data->removePartialFile();
+        if (data->cancelled) {
+            data->finish(Cancelled());
             return;
         }
         const auto result = transfer->result();
