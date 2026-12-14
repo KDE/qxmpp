@@ -107,7 +107,7 @@ uint16_t hashPriority(HashAlgorithm algorithm);
 
 // The device is read in another thread without an event loop, so it must deliver its data without
 // one, like QFile or QBuffer (not QNetworkReply, QTcpSocket or QProcess). Afterwards, it has no
-// thread affinity.
+// thread affinity. A QFile that is not open yet is opened in that thread.
 // QXMPP_EXPORT for unit tests
 QXMPP_EXPORT QFuture<HashingResultPtr> calculateHashes(std::unique_ptr<QIODevice> data, std::vector<HashAlgorithm> hashes);
 QFuture<HashVerificationResultPtr> verifyHashes(std::unique_ptr<QIODevice> data, std::vector<QXmppHash> hashes);

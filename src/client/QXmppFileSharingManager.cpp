@@ -36,6 +36,7 @@
 #include <any>
 #include <array>
 #include <chrono>
+#include <deque>
 #include <functional>
 #include <unordered_map>
 #include <utility>
@@ -52,7 +53,9 @@
 #include <QMimeDatabase>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QPointer>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTimer>
 
 #ifdef Q_OS_MACOS
@@ -164,6 +167,67 @@ static void awaitResult(const QFuture<T> &future, QObject *context, Handler hand
     });
     watcher->setFuture(future);
 }
+
+namespace {
+
+// Runs jobs in the order they are added, with a limited number of them at the same time.
+class JobQueue : public std::enable_shared_from_this<JobQueue>
+{
+public:
+    // Jobs left in the queue when it or the context is destroyed are not run.
+    JobQueue(QObject *context, std::size_t limit) : m_context(context), m_limit(limit) { }
+
+    // Held while a job is running, the next job is started once it is released or destroyed.
+    class Slot
+    {
+    public:
+        explicit Slot(std::weak_ptr<JobQueue> queue) : m_queue(std::move(queue)) { }
+        ~Slot() { release(); }
+        Slot(const Slot &) = delete;
+        Slot &operator=(const Slot &) = delete;
+
+        // The next job is started via the event loop, after the handlers of the released job's
+        // result, e.g. cancelling the other jobs.
+        void release()
+        {
+            if (auto queue = std::exchange(m_queue, {}).lock()) {
+                queue->m_running--;
+                QMetaObject::invokeMethod(queue->m_context, [weakQueue = queue->weak_from_this()] {
+                    if (auto queue = weakQueue.lock()) {
+                        queue->startJobs();
+                    } }, Qt::QueuedConnection);
+            }
+        }
+
+    private:
+        std::weak_ptr<JobQueue> m_queue;
+    };
+    using Job = std::function<void(std::shared_ptr<Slot>)>;
+
+    void add(Job &&job)
+    {
+        m_jobs.push_back(std::move(job));
+        startJobs();
+    }
+
+private:
+    void startJobs()
+    {
+        while (m_running < m_limit && !m_jobs.empty()) {
+            auto job = std::move(m_jobs.front());
+            m_jobs.pop_front();
+            m_running++;
+            job(std::make_shared<Slot>(weak_from_this()));
+        }
+    }
+
+    QObject *m_context;
+    std::deque<Job> m_jobs;
+    std::size_t m_limit;
+    std::size_t m_running = 0;
+};
+
+}  // namespace
 
 // The manager generates a hash with each hash algorithm
 static std::vector<HashAlgorithm> hashAlgorithms()
@@ -295,6 +359,13 @@ public:
     bool metadataReady = false;
     // called once the metadata is ready
     std::vector<std::function<void()>> metadataHandlers;
+    // the metadata is being generated, not only queued
+    bool metadataStarted = false;
+    // held while uploading, or generating the metadata
+    std::shared_ptr<JobQueue::Slot> uploadSlot;
+    std::shared_ptr<JobQueue::Slot> metadataSlot;
+    // the file to upload
+    QString filePath;
     // the name of the file in the URL, see QXmppFileSharingManager::setUploadFileName()
     QString uploadFileName;
 
@@ -558,7 +629,12 @@ void QXmppFileUpload::reportFinished()
         d->finished = true;
         // not needed anymore if the upload has failed
         d->hashesFuture.cancel();
+        auto slot = std::exchange(d->uploadSlot, {});
         Q_EMIT finished();
+        // after the handlers of the result, which may cancel waiting uploads
+        if (slot) {
+            slot->release();
+        }
     }
 }
 
@@ -911,6 +987,7 @@ struct FileSharing::Download::Data {
     // used until the file is complete
     QString partialFilePath;
     std::function<void()> cancelTransfer;
+    bool cancelled = false;
 
     ~Data() { removePartialFile(); }
 
@@ -969,13 +1046,15 @@ QBindable<quint64> FileSharing::Download::bytesTotal() const
 void FileSharing::Download::cancel()
 {
     auto data = d;
-    if (data->result.get()) {
+    if (data->result.get() || data->cancelled) {
         return;
     }
-    data->finish(Cancelled());
+    data->cancelled = true;
+    // The partial file is removed afterwards, it must have been closed, e.g. on Windows.
     if (auto cancelTransfer = std::exchange(data->cancelTransfer, {})) {
         cancelTransfer();
     }
+    data->finish(Cancelled());
 }
 
 /*! Returns the result of the download. */
@@ -1858,6 +1937,11 @@ public:
     // deprecated, replaced by the GenerateMetadata hook
     MetadataGenerator metadataGenerator;
     std::chrono::milliseconds metadataTimeout = MetadataTimeout;
+    // Uploads at the same time, e.g. so that the slots of HTTP File Upload don't expire while
+    // waiting for other uploads and the bandwidth is shared by fewer files.
+    std::shared_ptr<JobQueue> uploadQueue;
+    // Generating the metadata, e.g. decoding videos for thumbnails, takes much memory and time.
+    std::shared_ptr<JobQueue> metadataQueue;
     std::unordered_map<std::type_index, std::shared_ptr<QXmppFileSharingProvider>> providers;
 };
 
@@ -1921,6 +2005,12 @@ public:
 
     Handlers of the hook QXmpp::FileSharing::GenerateMetadata add e.g. thumbnails to the files.
 
+    At most three files are uploaded and the metadata of at most two files is generated at the same
+    time, the other files wait.
+
+    The registered providers and the QXmppHttpUploadManager they use must not be removed or
+    destroyed while files are transferred, the transfers would not finish then.
+
     \section1 Receiving files
 
     downloadFile() downloads a file into a directory.
@@ -1936,6 +2026,8 @@ public:
 QXmppFileSharingManager::QXmppFileSharingManager()
     : d(std::make_unique<QXmppFileSharingManagerPrivate>())
 {
+    d->uploadQueue = std::make_shared<JobQueue>(this, 3);
+    d->metadataQueue = std::make_shared<JobQueue>(this, 2);
 }
 
 QXmppFileSharingManager::~QXmppFileSharingManager()
@@ -2145,32 +2237,39 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::share
     std::shared_ptr<QXmppFileUpload> upload(new QXmppFileUpload());
     upload->d->uploadFileName = createUploadFileName(metadata, d->uploadFileName);
     upload->d->metadata = std::move(metadata);
+    upload->d->filePath = fileInfo.absoluteFilePath();
 
-    auto openFile = [=]() -> std::unique_ptr<QIODevice> {
-        auto device = std::make_unique<QFile>(fileInfo.absoluteFilePath());
-        if (!device->open(QIODevice::ReadOnly)) {
-            upload->d->error = QXmppError::fromIoDevice(*device);
-            upload->reportFinished();
-        }
-        return device;
-    };
-
-    auto metadataIoDevice = d->metadataGenerator ? openFile() : nullptr;
-    auto hashesIoDevice = openFile();
-    auto uploadIoDevice = openFile();
-
-    if (upload->d->finished) {
-        // error occurred while opening file
+    if (!fileInfo.exists()) {
+        upload->d->error = QXmppError { u"The file does not exist"_s, QFileDevice::OpenError };
+        upload->reportFinished();
         return upload;
     }
 
-    upload->d->hashesFuture = calculateHashes(std::move(hashesIoDevice), hashAlgorithms());
+    std::unique_ptr<QIODevice> metadataIoDevice;
+    if (d->metadataGenerator) {
+        auto device = std::make_unique<QFile>(upload->d->filePath);
+        if (!device->open(QIODevice::ReadOnly)) {
+            upload->d->error = QXmppError::fromFileDevice(*device);
+            upload->reportFinished();
+            return upload;
+        }
+        metadataIoDevice = std::move(device);
+    }
+
+    // The file is read for hashing and uploading separately, since the hashes may be sent before
+    // the file has been uploaded. It is opened only when a thread is free for hashing it.
+    upload->d->hashesFuture = calculateHashes(std::make_unique<QFile>(upload->d->filePath), hashAlgorithms());
     // nothing waits for the result anymore
     connect(this, &QObject::destroyed, upload.get(), [upload = upload.get()] { upload->d->hashesFuture.cancel(); });
 
+    auto finishSuccessfully = [](QXmppFileUpload &upload) {
+        upload.d->success = true;
+        upload.reportFinished();
+    };
+
     // The metadata is generated independently of the upload, so it can be sent before the file
     // has been uploaded.
-    auto completeMetadata = [weakUpload = std::weak_ptr(upload)]() {
+    auto completeMetadata = [weakUpload = std::weak_ptr(upload), finishSuccessfully]() {
         auto upload = weakUpload.lock();
         if (!upload || upload->d->finished || upload->d->metadataReady || !upload->d->hashed ||
             !(upload->d->metadataGenerated || upload->d->metadataTimedOut)) {
@@ -2180,25 +2279,30 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::share
         for (auto &handler : std::exchange(upload->d->metadataHandlers, {})) {
             handler();
         }
-        if (upload->d->uploaded) {
-            upload->d->success = true;
-            upload->reportFinished();
+        if (upload->d->uploaded && !upload->d->finished) {
+            finishSuccessfully(*upload);
         }
     };
-    // The generated metadata is only waited for a limited time once everything else is done.
-    auto startMetadataTimeout = [this, weakUpload = std::weak_ptr(upload), completeMetadata]() {
+    // The generated metadata is only waited for a limited time once everything else is done and
+    // generating it has started.
+    // Called by the provider, which may outlive the manager.
+    auto startMetadataTimeout = [manager = QPointer(this), weakUpload = std::weak_ptr(upload), completeMetadata]() {
         auto upload = weakUpload.lock();
-        if (!upload || upload->d->finished || upload->d->metadataReady || upload->d->metadataGenerated ||
-            !upload->d->hashed || !upload->d->uploaded) {
+        if (!manager || !upload || upload->d->finished || upload->d->metadataReady || upload->d->metadataGenerated ||
+            !upload->d->hashed || !upload->d->uploaded || !upload->d->metadataStarted) {
             return;
         }
-        QTimer::singleShot(d->metadataTimeout, this, [this, weakUpload, completeMetadata]() {
+        QTimer::singleShot(manager->d->metadataTimeout, manager, [manager, weakUpload, completeMetadata]() {
             auto upload = weakUpload.lock();
             if (!upload || upload->d->finished || upload->d->metadataReady) {
                 return;
             }
-            warning(u"Generating the metadata of an uploaded file has timed out, it is sent without it"_s);
+            manager->warning(u"Generating the metadata of an uploaded file has timed out, it is sent without it"_s);
             upload->d->metadataTimedOut = true;
+            // the handlers may still be running, but the next file must not wait for them
+            if (auto slot = std::exchange(upload->d->metadataSlot, {})) {
+                slot->release();
+            }
             completeMetadata();
         });
     };
@@ -2208,9 +2312,15 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::share
         upload->d->bytesTotal = total;
         Q_EMIT upload->progressChanged();
     };
-    auto onFinished = [upload, startMetadataTimeout](QXmppFileSharingProvider::UploadResult uploadResult) {
+    auto onFinished = [upload, startMetadataTimeout, finishSuccessfully](QXmppFileSharingProvider::UploadResult uploadResult) {
         // free memory
         upload->d->providerUpload.reset();
+        // the slot is released once the upload has finished, or here if the metadata is missing
+        auto releaseSlot = qScopeGuard([&] {
+            if (auto slot = std::exchange(upload->d->uploadSlot, {})) {
+                slot->release();
+            }
+        });
         if (upload->d->finished) {
             return;
         }
@@ -2218,8 +2328,7 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::share
             upload->d->source = std::get<std::any>(std::move(uploadResult));
             upload->d->uploaded = true;
             if (upload->d->metadataReady) {
-                upload->d->success = true;
-                upload->reportFinished();
+                finishSuccessfully(*upload);
             } else {
                 startMetadataTimeout();
             }
@@ -2267,14 +2376,28 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::share
         completeMetadata();
     };
 
-    FileSharing::MetadataRequest request(fileInfo.absoluteFilePath());
-    auto runHook = [this, onMetadata, request]() {
-        hooks().run<FileSharing::GenerateMetadata>(request).then(this, [onMetadata, request]() { onMetadata(request); });
+    // The slot is held until the handlers have finished, also if the upload has been cancelled.
+    FileSharing::MetadataRequest request(upload->d->filePath);
+    auto runHook = [this, onMetadata, request](std::shared_ptr<JobQueue::Slot> slot) {
+        hooks().run<FileSharing::GenerateMetadata>(request).then(this, [onMetadata, request, slot]() {
+            slot->release();
+            onMetadata(request);
+        });
     };
-    if (!d->metadataGenerator) {
-        runHook();
-    } else {
-        awaitResult(d->metadataGenerator(std::move(metadataIoDevice)), this, [request, runHook](std::shared_ptr<MetadataGeneratorResult> result) mutable {
+    d->metadataQueue->add([this, weakUpload = std::weak_ptr(upload), runHook, startMetadataTimeout, metadataIoDevice = std::make_shared<std::unique_ptr<QIODevice>>(std::move(metadataIoDevice)), request](std::shared_ptr<JobQueue::Slot> slot) mutable {
+        auto upload = weakUpload.lock();
+        if (!upload || upload->d->finished) {
+            return;
+        }
+        upload->d->metadataStarted = true;
+        upload->d->metadataSlot = slot;
+        startMetadataTimeout();
+        if (!*metadataIoDevice) {
+            runHook(std::move(slot));
+            return;
+        }
+        // deprecated generator
+        awaitResult(d->metadataGenerator(std::move(*metadataIoDevice)), this, [request, runHook, slot](std::shared_ptr<MetadataGeneratorResult> result) mutable {
             if (result) {
                 request.setDimensions(result->dimensions);
                 request.setLength(result->length);
@@ -2282,14 +2405,32 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::share
                     request.addThumbnail(thumbnail.data, thumbnail.mimeType, QSize(int(thumbnail.width), int(thumbnail.height)));
                 }
             }
-            runHook();
+            runHook(std::move(slot));
         });
-    }
+    });
 
-    // the provider uploads the file with this name
-    auto uploadMetadata = upload->d->metadata;
-    uploadMetadata.setFilename(upload->d->uploadFileName);
-    upload->d->providerUpload = provider->uploadFile(std::move(uploadIoDevice), uploadMetadata, std::move(onProgress), std::move(onFinished));
+    d->uploadQueue->add([upload, provider = std::move(provider), onProgress = std::move(onProgress), onFinished = std::move(onFinished)](std::shared_ptr<JobQueue::Slot> slot) mutable {
+        // cancelled or failed while waiting
+        if (upload->d->finished) {
+            return;
+        }
+        auto device = std::make_unique<QFile>(upload->d->filePath);
+        if (!device->open(QIODevice::ReadOnly)) {
+            upload->d->error = QXmppError::fromFileDevice(*device);
+            upload->reportFinished();
+            return;
+        }
+        upload->d->uploadSlot = std::move(slot);
+        // the provider uploads the file with this name
+        auto metadata = upload->d->metadata;
+        metadata.setFilename(upload->d->uploadFileName);
+        auto providerUpload = provider->uploadFile(std::move(device), metadata, std::move(onProgress), std::move(onFinished));
+        // The provider may have reported the result already. The upload would then hold the
+        // provider's upload, which holds the handlers holding the upload.
+        if (!upload->d->finished && !upload->d->uploaded) {
+            upload->d->providerUpload = std::move(providerUpload);
+        }
+    });
     return upload;
 }
 
@@ -2472,9 +2613,8 @@ void QXmppFileSharingManager::downloadNextSource(std::shared_ptr<FileSharing::Do
     auto onFinished = [this, data, weakTransfer, fileShare, sources]() {
         const auto transfer = weakTransfer.lock();
         data->cancelTransfer = {};
-        if (data->result.get()) {
-            // cancelled
-            data->removePartialFile();
+        if (data->cancelled) {
+            data->finish(Cancelled());
             return;
         }
         const auto result = transfer->result();
