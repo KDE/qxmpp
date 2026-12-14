@@ -41,6 +41,7 @@
 #include <chrono>
 #include <deque>
 #include <functional>
+#include <map>
 #include <unordered_map>
 #include <utility>
 
@@ -2007,8 +2008,10 @@ public:
         // thumbnail of the attached file
         std::optional<QString> thumbnail;
     };
-    // by the ID of the message being sent
-    std::unordered_map<QString, BodyOnlyInfo> bodyOnlyInfos;
+    // By the ID of the message being sent. The IDs may be set by the application, so several
+    // messages with the same ID may be sent at the same time.
+    using BodyOnlyInfos = std::multimap<QString, BodyOnlyInfo>;
+    BodyOnlyInfos bodyOnlyInfos;
 
     void prepareBodyOnly(Messages::BodyOnlyMessage &bodyOnly);
     // deprecated, replaced by the GenerateMetadata hook
@@ -2411,8 +2414,15 @@ void QXmppFileSharingManagerPrivate::prepareBodyOnly(Messages::BodyOnlyMessage &
 {
     auto &message = bodyOnly.message();
     BodyOnlyInfo info { .keepText = !fallbacksEnabled };
-    if (auto itr = bodyOnlyInfos.find(message.id()); itr != bodyOnlyInfos.end()) {
+    // With several messages of the same ID, a text is rather kept than replaced.
+    if (auto [itr, end] = bodyOnlyInfos.equal_range(message.id()); itr != end) {
         info = itr->second;
+        for (; itr != end; ++itr) {
+            info.keepText = info.keepText || itr->second.keepText;
+            if (!info.thumbnail) {
+                info.thumbnail = itr->second.thumbnail;
+            }
+        }
     }
 
     if (auto body = info.keepText ? std::nullopt : aesGcmBody(message, bodyOnlyThumbnailsEnabled, info.thumbnail)) {
@@ -3380,7 +3390,8 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
     // files whose sources do not need to be attached anymore
     std::vector<bool> handled(fileCount, false);
     std::vector<std::optional<QXmppTask<Result<Messages::Sent>>>> attachmentTasks(fileCount);
-    std::vector<QString> attachmentIds(fileCount);
+    // entries of bodyOnlyInfos for the messages attaching the sources
+    std::vector<std::optional<QXmppFileSharingManagerPrivate::BodyOnlyInfos::iterator>> attachmentInfos(fileCount);
 
     // files whose sources are contained in the message, so attaching them is only a fallback
     std::vector<bool> inMessage(fileCount, false);
@@ -3415,13 +3426,13 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
             }
         }
 
-        manager->d->bodyOnlyInfos[message.id()] = { .keepText = hasText || !fallbacksEnabled };
+        const auto bodyOnlyInfo = manager->d->bodyOnlyInfos.insert({ message.id(), { .keepText = hasText || !fallbacksEnabled } });
         events->messageResult.reset();
         manager->client()->sendMessage(std::move(fileMessage), params).then(manager, onMessageResult);
         while (!events->messageResult) {
             co_await wait().withContext(manager);
         }
-        manager->d->bodyOnlyInfos.erase(message.id());
+        manager->d->bodyOnlyInfos.erase(bodyOnlyInfo);
 
         if (auto *error = std::get_if<QXmppError>(&*events->messageResult)) {
             // With an encryption protecting only the body, a message without a text can not be sent
@@ -3490,12 +3501,10 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
                     continue;
                 }
                 auto attachment = createAttachment(message, uploaded->fileShare, fallbacksEnabled);
-                const auto attachmentId = attachment.id();
                 if (encrypted) {
-                    manager->d->bodyOnlyInfos[attachmentId] = { .keepText = !fallbacksEnabled, .thumbnail = thumbnailDataUri(uploaded->fileShare, uploaded->dataBlobs) };
+                    attachmentInfos[i] = manager->d->bodyOnlyInfos.insert({ attachment.id(), { .keepText = !fallbacksEnabled, .thumbnail = thumbnailDataUri(uploaded->fileShare, uploaded->dataBlobs) } });
                 }
                 attachmentTasks[i] = manager->client()->sendMessage(std::move(attachment), params);
-                attachmentIds[i] = attachmentId;
             }
             // otherwise the upload failed or has been cancelled, which is the state of the file
         }
@@ -3509,7 +3518,9 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
     for (size_t i = 0; i < fileCount; i++) {
         if (attachmentTasks[i]) {
             auto result = co_await attachmentTasks[i]->withContext(manager);
-            manager->d->bodyOnlyInfos.erase(attachmentIds[i]);
+            if (attachmentInfos[i]) {
+                manager->d->bodyOnlyInfos.erase(*attachmentInfos[i]);
+            }
             if (auto *error = std::get_if<QXmppError>(&result)) {
                 files.at(i).d->finish(SendingFile::State::Failed, std::move(*error));
             } else {
