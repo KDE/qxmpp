@@ -1673,6 +1673,7 @@ private:
     Q_SLOT void downloadUnsupportedSource();
     Q_SLOT void downloadVerifyHash();
     Q_SLOT void downloadRestoreFile();
+    Q_SLOT void downloadSizeExceeded();
     Q_SLOT void download();
     Q_SLOT void downloadFileName_data();
     Q_SLOT void downloadFileName();
@@ -2572,6 +2573,23 @@ void tst_QXmppFileSharingManager::downloadRestoreFile()
     httpProvider->finishDownload(0, Success(), "atad"_ba);
     QVERIFY(std::holds_alternative<QXmppError>(download->result()));
     QCOMPARE(fileData(output.fileName()), "existing"_ba);
+}
+
+// Unencrypted files larger than specified are not downloaded completely.
+void tst_QXmppFileSharingManager::downloadSizeExceeded()
+{
+    auto output = std::make_unique<QBuffer>();
+    QVERIFY(output->open(QIODevice::WriteOnly));
+    auto *buffer = output.get();
+    auto download = manager->downloadFile(downloadableFile(u"a.txt"_s), std::move(output));
+    auto &target = httpProvider->downloads.at(0).target;
+    QCOMPARE(target->write("dat"_ba), 3);
+    QCOMPARE(target->write("ab"_ba), -1);
+    QCOMPARE(buffer->data(), "dat"_ba);
+    httpProvider->finishDownload(0, QXmppError { u"Write error"_s, {} });
+    const auto error = std::get<QXmppError>(download->result());
+    QCOMPARE(error.description, u"The file is larger than its specified size."_s);
+    QCOMPARE(error.value<TransferError>()->type, TransferError::Type::IntegrityError);
 }
 
 void tst_QXmppFileSharingManager::download()

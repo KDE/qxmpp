@@ -175,10 +175,14 @@ static std::optional<QXmppHash> hashToVerify(const QList<QXmppHash> &hashes)
 struct DownloadVerification {
     QByteArray expectedHash;
     std::unique_ptr<Hasher> digest;
+    // bytes that may still be written, unlimited if unset
+    std::optional<quint64> remaining;
+    bool sizeExceeded = false;
 };
 
 // Writes the downloaded data to the output and hashes it on the way, so the hash can be verified
-// for any device without reading the data again.
+// for any device without reading the data again. Fails as soon as there are more bytes than
+// specified, so e.g. a server can't fill the disk.
 class VerifyingDevice : public QIODevice
 {
 public:
@@ -197,6 +201,14 @@ public:
     qint64 writeData(const char *data, qint64 len) override
     {
         auto &verification = *m_verification;
+        if (verification.remaining) {
+            if (quint64(len) > *verification.remaining) {
+                verification.sizeExceeded = true;
+                setErrorString(u"The file is larger than its specified size."_s);
+                return -1;
+            }
+            *verification.remaining -= quint64(len);
+        }
         if (m_output->write(data, len) != len) {
             setErrorString(m_output->errorString());
             return -1;
@@ -1992,6 +2004,7 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::share
     to its previous size if the download fails.
 
     The strong hash of the file is verified while downloading (QXmppFileDownload::HashVerified).
+    Unencrypted files larger than the size in the metadata are not downloaded completely.
 
     Returns an object that allows to track the progress of the download.
 */
@@ -2027,6 +2040,10 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
             download->reportFinished(std::move(result));
         };
 
+        if (verification->sizeExceeded) {
+            finish(transferError(u"The file is larger than its specified size."_s, FileSharing::TransferError::Type::IntegrityError));
+            return;
+        }
         if (std::holds_alternative<Cancelled>(result)) {
             finish(Cancelled());
             return;
@@ -2051,6 +2068,10 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
         auto provider = providerForSource(source);
         if (!provider) {
             return false;
+        }
+        // The size of encrypted files may differ, e.g. by a padding.
+        if (const auto size = fileShare.metadata().size(); size && source.type() != typeid(QXmppEncryptedFileSource)) {
+            verification->remaining = *size;
         }
         hasProvider = true;
         auto providerDownload = provider->downloadFile(source, std::make_unique<VerifyingDevice>(std::move(output), verification), std::move(onProgress), std::move(onFinished));
