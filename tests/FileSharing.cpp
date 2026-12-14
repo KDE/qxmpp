@@ -1576,6 +1576,8 @@ public:
     void finish(size_t index, UploadResult result)
     {
         std::exchange(pending.at(index).reportFinished, {})(std::move(result));
+        // the sending is continued via the event loop
+        QCoreApplication::sendPostedEvents();
     }
 
     // the uploads take too long for waiting for them
@@ -1634,6 +1636,8 @@ static QXmpp::FileSharing::Uploaded uploadedFile(QList<QXmppHttpFileSource> http
 static void acknowledge(TestClient &client, int count)
 {
     client.handlePacketReceived(xmlToDom(u"<a xmlns='urn:xmpp:sm:3' h='%1'/>"_s.arg(count)));
+    // the sending is continued via the event loop
+    QCoreApplication::sendPostedEvents();
 }
 
 static QXmppMessage takeMessage(TestClient &client)
@@ -1661,6 +1665,7 @@ private:
     Q_SLOT void sendUploadedEncryptionMismatch();
     Q_SLOT void cancel();
     Q_SLOT void uploadFailure();
+    Q_SLOT void statesBeforeResults();
     Q_SLOT void uploadErrorTypes_data();
     Q_SLOT void uploadErrorTypes();
     Q_SLOT void missingProvider();
@@ -2055,6 +2060,31 @@ void tst_QXmppFileSharingManager::uploadFailure()
     QCOMPARE(sending.state().value(), Sending::State::Failed);
     QVERIFY(!httpProvider->pending.at(0).reportFinished);
     client->expectNoPacket();
+}
+
+void tst_QXmppFileSharingManager::statesBeforeResults()
+{
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Text"_s), { FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
+    bool messageHandled = false;
+    bool resultHandled = false;
+    sending.messageResult().then(this, [&](auto &&) {
+        // the file is contained in the message, its fallback is sent afterwards
+        QCOMPARE(sending.files().constFirst().state().value(), SendingFile::State::Uploaded);
+        messageHandled = true;
+    });
+    sending.result().then(this, [&](auto &&) {
+        QCOMPARE(sending.state().value(), Sending::State::Sent);
+        QCOMPARE(sending.files().constFirst().state().value(), SendingFile::State::Sent);
+        resultHandled = true;
+    });
+    QTRY_VERIFY(client->hasPacket());
+    takeMessage(*client);
+    acknowledge(*client, 1);
+    QVERIFY(messageHandled);
+    QTRY_VERIFY(client->hasPacket());
+    takeMessage(*client);
+    acknowledge(*client, 2);
+    QVERIFY(resultHandled);
 }
 
 void tst_QXmppFileSharingManager::uploadErrorTypes_data()
@@ -2459,6 +2489,7 @@ void tst_QXmppFileSharingManager::attachSourcesCancel()
     auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
     auto task = sending.result();
     sending.cancel();
+    QTRY_VERIFY(task.isFinished());
     expectFutureVariant<Cancelled>(task);
     client->expectNoPacket();
 
@@ -2471,6 +2502,7 @@ void tst_QXmppFileSharingManager::attachSourcesCancel()
     client->takePacket();
     acknowledge(*client, 1);
     sending2.cancel();
+    QTRY_VERIFY(task2.isFinished());
     expectFutureVariant<Cancelled>(task2);
     expectFutureVariant<Messages::Sent>(messageTask);
     QCOMPARE(sending2.state().value(), Sending::State::Cancelled);

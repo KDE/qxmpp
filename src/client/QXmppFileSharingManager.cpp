@@ -677,23 +677,17 @@ struct FileSharing::Sending::Data {
     SharedResult<Result> result;
     SharedResult<QXmpp::Result<Messages::Sent>> messageResult;
     bool cancelled = false;
+    // finish() has been called, its handlers may still be running
+    bool finished = false;
 
     void finishMessage(QXmpp::Result<Messages::Sent> &&value) { messageResult.finish(std::move(value)); }
 
     void finish(Result &&value)
     {
-        if (result.get()) {
+        if (std::exchange(finished, true)) {
             return;
         }
-        if (!messageResult.get()) {
-            finishMessage(std::visit(
-                overloaded {
-                    [](const Sent &) -> QXmpp::Result<Messages::Sent> { return QXmppError { u"No message has been sent"_s, {} }; },
-                    [](const Cancelled &) -> QXmpp::Result<Messages::Sent> { return QXmppError { u"Sending has been cancelled"_s, SendError::Cancelled }; },
-                    [](const QXmppError &error) -> QXmpp::Result<Messages::Sent> { return error; },
-                },
-                value));
-        }
+        // The states are set before the results are reported, so handlers of the results see them.
         for (const auto &file : std::as_const(files)) {
             std::visit(
                 overloaded {
@@ -711,8 +705,17 @@ struct FileSharing::Sending::Data {
                 [](const QXmppError &) { return State::Failed; },
             },
             value);
-        result.finish(std::move(value));
         state = newState;
+        if (!messageResult.get()) {
+            finishMessage(std::visit(
+                overloaded {
+                    [](const Sent &) -> QXmpp::Result<Messages::Sent> { return QXmppError { u"No message has been sent"_s, {} }; },
+                    [](const Cancelled &) -> QXmpp::Result<Messages::Sent> { return QXmppError { u"Sending has been cancelled"_s, SendError::Cancelled }; },
+                    [](const QXmppError &error) -> QXmpp::Result<Messages::Sent> { return error; },
+                },
+                value));
+        }
+        result.finish(std::move(value));
     }
 };
 
@@ -1469,7 +1472,7 @@ QList<FileSharing::SendingFile> FileSharing::Sending::files() const
 */
 void FileSharing::Sending::cancel()
 {
-    if (d->result.get() || d->state.value() != State::Uploading) {
+    if (d->finished || d->state.value() != State::Uploading) {
         return;
     }
     d->cancelled = true;
@@ -1696,18 +1699,44 @@ FileSharing::ReceivedFiles FileSharing::receivedFiles(const Messages::Context &c
 
 namespace {
 
-// Wakes up the coroutine sending files once something has changed.
-struct SendingEvents {
+// Wakes up the coroutine sending files once something has changed. The coroutine is resumed via
+// the event loop, not within the signal handlers notifying it, which may e.g. be called by a
+// QNetworkReply that the coroutine would abort. Several changes until then wake it up once.
+struct SendingEvents : std::enable_shared_from_this<SendingEvents> {
+    explicit SendingEvents(QObject *context)
+        : context(context)
+    {
+    }
+
+    QObject *context;
+    std::optional<Result<Messages::Sent>> messageResult;
     QXmppPromise<void> promise;
     bool waiting = false;
+    // a wake-up has been queued
+    bool scheduled = false;
+    // the coroutine waits for the progress of the uploads
+    bool progressWanted = false;
     // ShortUploadDuration is over
     bool shortUploadTimeout = false;
 
     void notify()
     {
-        if (waiting) {
-            waiting = false;
-            std::exchange(promise, {}).finish();
+        if (!waiting || scheduled) {
+            return;
+        }
+        scheduled = true;
+        QMetaObject::invokeMethod(context, [weakThis = weak_from_this()] {
+            if (auto self = weakThis.lock()) {
+                self->scheduled = false;
+                if (std::exchange(self->waiting, false)) {
+                    std::exchange(self->promise, {}).finish();
+                }
+            } }, Qt::QueuedConnection);
+    }
+    void notifyProgress()
+    {
+        if (progressWanted) {
+            notify();
         }
     }
 };
@@ -2477,7 +2506,7 @@ struct QXmpp::Private::FileSending {
                     file->bytesTransferred = file->upload->bytesTransferred();
                     file->bytesTotal = file->upload->bytesTotal();
                 }
-                events->notify();
+                events->notifyProgress();
             };
             // progress may have been reported while starting the upload
             updateProgress();
@@ -2609,15 +2638,12 @@ QXmppTask<void> QXmppFileSharingManager::sendFilesTask(std::shared_ptr<FileShari
     const bool fallbacksEnabled = d->fallbacksEnabled;
     const auto &files = sending->files;
 
-    auto events = std::make_shared<SendingEvents>();
+    auto events = std::make_shared<SendingEvents>(this);
     std::erase_if(d->sendings, [](const auto &sending) { return sending.expired(); });
     d->sendings.push_back(events);
-    std::weak_ptr<FileSharing::Sending::Data> weakSending = sending;
 
-    auto finishMessage = [weakSending, events](Result<Messages::Sent> &&result) {
-        if (auto sending = weakSending.lock()) {
-            sending->finishMessage(std::move(result));
-        }
+    auto onMessageResult = [events](Result<Messages::Sent> &&result) {
+        events->messageResult = std::move(result);
         events->notify();
     };
     auto fail = [&](FileSharing::Sending::Result &&result) {
@@ -2717,10 +2743,12 @@ QXmppTask<void> QXmppFileSharingManager::sendFilesTask(std::shared_ptr<FileShari
                 events->notify();
             });
             Steps::UploadEstimate estimate;
+            events->progressWanted = true;
             while (!std::ranges::all_of(files, Steps::isFinished) && std::ranges::none_of(files, Steps::isFailed) && !events->shortUploadTimeout &&
                    estimate.isShort(files, std::chrono::milliseconds(uploadTimer.elapsed()))) {
                 co_await wait().withContext(this);
             }
+            events->progressWanted = false;
         }
 
         // nothing has been sent yet, so no file is sent if one could not be uploaded
@@ -2752,17 +2780,17 @@ QXmppTask<void> QXmppFileSharingManager::sendFilesTask(std::shared_ptr<FileShari
         for (size_t i = 0; i < fileCount; i++) {
             inMessage[i] = Steps::isUploaded(files.at(i));
         }
-        client()->sendMessage(Steps::createFileMessage(message, files, fallbacksEnabled, handled), params).then(this, finishMessage);
-        while (!sending->messageResult.get()) {
+        client()->sendMessage(Steps::createFileMessage(message, files, fallbacksEnabled, handled), params).then(this, onMessageResult);
+        while (!events->messageResult) {
             co_await wait().withContext(this);
         }
-        if (auto *error = std::get_if<QXmppError>(sending->messageResult.get())) {
+        if (auto *error = std::get_if<QXmppError>(&*events->messageResult)) {
             fail(QXmppError(*error));
             co_return;
         }
         // Messages are attached to groupchat messages via the stanza ID assigned by the group chat
         // (XEP-0367), reported by e.g. QXmppMucManagerV2 or QXmppMixManager once it is reflected.
-        if (const auto &archiveId = std::get<Messages::Sent>(*sending->messageResult.get()).archiveId();
+        if (const auto &archiveId = std::get<Messages::Sent>(*events->messageResult).archiveId();
             archiveId && message.type() == QXmppMessage::GroupChat) {
             message.setStanzaIds({ *archiveId });
         }
@@ -2771,6 +2799,8 @@ QXmppTask<void> QXmppFileSharingManager::sendFilesTask(std::shared_ptr<FileShari
                 files.at(i).d->finish(SendingFile::State::Sent);
             }
         }
+        // after the states of the files, so handlers of the result see them
+        sending->finishMessage(Result<Messages::Sent>(*events->messageResult));
     }
 
     // sent after the message they are attached to, once the file has been uploaded
