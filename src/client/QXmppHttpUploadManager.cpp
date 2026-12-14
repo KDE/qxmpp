@@ -8,6 +8,7 @@
 #include "QXmppClient.h"
 #include "QXmppDiscoveryManager_p.h"
 #include "QXmppFileSharingManager.h"
+#include "QXmppHttpTransfers_p.h"
 #include "QXmppHttpUploadIq.h"
 #include "QXmppTask.h"
 #include "QXmppUtils_p.h"
@@ -513,7 +514,9 @@ std::shared_ptr<QXmppHttpUpload> QXmppHttpUploadManager::uploadFile(std::unique_
                 request.setRawHeader(itr.key().toUtf8(), itr.value().toUtf8());
             }
 
+            setHttpTransferTimeout(*d->netManager, request);
             auto *reply = d->netManager->put(request, rawSourceDevice);
+            abortOnNetworkChange(reply);
             rawSourceDevice->setParent(reply);
             upload->d->reply = reply;
 

@@ -47,6 +47,7 @@
 #include "QXmppAsync_p.h"
 #include "QXmppFileSharingManager_p.h"
 #include "QXmppHashing_p.h"
+#include "QXmppHttpTransfers_p.h"
 #include "QXmppStreamInitiationIq_p.h"
 
 #include "Algorithms.h"
@@ -1669,6 +1670,7 @@ private:
     Q_SLOT void generateMetadataQueue();
     Q_SLOT void fileChanged();
     Q_SLOT void statesBeforeResults();
+    Q_SLOT void httpTransferTimeout();
     Q_SLOT void uploadErrorTypes_data();
     Q_SLOT void uploadErrorTypes();
     Q_SLOT void missingProvider();
@@ -2173,6 +2175,20 @@ void tst_QXmppFileSharingManager::statesBeforeResults()
     takeMessage(*client);
     acknowledge(*client, 2);
     QVERIFY(resultHandled);
+}
+
+void tst_QXmppFileSharingManager::httpTransferTimeout()
+{
+    QNetworkAccessManager netManager;
+    QNetworkRequest request;
+    setHttpTransferTimeout(netManager, request);
+    QCOMPARE(request.transferTimeout(), int(HttpTransferTimeout.count()));
+
+    // the timeout of the application is used
+    netManager.setTransferTimeout(5000);
+    QNetworkRequest request2;
+    setHttpTransferTimeout(netManager, request2);
+    QCOMPARE(request2.transferTimeout(), 0);
 }
 
 void tst_QXmppFileSharingManager::uploadErrorTypes_data()
