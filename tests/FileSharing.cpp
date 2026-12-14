@@ -2868,6 +2868,7 @@ private:
     Q_SLOT void bodyOnlyAttachSources();
     Q_SLOT void bodyOnlyThumbnail();
     Q_SLOT void bodyOnlyFallbacksDisabled();
+    Q_SLOT void bodyOnlySameMessageId();
     Q_SLOT void encryptionMismatch();
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
@@ -4888,6 +4889,47 @@ void tst_QXmppFileSharingManager::addBodyOnlyEncryption()
             bodies.append(message->body());
             return makeReadyTask<E2ee::EncryptResult>(E2ee::Encrypted()); },
     });
+}
+
+void tst_QXmppFileSharingManager::bodyOnlySameMessageId()
+{
+    encryptedProvider = std::make_shared<EncryptedProvider>();
+    manager->registerProvider(encryptedProvider);
+    // the messages are encrypted later, e.g. after fetching the devices of the recipients
+    struct Pending {
+        std::shared_ptr<E2ee::EncryptRequest> request;
+        QXmppPromise<E2ee::EncryptResult> promise;
+    };
+    std::vector<Pending> pending;
+    E2ee::Providers(client->hooks(client.get())).add(E2ee::Provider {
+        .encryption = TestEncryption,
+        .contentEncryption = E2ee::ContentEncryption::BodyOnly,
+        .encryptMessage = [&](E2ee::EncryptRequest request) {
+            pending.push_back({ std::make_shared<E2ee::EncryptRequest>(std::move(request)), {} });
+            return pending.back().promise.task();
+        },
+    });
+    auto encrypt = [&](size_t index) {
+        auto &[request, promise] = pending.at(index);
+        const auto body = unwrap(request->bodyOnlyMessage()).body();
+        promise.finish(E2ee::Encrypted());
+        return body;
+    };
+
+    // e.g. a message sent again by the application while sending it before has not finished
+    QXmppMessage message({}, u"alice@example.org"_s, u"Holidays"_s);
+    message.setId(u"same-id"_s);
+    auto sending = manager->sendFiles(QXmppMessage(message), { FileToSend { RESOURCE_FILE } }, SendMode::UploadFirst, encryptedParams());
+    auto sending2 = manager->sendFiles(std::move(message), { FileToSend { RESOURCE_FILE } }, SendMode::UploadFirst, encryptedParams());
+    // the messages to a chat are encrypted one after another
+    QTRY_COMPARE(pending.size(), size_t(1));
+    QCOMPARE(encrypt(0), u"Holidays"_s);
+    acknowledge(*client, 1);
+    QVERIFY(sending.sentMessage().isFinished());
+
+    // the text of the other message is still kept
+    QTRY_COMPARE(pending.size(), size_t(2));
+    QCOMPARE(encrypt(1), u"Holidays"_s);
 }
 
 void tst_QXmppFileSharingManager::bodyOnlyText()
