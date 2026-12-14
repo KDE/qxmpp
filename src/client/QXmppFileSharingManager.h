@@ -412,6 +412,8 @@ public:
     void setFallbacksEnabled(bool enabled);
     QXmpp::FileSharing::UploadFileName uploadFileName() const;
     void setUploadFileName(QXmpp::FileSharing::UploadFileName uploadFileName);
+    bool bodyOnlyThumbnailsEnabled() const;
+    void setBodyOnlyThumbnailsEnabled(bool enabled);
 
     /*!
         \brief Register a provider for automatic downloads.
