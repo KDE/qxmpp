@@ -1745,7 +1745,8 @@ void tst_QXmppFileSharingManager::sendFile()
     QCOMPARE(message.outOfBandUrls().constFirst().url(), u"https://upload.example.org/file0"_s);
     QCOMPARE(message.outOfBandUrls().constFirst().description(), u"An image"_s);
     QVERIFY(message.readFallbackRemovedText(QXmppFallback::Body, { u"urn:xmpp:sfs:0"_s }).isEmpty());
-    QVERIFY(!message.hasHint(QXmppMessage::Store));
+    // the body is only a fallback
+    QVERIFY(message.hasHint(QXmppMessage::Store));
     QCOMPARE(unwrap(sent.message).message().id(), message.id());
 
     // a result requested after sending
@@ -2145,6 +2146,7 @@ void tst_QXmppFileSharingManager::attachSources()
         const auto url = u"https://upload.example.org/file%1"_s.arg(i);
         QCOMPARE(attachment.attachId(), u"message-id"_s);
         QCOMPARE(attachment.body(), url);
+        QVERIFY(attachment.hasHint(QXmppMessage::Store));
         QCOMPARE(attachment.fileSourcesAttachments().size(), 1);
         QCOMPARE(attachment.fileSourcesAttachments().constFirst().id(), main.sharedFiles().at(i).id());
         QCOMPARE(attachment.fileSourcesAttachments().constFirst().httpSources().constFirst().url(), QUrl(url));

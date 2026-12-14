@@ -1501,6 +1501,10 @@ static void setFallbackBody(QXmppMessage &message, const QUrl &url, const std::o
     auto markers = message.fallbackMarkers();
     markers.append(QXmppFallback(ns_sfs.toString(), { QXmppFallback::Reference { QXmppFallback::Body, {} } }));
     message.setFallbackMarkers(markers);
+
+    // Servers may handle a body marked as fallback as if it was missing (XEP-0428), so the message
+    // must be stored explicitly (XEP-0334).
+    message.addHint(QXmppMessage::Store);
 }
 
 // Adds files with the data of their thumbnails to a message.
