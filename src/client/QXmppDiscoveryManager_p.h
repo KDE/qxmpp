@@ -119,7 +119,6 @@ struct QXmppDiscoFeatureWatch::Data {
     QXmppDiscoInfoWatch infoWatch;
     QStringList features;
     QProperty<bool> supported;
-    QProperty<std::optional<bool>> knownSupport;
 };
 
 class QXmppDiscoveryManagerPrivate

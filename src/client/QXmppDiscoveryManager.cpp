@@ -498,12 +498,6 @@ QXmppDiscoFeatureWatch QXmppDiscoInfoWatch::watchFeatures(const QStringList &fea
                    return info->features().contains(feature);
                });
     });
-    data->knownSupport.setBinding([data = data.get()]() -> std::optional<bool> {
-        if (isKnown(data->infoWatch.state().value())) {
-            return data->supported.value();
-        }
-        return std::nullopt;
-    });
     return QXmppDiscoFeatureWatch(std::move(data));
 }
 
@@ -552,7 +546,7 @@ QXmppDiscoFeatureWatch QXmppDiscoInfoWatch::watchFeatures(const QList<QXmpp::Nam
 /*!
     Constructs a watch that is not connected to any entity.
 
-    Its state stays Unknown, the features are never supported and knownSupport() has no value.
+    Its state stays Unknown and the features are never supported.
 */
 QXmppDiscoFeatureWatch::QXmppDiscoFeatureWatch()
     : d(std::make_shared<Data>())
@@ -567,7 +561,7 @@ QXmppDiscoFeatureWatch::QXmppDiscoFeatureWatch(std::shared_ptr<Data> d)
 /*!
     Returns whether the entity supports all watched features.
 
-    As long as the information has not been received, this is \c false. Use knownSupport() to
+    As long as the information has not been received, this is \c false. Check state() to
     distinguish missing support from missing information, e.g. before telling the user that a
     feature is unsupported.
 
@@ -577,23 +571,6 @@ QXmppDiscoFeatureWatch::QXmppDiscoFeatureWatch(std::shared_ptr<Data> d)
 QBindable<bool> QXmppDiscoFeatureWatch::supported() const
 {
     return &d->supported;
-}
-
-/*!
-    Returns whether the entity supports all watched features, or \c std::nullopt as long as that
-    is not known.
-
-    There is a value in the states QXmppDiscoInfoWatch::State::Loaded,
-    QXmppDiscoInfoWatch::State::Stale and QXmppDiscoInfoWatch::State::Error, it is the same as
-    the one of supported().
-
-    Note that the optional being set does not mean that the features are supported.
-
-    \since QXmpp 1.18
-*/
-QBindable<std::optional<bool>> QXmppDiscoFeatureWatch::knownSupport() const
-{
-    return &d->knownSupport;
 }
 
 /*! Returns the state of the information the support is based on. */

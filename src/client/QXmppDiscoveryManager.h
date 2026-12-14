@@ -13,7 +13,6 @@
 
 #include <functional>
 #include <memory>
-#include <optional>
 #include <variant>
 
 #include <QDateTime>
@@ -80,7 +79,6 @@ public:
     QXmppDiscoFeatureWatch();
 
     QBindable<bool> supported() const;
-    QBindable<std::optional<bool>> knownSupport() const;
     QBindable<QXmppDiscoInfoWatch::State> state() const;
 
     QXmppTask<bool> resolve() const;
