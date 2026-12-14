@@ -1350,6 +1350,15 @@ void tst_QXmppFileEncryption::deviceDecrypt()
     // compare with process() function
     QCOMPARE(encrypted, process(data, cipher, Encode, key, iv));
 
+    // read again from the start, e.g. when a request is sent again
+    QVERIFY(encDevice.seek(0));
+    QCOMPARE(encDevice.readAll(), encrypted);
+    QVERIFY(encDevice.seek(0));
+    QCOMPARE(encDevice.read(10), encrypted.first(10));
+    QVERIFY(!encDevice.seek(5));
+    QVERIFY(encDevice.reset());
+    QCOMPARE(encDevice.readAll(), encrypted);
+
     qDebug() << "Encrypted:" << data.size() << "->" << encrypted.size();
 
     // decrypt data with decryption device

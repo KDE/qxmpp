@@ -91,6 +91,8 @@ EncryptionDevice::EncryptionDevice(std::unique_ptr<QIODevice> input,
                                    const QByteArray &key,
                                    const QByteArray &iv)
     : m_cipherConfig(config),
+      m_key(key),
+      m_iv(iv),
       m_input(std::move(input)),
       m_cipher(std::make_unique<CipherContext>(
           config,
@@ -202,6 +204,28 @@ qint64 EncryptionDevice::writeData(const char *, qint64)
 bool EncryptionDevice::atEnd() const
 {
     return m_finalized && m_outputBuffer.empty();
+}
+
+bool EncryptionDevice::seek(qint64 pos)
+{
+    // e.g. QNetworkAccessManager sends a request again from the start if the connection has been
+    // closed before the response
+    if (pos == 0) {
+        if (!m_input->seek(0)) {
+            setErrorString(m_input->errorString());
+            return false;
+        }
+        m_cipher = std::make_unique<CipherContext>(m_cipherConfig, Crypto::Encrypt, m_key, m_iv);
+        m_outputBuffer.clear();
+        m_finalized = false;
+        return QIODevice::seek(0);
+    }
+    // The encryption can not continue at another position.
+    if (pos == QIODevice::pos()) {
+        return QIODevice::seek(pos);
+    }
+    setErrorString(u"Encrypted data can only be read again from the start"_s);
+    return false;
 }
 
 DecryptionDevice::DecryptionDevice(std::unique_ptr<QIODevice> input,
