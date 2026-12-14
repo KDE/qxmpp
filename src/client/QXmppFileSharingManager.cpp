@@ -1757,7 +1757,8 @@ FileSharing::ReceivedFiles FileSharing::receivedFiles(const QXmppMessage &messag
                 metadata.setMediaType(mimeTypes.constFirst());
             }
         }
-        if (outOfBandUrl.description() && !outOfBandUrl.description()->isEmpty()) {
+        // only the URL is authenticated by the body
+        if (!bodyOnly && outOfBandUrl.description() && !outOfBandUrl.description()->isEmpty()) {
             metadata.setDescription(outOfBandUrl.description());
         }
 
