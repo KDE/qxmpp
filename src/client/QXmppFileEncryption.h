@@ -46,9 +46,13 @@ public:
     qint64 readData(char *data, qint64 maxlen) override;
     qint64 writeData(const char *data, qint64 len) override;
     bool atEnd() const override;
+    // Only seeking to the start is supported, which starts the encryption again.
+    bool seek(qint64 pos) override;
 
 private:
     Cipher m_cipherConfig;
+    QByteArray m_key;
+    QByteArray m_iv;
     bool m_finalized = false;
     std::vector<char> m_outputBuffer;
     std::unique_ptr<QIODevice> m_input;
