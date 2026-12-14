@@ -2016,6 +2016,14 @@ public:
     The registered providers and the QXmppHttpUploadManager they use must not be removed or
     destroyed while files are transferred, the transfers would not finish then.
 
+    \section1 Interrupted transfers
+
+    Transfers via HTTP fail with QXmpp::FileSharing::TransferError::Type::ConnectionFailed if no
+    data is transferred for 20 seconds, unless a transfer timeout is set on the
+    QNetworkAccessManager (QNetworkAccessManager::setTransferTimeout()). They also fail as soon as
+    the network changes or is lost, if a QNetworkInformation backend has been loaded, e.g. by
+    QXmppNetworkMonitor. Applications can then start them again.
+
     \section1 Receiving files
 
     downloadFile() downloads a file into a directory.

@@ -7,6 +7,7 @@
 #include "QXmppHttpFileSharingProvider.h"
 
 #include "QXmppFileMetadata.h"
+#include "QXmppHttpTransfers_p.h"
 #include "QXmppHttpUploadManager.h"
 #include "QXmppUtils.h"
 
@@ -118,7 +119,10 @@ auto QXmppHttpFileSharingProvider::downloadFile(const std::any &source,
         return state;
     }
 
-    state->reply = d->netManager->get(QNetworkRequest(url));
+    QNetworkRequest request(url);
+    setHttpTransferTimeout(*d->netManager, request);
+    state->reply = d->netManager->get(request);
+    abortOnNetworkChange(state->reply);
 
     QObject::connect(state->reply, &QNetworkReply::finished, [state]() mutable {
         if (!state->finished) {
