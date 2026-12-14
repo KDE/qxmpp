@@ -4961,6 +4961,14 @@ void tst_QXmppFileSharingManager::bodyOnlyThumbnail()
     };
     const QString body = aesGcmUrl(0) + u"\ndata:image/jpeg;base64,YWFh"_s;
 
+    // disabled by default, many clients can not parse such bodies
+    QVERIFY(!manager->omemoMediaSharingThumbnailsEnabled());
+    auto sending0 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { .uploaded = createFile(u"image/jpeg"_s, 3) } }, SendMode::UploadFirst, encryptedParams());
+    QCOMPARE(bodies, QStringList { aesGcmUrl(0) });
+    bodies.clear();
+
+    manager->setOmemoMediaSharingThumbnailsEnabled(true);
+    QVERIFY(manager->omemoMediaSharingThumbnailsEnabled());
     auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { .uploaded = createFile(u"image/jpeg"_s, 3) } }, SendMode::UploadFirst, encryptedParams());
     QCOMPARE(bodies, QStringList { body });
     // also readable
@@ -4969,7 +4977,7 @@ void tst_QXmppFileSharingManager::bodyOnlyThumbnail()
     // attached
     bodies.clear();
     auto sending2 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Holidays"_s), { FileToSend { .uploaded = createFile(u"image/jpeg"_s, 3) } }, SendMode::UploadFirst, encryptedParams());
-    acknowledge(*client, 2);
+    acknowledge(*client, 3);
     QCOMPARE(bodies, (QStringList { u"Holidays"_s, body }));
 
     // other formats and large thumbnails

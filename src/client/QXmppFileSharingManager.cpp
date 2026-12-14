@@ -2340,6 +2340,8 @@ class QXmppFileSharingManagerPrivate
 public:
     bool fallbacksEnabled = true;
     FileSharing::UploadFileName uploadFileName = FileSharing::UploadFileName::RandomWithExtension;
+    // XEP-0454 thumbnails break the parsing of aesgcm:// URLs of many clients
+    bool omemoMediaSharingThumbnailsEnabled = false;
     // files being sent
     std::vector<std::weak_ptr<SendingEvents>> sendings;
 
@@ -2716,15 +2718,15 @@ struct QXmpp::Private::FileSharingManagerImpl {
     replaces the body by the \c aesgcm:// URL of a file (\xep{0454}{OMEMO Media Sharing}) via
     QXmpp::Messages::PrepareBodyOnly and removes all encrypted file sources, which contain the keys.
     This requires an encrypted source with QXmpp::Aes256GcmNoPad and an HTTPS URL, see
-    QXmppEncryptedFileSharingProvider::setCipher(). The URL does not contain the name of the file by
-    default, see QXmppEncryptedFileSharingProvider::setUploadFileName(). If the fallbacks are
-    disabled via setFallbacksEnabled(), the body is not replaced.
+    QXmppEncryptedFileSharingProvider::setCipher(). The URL contains a random name with the
+    extension of the file by default, see setUploadFileName(). If the fallbacks are disabled via
+    setFallbacksEnabled(), the body is not replaced.
 
-    Such a body can only contain one file and optionally its thumbnail (only JPEG up to 8 KiB), but
-    no text. sendFiles() therefore sends additional messages with the files to those recipients and
-    keeps a text. With QXmpp::FileSharing::SendMode::AttachSources, a message without a text is not
-    sent to them. If it can not be sent to any recipient therefore, it is sent after the files have
-    been uploaded.
+    Such a body can only contain one file and optionally its thumbnail (only JPEG up to 8 KiB, see
+    setOmemoMediaSharingThumbnailsEnabled()), but no text. sendFiles() therefore sends additional
+    messages with the files to those recipients and keeps a text. With
+    QXmpp::FileSharing::SendMode::AttachSources, a message without a text is not sent to them. If it
+    can not be sent to any recipient therefore, it is sent after the files have been uploaded.
 
     Messages with unencrypted file sources are never sent end-to-end encrypted, since the files would
     not be protected. Encrypted file sources may be sent in unencrypted messages.
@@ -2785,7 +2787,7 @@ static std::optional<QString> thumbnailDataUri(const QXmppFileShare &fileShare, 
 }
 
 // XEP-0454: the aesgcm:// URL and the thumbnail replacing the body
-static std::optional<QString> aesGcmBody(const QXmppMessage &message, const std::optional<QString> &attachmentThumbnail)
+static std::optional<QString> aesGcmBody(const QXmppMessage &message, bool withThumbnail, const std::optional<QString> &attachmentThumbnail)
 {
     struct Source {
         QXmppEncryptedFileSource source;
@@ -2795,7 +2797,7 @@ static std::optional<QString> aesGcmBody(const QXmppMessage &message, const std:
     const auto files = message.sharedFiles();
     const auto dataBlobs = message.bitsOfBinaryData();
     for (const auto &file : files) {
-        const auto thumbnail = thumbnailDataUri(file, dataBlobs);
+        const auto thumbnail = withThumbnail ? thumbnailDataUri(file, dataBlobs) : std::nullopt;
         for (const auto &source : file.encryptedSources()) {
             sources.append({ source, thumbnail });
         }
@@ -2803,7 +2805,7 @@ static std::optional<QString> aesGcmBody(const QXmppMessage &message, const std:
     const auto attachments = message.fileSourcesAttachments();
     for (const auto &attachment : attachments) {
         for (const auto &source : attachment.encryptedSources()) {
-            sources.append({ source, attachmentThumbnail });
+            sources.append({ source, withThumbnail ? attachmentThumbnail : std::nullopt });
         }
     }
 
@@ -2834,7 +2836,7 @@ void QXmppFileSharingManagerPrivate::prepareBodyOnly(Messages::BodyOnlyMessage &
         info = itr->second;
     }
 
-    if (auto body = info.keepText ? std::nullopt : aesGcmBody(message, info.thumbnail)) {
+    if (auto body = info.keepText ? std::nullopt : aesGcmBody(message, omemoMediaSharingThumbnailsEnabled, info.thumbnail)) {
         message.setBody(*body);
         // the markers of the body refer to the previous one
         auto markers = message.fallbackMarkers();
@@ -2959,6 +2961,35 @@ FileSharing::UploadFileName QXmppFileSharingManager::uploadFileName() const
 void QXmppFileSharingManager::setUploadFileName(FileSharing::UploadFileName uploadFileName)
 {
     d->uploadFileName = uploadFileName;
+}
+
+/*!
+    Returns whether thumbnails are added to the \c aesgcm:// URLs of files sent to recipients of
+    an encryption protecting only the body (e.g. OMEMO 0) via \xep{0454}{OMEMO Media Sharing}.
+
+    \since QXmpp 1.18
+*/
+bool QXmppFileSharingManager::omemoMediaSharingThumbnailsEnabled() const
+{
+    return d->omemoMediaSharingThumbnailsEnabled;
+}
+
+/*!
+    Sets whether thumbnails are added to the \c aesgcm:// URLs of files sent to recipients of an
+    encryption protecting only the body (e.g. OMEMO 0) to \a enabled, by default \c false.
+
+    Those recipients do not receive the elements of shared files (\xep{0447}{Stateless file
+    sharing}), only a body with the URL of a file (\xep{0454}{OMEMO Media Sharing}), see
+    \l {Encryptions protecting only the body}. The XEP allows a JPEG thumbnail as data URI in the
+    line after the URL. However, many clients do not parse such a body: Dino and Gajim show it as
+    text including the key, Conversations can not download files that are not downloaded
+    automatically. Only small JPEG thumbnails (up to 8 KiB) are sent.
+
+    \since QXmpp 1.18
+*/
+void QXmppFileSharingManager::setOmemoMediaSharingThumbnailsEnabled(bool enabled)
+{
+    d->omemoMediaSharingThumbnailsEnabled = enabled;
 }
 
 /*!

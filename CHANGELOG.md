@@ -142,7 +142,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - FileSharingManager: Messages with unencrypted files are not sent end-to-end encrypted anymore (@lnj, !873)
  - EncryptedFileSharingProvider: Fix crashes with received files with too short keys or IVs or without sources (@lnj, !873)
  - FileMetadata: Fix parsing invalid sizes and, on platforms with 32-bit `long`, sizes of 4 GiB or more (@lnj, !873)
- - Implement XEP-0454: OMEMO Media Sharing: `QXmppFileSharingManager` replaces the fallback body of messages with files encrypted with AES-256-GCM (shared files or attached sources) by an `aesgcm://` URL and a JPEG thumbnail for recipients of OMEMO 0, `sendFiles()` sends texts and several files in separate messages to them; `QXmpp::FileSharing::receivedFiles()` returns the file of such bodies of received OMEMO 0 messages, `QXmppFileShare::thumbnailData()` the thumbnail of it (@lnj, !873)
+ - Implement XEP-0454: OMEMO Media Sharing: `QXmppFileSharingManager` replaces the fallback body of messages with files encrypted with AES-256-GCM (shared files or attached sources) by an `aesgcm://` URL for recipients of OMEMO 0 (a JPEG thumbnail is added if enabled via `setOmemoMediaSharingThumbnailsEnabled()`), `sendFiles()` sends texts and several files in separate messages to them; `QXmpp::FileSharing::receivedFiles()` returns the file of such bodies of received OMEMO 0 messages, `QXmppFileShare::thumbnailData()` the thumbnail of it (@lnj, !873)
 
 Breaking changes:
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)
