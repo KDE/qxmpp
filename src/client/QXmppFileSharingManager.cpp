@@ -2018,11 +2018,16 @@ public:
 
     \section1 Interrupted transfers
 
-    Transfers via HTTP fail with QXmpp::FileSharing::TransferError::Type::ConnectionFailed if no
-    data is transferred for 20 seconds, unless a transfer timeout is set on the
-    QNetworkAccessManager (QNetworkAccessManager::setTransferTimeout()). They also fail as soon as
-    the network changes or is lost, if a QNetworkInformation backend has been loaded, e.g. by
-    QXmppNetworkMonitor. Applications can then start them again.
+    Transfers via HTTP are interrupted if no data is transferred for 20 seconds, unless a transfer
+    timeout is set on the QNetworkAccessManager (QNetworkAccessManager::setTransferTimeout()). They
+    are also interrupted as soon as the network changes or is lost, if a QNetworkInformation
+    backend has been loaded, e.g. by QXmppNetworkMonitor.
+
+    Interrupted downloads are continued where they stopped (via HTTP range requests if the server
+    supports them), once the network is available again. They fail with
+    QXmpp::FileSharing::TransferError::Type::ConnectionFailed after several attempts without
+    receiving any data, or if the network is not available within a minute. Interrupted uploads fail
+    with that error right away. Applications can then start them again.
 
     \section1 Receiving files
 

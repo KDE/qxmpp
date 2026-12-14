@@ -64,6 +64,8 @@
 #include <QNetworkReply>
 #include <QObject>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTimer>
@@ -1420,14 +1422,128 @@ void tst_QXmppStreamInitiationIq::streamInitiationResult()
 namespace HttpFileSharingProvider {
 
 using namespace QXmpp;
+using namespace QXmpp::Private;
 
 class tst_QXmppHttpFileSharingProvider : public QObject
 {
     Q_OBJECT
 private:
+    Q_SLOT void init();
     Q_SLOT void downloadUnsupportedScheme_data();
     Q_SLOT void downloadUnsupportedScheme();
+    Q_SLOT void downloadContinued();
+    Q_SLOT void downloadContinuedWithoutRanges();
+    Q_SLOT void downloadContinuedFileChanged();
+    Q_SLOT void downloadRetryLimit();
+    Q_SLOT void downloadCancelledWhileWaiting();
 };
+
+// HTTP server serving a file, which can close connections before sending the whole file.
+class TestHttpServer : public QObject
+{
+public:
+    TestHttpServer()
+    {
+        server.listen(QHostAddress::LocalHost);
+        connect(&server, &QTcpServer::newConnection, this, [this] {
+            while (auto *socket = server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::readyRead, this, [this, socket] { handle(socket); });
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            }
+        });
+    }
+
+    QUrl url() const { return QUrl(u"http://127.0.0.1:%1/file"_s.arg(server.serverPort())); }
+
+    QByteArray data;
+    QByteArray etag = "\"v1\"";
+    // the file is changed after the first request if set
+    QByteArray changedEtag;
+    bool rangesSupported = true;
+    // bytes of the body sent for each request before closing the connection, all if missing
+    QList<qsizetype> dropAfter;
+    // headers of the received requests
+    QList<QByteArray> requests;
+
+private:
+    void handle(QTcpSocket *socket)
+    {
+        auto &buffer = buffers[socket];
+        buffer += socket->readAll();
+        const auto end = buffer.indexOf("\r\n\r\n");
+        if (end < 0) {
+            return;
+        }
+        const auto head = buffer.first(end);
+        buffers.remove(socket);
+        const auto index = requests.size();
+        requests.append(head);
+        if (index > 0 && !changedEtag.isEmpty()) {
+            etag = changedEtag;
+        }
+
+        qsizetype start = 0;
+        const auto lines = head.split('\n');
+        QByteArray range;
+        QByteArray ifRange;
+        for (const auto &line : lines) {
+            const auto trimmed = line.trimmed();
+            if (trimmed.toLower().startsWith("range: bytes=")) {
+                range = trimmed.mid(13);
+            } else if (trimmed.toLower().startsWith("if-range: ")) {
+                ifRange = trimmed.mid(10);
+            }
+        }
+        const bool partial = rangesSupported && !range.isEmpty() && (ifRange.isEmpty() || ifRange == etag);
+        if (partial) {
+            start = range.left(range.indexOf('-')).toLongLong();
+        }
+        const auto body = data.mid(start);
+        QByteArray response = partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n";
+        if (partial) {
+            response += "Content-Range: bytes " + QByteArray::number(start) + '-' + QByteArray::number(data.size() - 1) + '/' + QByteArray::number(data.size()) + "\r\n";
+        }
+        response += "Content-Length: " + QByteArray::number(body.size()) + "\r\nETag: " + etag + "\r\nConnection: close\r\n\r\n";
+        const auto sent = index < dropAfter.size() ? std::min(dropAfter.at(index), body.size()) : body.size();
+        response += body.first(sent);
+        socket->write(response);
+        socket->disconnectFromHost();
+    }
+
+    QTcpServer server;
+    QHash<QTcpSocket *, QByteArray> buffers;
+};
+
+// Downloads the file of the server, returns the result and the data.
+static std::pair<QXmppFileSharingProvider::DownloadResult, QByteArray> download(TestHttpServer &server, std::function<void(QXmppFileSharingProvider::Download &)> whileDownloading = {})
+{
+    QNetworkAccessManager netManager;
+    QXmppHttpFileSharingProvider provider(nullptr, &netManager);
+    QByteArray data;
+    auto *output = new QBuffer(&data);
+    output->open(QIODevice::WriteOnly);
+    std::optional<QXmppFileSharingProvider::DownloadResult> result;
+    auto download = provider.downloadFile(QXmppHttpFileSource(server.url()), std::unique_ptr<QIODevice>(output), [](quint64, quint64) {}, [&](QXmppFileSharingProvider::DownloadResult r) { result = std::move(r); });
+    if (whileDownloading) {
+        whileDownloading(*download);
+    }
+    [&] { QTRY_VERIFY_WITH_TIMEOUT(result.has_value(), 10000); }();
+    return { result.value_or(QXmppError { u"No result"_s, {} }), data };
+}
+
+static QByteArray testData()
+{
+    QByteArray data;
+    for (int i = 0; i < 20000; i++) {
+        data += char('a' + i % 26);
+    }
+    return data;
+}
+
+void tst_QXmppHttpFileSharingProvider::init()
+{
+    setHttpRetryDelay(std::chrono::milliseconds(10));
+}
 
 void tst_QXmppHttpFileSharingProvider::downloadUnsupportedScheme_data()
 {
@@ -1474,6 +1590,73 @@ void tst_QXmppHttpFileSharingProvider::downloadUnsupportedScheme()
     QTRY_VERIFY(result.has_value());
     QVERIFY(std::holds_alternative<QXmppError>(*result));
     QVERIFY(std::get<QXmppError>(*result).description.contains(u"Unsupported URL scheme"));
+}
+
+void tst_QXmppHttpFileSharingProvider::downloadContinued()
+{
+    TestHttpServer server;
+    server.data = testData();
+    server.dropAfter = { 1000, 0, 5000 };
+    auto [result, data] = download(server);
+    QVERIFY(std::holds_alternative<Success>(result));
+    QCOMPARE(data, server.data);
+    QCOMPARE(server.requests.size(), 4);
+    QVERIFY(!server.requests.at(0).contains("Range"));
+    QVERIFY(server.requests.at(1).contains("Range: bytes=1000-"));
+    QVERIFY(server.requests.at(1).contains("If-Range: \"v1\""));
+    QVERIFY(server.requests.at(2).contains("Range: bytes=1000-"));
+    QVERIFY(server.requests.at(3).contains("Range: bytes=6000-"));
+}
+
+void tst_QXmppHttpFileSharingProvider::downloadContinuedWithoutRanges()
+{
+    TestHttpServer server;
+    server.data = testData();
+    server.rangesSupported = false;
+    server.dropAfter = { 1000 };
+    auto [result, data] = download(server);
+    QVERIFY(std::holds_alternative<Success>(result));
+    QCOMPARE(data, server.data);
+    QCOMPARE(server.requests.size(), 2);
+}
+
+void tst_QXmppHttpFileSharingProvider::downloadContinuedFileChanged()
+{
+    TestHttpServer server;
+    server.data = testData();
+    server.dropAfter = { 1000 };
+    server.changedEtag = "\"v2\"";
+    auto [result, data] = download(server);
+    QVERIFY(std::holds_alternative<QXmppError>(result));
+    QVERIFY(std::get<QXmppError>(result).description.contains(u"changed"));
+    QCOMPARE(data, server.data.first(1000));
+}
+
+void tst_QXmppHttpFileSharingProvider::downloadRetryLimit()
+{
+    TestHttpServer server;
+    server.data = testData();
+    server.dropAfter = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    auto [result, data] = download(server);
+    QVERIFY(std::holds_alternative<QXmppError>(result));
+    QCOMPARE(std::get<QXmppError>(result).value<QNetworkReply::NetworkError>(), QNetworkReply::RemoteHostClosedError);
+    // the first attempt and five further ones
+    QCOMPARE(server.requests.size(), 6);
+}
+
+void tst_QXmppHttpFileSharingProvider::downloadCancelledWhileWaiting()
+{
+    setHttpRetryDelay(std::chrono::seconds(60));
+    TestHttpServer server;
+    server.data = testData();
+    server.dropAfter = { 1000 };
+    auto [result, data] = download(server, [&](auto &download) {
+        QTRY_COMPARE(server.requests.size(), 1);
+        QTest::qWait(100);
+        download.cancel();
+    });
+    QVERIFY(std::holds_alternative<Cancelled>(result));
+    QCOMPARE(server.requests.size(), 1);
 }
 
 }  // namespace HttpFileSharingProvider
