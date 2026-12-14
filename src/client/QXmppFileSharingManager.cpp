@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <any>
+#include <array>
 #include <chrono>
 #include <functional>
 #include <unordered_map>
@@ -1186,36 +1187,83 @@ void FileSharing::Uploaded::addThumbnail(const QByteArray &data, const QMimeType
     fileShare.setMetadata(metadata);
 }
 
+// Whether the system handles files with the extension itself when they are opened, e.g. by following
+// a link or running commands, like the extensions browsers rename downloads with (e.g. Chromium).
+static bool isShellIntegrated(const QString &fileName)
+{
+    static constexpr std::array extensions = {
+        // Windows
+        u"lnk", u"local", u"url", u"scf", u"library-ms", u"search-ms", u"searchconnector-ms",
+        u"settingcontent-ms", u"appref-ms",
+        // Linux
+        u"desktop",
+        // macOS
+        u"fileloc", u"webloc", u"inetloc", u"terminal"
+    };
+    // configure the directory on Windows
+    static constexpr std::array names = { u"desktop.ini", u"autorun.inf" };
+
+    const auto extension = QFileInfo(fileName).suffix();
+    // a CLSID makes the Windows Explorer handle the file as that object
+    if (extension.startsWith(u'{') && extension.endsWith(u'}')) {
+        return true;
+    }
+    auto equals = [](const QString &string) {
+        return [&](QStringView value) { return string.compare(value, Qt::CaseInsensitive) == 0; };
+    };
+    return std::ranges::any_of(extensions, equals(extension)) || std::ranges::any_of(names, equals(fileName));
+}
+
+// Characters not allowed in file names on Windows, macOS or Android (FAT, exFAT), or confusing
+// (e.g. direction overrides and line breaks).
+static bool isAllowedInFileName(char32_t c)
+{
+    switch (QChar::category(c)) {
+    case QChar::Other_Control:
+    case QChar::Other_Format:
+    case QChar::Other_Surrogate:
+    case QChar::Separator_Line:
+    case QChar::Separator_Paragraph:
+        return false;
+    default:
+        return c >= 0x80 || !QStringView(u"<>:\"/\\|?*").contains(QChar(c));
+    }
+}
+
+// Windows ignores dots and spaces at the end of names.
+static void chopDotsAndSpaces(QString &name)
+{
+    while (name.endsWith(u'.') || name.endsWith(u' ')) {
+        name.chop(1);
+    }
+}
+
 // Creates a name for a downloaded file. The name in the metadata is set by the sender, so it must
-// not contain a path, hide the file or pretend to have another extension.
+// not contain a path, hide the file, pretend to have another extension or be handled by the system
+// specially, on any platform.
 static QString createFileName(const QXmppFileMetadata &metadata)
 {
-    // Most file systems allow 255 bytes, a number may be added.
+    // Most file systems allow 255 bytes, a number and ".download" may be added.
     constexpr qsizetype MaxFileNameSize = 200;
 
     QString name;
     const auto originalName = metadata.filename().value_or(QString());
-    for (const auto c : originalName) {
+    for (qsizetype i = 0; i < originalName.size(); i++) {
+        char32_t c = originalName.at(i).unicode();
+        if (QChar::isHighSurrogate(c) && i + 1 < originalName.size() && originalName.at(i + 1).isLowSurrogate()) {
+            c = QChar::surrogateToUcs4(originalName.at(i), originalName.at(i + 1));
+            i++;
+        }
         if (c == u'/' || c == u'\\') {
             name.clear();
-        } else if (c.category() != QChar::Other_Control && c.category() != QChar::Other_Format && !QStringView(u"<>:\"|?*").contains(c)) {
-            name.append(c);
+        } else if (isAllowedInFileName(c)) {
+            name.append(QString::fromUcs4(&c, 1));
         }
     }
     while (name.startsWith(u'.') || name.startsWith(u' ')) {
         name.removeFirst();
     }
-    // not supported by Windows
-    while (name.endsWith(u'.') || name.endsWith(u' ')) {
-        name.chop(1);
-    }
-    static const QRegularExpression reservedName(u"^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\\.|$)"_s, QRegularExpression::CaseInsensitiveOption);
-    if (reservedName.match(name).hasMatch()) {
-        name.prepend(u'_');
-    }
-    if (name.isEmpty()) {
-        name = u"file"_s;
-    }
+    chopDotsAndSpaces(name);
 
     // The application opening the file is usually chosen by the extension.
     QString extension;
@@ -1243,7 +1291,23 @@ static QString createFileName(const QXmppFileMetadata &metadata)
         // whole code points
         name.chop(name.size() > 1 && name.back().isLowSurrogate() ? 2 : 1);
     }
-    return name + extension;
+    chopDotsAndSpaces(name);
+
+    // device names on Windows, also with an extension
+    static const QRegularExpression reservedName(u"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\\$|conout\\$) *(\\.|$)"_s,
+                                                 QRegularExpression::CaseInsensitiveOption);
+    if (reservedName.match(name).hasMatch()) {
+        name.prepend(u'_');
+    }
+    if (name.isEmpty()) {
+        name = u"file"_s;
+    }
+
+    QString fileName = name + extension;
+    if (isShellIntegrated(fileName)) {
+        fileName += u".download"_s;
+    }
+    return fileName;
 }
 
 // Moves a file to a name not used yet in the directory. Returns the path.

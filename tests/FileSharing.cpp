@@ -2742,6 +2742,20 @@ void tst_QXmppFileSharingManager::downloadFileName_data()
     QTest::newRow("reserved") << u"CON.txt"_s << QString() << u"_CON.txt"_s;
     QTest::newRow("long") << QString(300, u'\u00e4') + u".txt"_s << QString() << QString(98, u'\u00e4') + u".txt"_s;
     QTest::newRow("long-extension") << u"a."_s + QString(300, u'b') << QString() << u"a."_s + QString(198, u'b');
+    QTest::newRow("long-dots") << QString(150, u'a') + QString(100, u'.') + u"x"_s << QString() << QString(150, u'a') + u".x"_s;
+    QTest::newRow("line-separator") << u"a\u2028b\u2029c.txt"_s << QString() << u"abc.txt"_s;
+    QTest::newRow("lone-surrogate") << QString(QChar(0xd800)) + u"a"_s + QChar(0xdc00) + u".txt"_s << QString() << u"a.txt"_s;
+    QTest::newRow("emoji") << u"\U0001F600.txt"_s << QString() << u"\U0001F600.txt"_s;
+    QTest::newRow("reserved-superscript") << u"COM\u00b9.txt"_s << QString() << u"_COM\u00b9.txt"_s;
+    QTest::newRow("reserved-space") << u"nul .txt"_s << QString() << u"_nul.txt"_s;
+    QTest::newRow("reserved-console") << u"CONIN$"_s << QString() << u"_CONIN$"_s;
+    QTest::newRow("not-reserved") << u"console.txt"_s << QString() << u"console.txt"_s;
+    QTest::newRow("shortcut") << u"photo.LNK"_s << QString() << u"photo.LNK.download"_s;
+    QTest::newRow("shortcut-type") << u"photo"_s << u"application/x-ms-shortcut"_s << u"photo.lnk.download"_s;
+    QTest::newRow("desktop-entry") << u"a.desktop"_s << QString() << u"a.desktop.download"_s;
+    QTest::newRow("clsid") << u"a.{645FF040-5081-101B-9F08-00AA002F954E}"_s << QString() << u"a.{645FF040-5081-101B-9F08-00AA002F954E}.download"_s;
+    QTest::newRow("desktop-ini") << u"Desktop.ini"_s << QString() << u"Desktop.ini.download"_s;
+    QTest::newRow("trailing-dots") << u"a.txt. . "_s << QString() << u"a.txt"_s;
 }
 
 void tst_QXmppFileSharingManager::downloadFileName()
@@ -2752,8 +2766,13 @@ void tst_QXmppFileSharingManager::downloadFileName()
 
     auto fileShare = downloadableFile(name);
     if (!mimeType.isEmpty()) {
+        const auto type = QMimeDatabase().mimeTypeForName(mimeType);
+        if (!type.isValid()) {
+            // e.g. the database built into Qt on Windows, no extension is added then
+            QSKIP("The MIME type is unknown on this platform");
+        }
         auto metadata = fileShare.metadata();
-        metadata.setMediaType(QMimeDatabase().mimeTypeForName(mimeType));
+        metadata.setMediaType(type);
         fileShare.setMetadata(metadata);
     }
     QTemporaryDir directory;
