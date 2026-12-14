@@ -77,11 +77,11 @@ auto QXmppHttpFileSharingProvider::downloadFile(const std::any &source,
         }
         void finish(DownloadResult &&result)
         {
+            finished = true;
             if (output && output->isOpen()) {
                 output->close();
             }
             reportFinished(std::move(result));
-            finished = true;
             if (reply) {
                 reply->deleteLater();
             }
@@ -155,7 +155,16 @@ auto QXmppHttpFileSharingProvider::downloadFile(const std::any &source,
                      [state](QNetworkReply::NetworkError) {
                          // Qt doc: the finished() signal will "probably" follow
                          // => we can't be sure that finished() is going to be called
-                         state->finish(state->error ? *state->error : QXmppError::fromNetworkReply(*state->reply));
+                         if (state->finished) {
+                             return;
+                         }
+                         if (state->error) {
+                             state->finish(std::move(*state->error));
+                         } else if (state->cancelled) {
+                             state->finish(Cancelled());
+                         } else {
+                             state->finish(QXmppError::fromNetworkReply(*state->reply));
+                         }
                      });
 
     return std::dynamic_pointer_cast<QXmppFileSharingProvider::Download>(state);

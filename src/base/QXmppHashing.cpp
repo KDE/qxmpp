@@ -20,6 +20,7 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QFile>
 #include <QFuture>
 #include <QIODevice>
 #include <QPromise>
@@ -253,6 +254,10 @@ QByteArray QXmpp::Private::Hasher::result()
 template<typename IsCancelled>
 static HashingResult::Result hashDevice(QIODevice &device, const std::vector<HashAlgorithm> &algorithms, IsCancelled isCancelled)
 {
+    // opened only now, so files waiting for a thread are not open
+    if (auto *file = dynamic_cast<QFile *>(&device); file && !file->isOpen() && !file->open(QIODevice::ReadOnly)) {
+        return QXmppError::fromFileDevice(*file);
+    }
     if (!device.isOpen() || !device.isReadable()) {
         return QXmppError { u"Input data is not opened for reading."_s, {} };
     }
