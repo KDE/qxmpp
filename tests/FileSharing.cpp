@@ -1678,6 +1678,7 @@ private:
     Q_SLOT void uploadFailure();
     Q_SLOT void uploadQueue();
     Q_SLOT void generateMetadataQueue();
+    Q_SLOT void fileChanged();
     Q_SLOT void statesBeforeResults();
     Q_SLOT void uploadErrorTypes_data();
     Q_SLOT void uploadErrorTypes();
@@ -2144,6 +2145,31 @@ void tst_QXmppFileSharingManager::generateMetadataQueue()
     takeMessage(*client);
     acknowledge(*client, 1);
     expectFutureVariant<Sent>(task);
+}
+
+void tst_QXmppFileSharingManager::fileChanged()
+{
+    QTemporaryDir directory;
+    const auto path = directory.filePath(u"file.txt"_s);
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("data");
+    file.close();
+
+    httpProvider->autoFinish = false;
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { path } });
+    auto task = sending.result();
+    QCOMPARE(httpProvider->pending.size(), size_t(1));
+
+    QVERIFY(file.open(QIODevice::Append));
+    file.write("more data");
+    file.close();
+    httpProvider->finish(0, std::any(HttpProvider::createSource(0)));
+
+    QTRY_VERIFY(task.isFinished());
+    const auto error = expectFutureVariant<QXmppError>(task);
+    QCOMPARE(unwrap(error.value<TransferError>()).type, TransferError::Type::FileError);
+    client->expectNoPacket();
 }
 
 void tst_QXmppFileSharingManager::statesBeforeResults()
