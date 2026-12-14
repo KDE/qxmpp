@@ -171,6 +171,13 @@ static std::optional<QXmppHash> hashToVerify(const QList<QXmppHash> &hashes)
     return {};
 }
 
+// Files encrypted without authentication can only be downloaded if their integrity can be verified.
+static bool needsHash(const std::any &source)
+{
+    const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&source);
+    return encryptedSource && encryptedSource->cipher() == Aes256CbcPkcs7;
+}
+
 // State of verifying a download, shared by the device writing it and the handler of its result.
 struct DownloadVerification {
     QByteArray expectedHash;
@@ -2004,7 +2011,9 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::share
     to its previous size if the download fails.
 
     The strong hash of the file is verified while downloading (QXmppFileDownload::HashVerified).
-    Unencrypted files larger than the size in the metadata are not downloaded completely.
+    Files encrypted with QXmpp::Aes256CbcPkcs7 are only downloaded with such a hash, since the
+    encryption does not authenticate the data. Unencrypted files larger than the size in the
+    metadata are not downloaded completely.
 
     Returns an object that allows to track the progress of the download.
 */
@@ -2064,9 +2073,14 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
     };
 
     bool hasProvider = false;
+    bool hashMissing = false;
     fileShare.visitSources([&](const std::any &source) {
         auto provider = providerForSource(source);
         if (!provider) {
+            return false;
+        }
+        if (needsHash(source) && !verification->digest) {
+            hashMissing = true;
             return false;
         }
         // The size of encrypted files may differ, e.g. by a padding.
@@ -2081,7 +2095,8 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
         return true;
     });
     if (!hasProvider) {
-        download->reportFinished(transferError(u"The file has no source that can be downloaded"_s, FileSharing::TransferError::Type::NoSupportedSource));
+        download->reportFinished(hashMissing ? transferError(u"The file is encrypted without authentication and has no strong hash to verify it"_s, FileSharing::TransferError::Type::IntegrityError)
+                                             : transferError(u"The file has no source that can be downloaded"_s, FileSharing::TransferError::Type::NoSupportedSource));
     }
 
     return download;

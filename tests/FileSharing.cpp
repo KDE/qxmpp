@@ -1674,6 +1674,7 @@ private:
     Q_SLOT void downloadVerifyHash();
     Q_SLOT void downloadRestoreFile();
     Q_SLOT void downloadSizeExceeded();
+    Q_SLOT void downloadCbcWithoutHash();
     Q_SLOT void download();
     Q_SLOT void downloadFileName_data();
     Q_SLOT void downloadFileName();
@@ -2590,6 +2591,32 @@ void tst_QXmppFileSharingManager::downloadSizeExceeded()
     const auto error = std::get<QXmppError>(download->result());
     QCOMPARE(error.description, u"The file is larger than its specified size."_s);
     QCOMPARE(error.value<TransferError>()->type, TransferError::Type::IntegrityError);
+}
+
+// AES-CBC does not authenticate the data, so a hash is required.
+void tst_QXmppFileSharingManager::downloadCbcWithoutHash()
+{
+    auto encryptedProvider = std::make_shared<EncryptedProvider>();
+    manager->registerProvider(encryptedProvider);
+    auto source = EncryptedProvider::createSource(0);
+    source.setCipher(Aes256CbcPkcs7);
+    source.setIv(QByteArray(16, 'i'));
+    TestFileShare fileShare;
+    fileShare.addSource(std::any(source));
+
+    auto output = std::make_unique<QBuffer>();
+    QVERIFY(output->open(QIODevice::WriteOnly));
+    auto download = manager->downloadFile(fileShare, std::move(output));
+    QVERIFY(download->isFinished());
+    QCOMPARE(std::get<QXmppError>(download->result()).value<TransferError>()->type, TransferError::Type::IntegrityError);
+    QVERIFY(encryptedProvider->downloads.empty());
+
+    // with a hash
+    auto output2 = std::make_unique<QBuffer>();
+    QVERIFY(output2->open(QIODevice::WriteOnly));
+    auto download2 = manager->downloadFile(withHashes(fileShare, { sha256Hash("data"_ba) }), std::move(output2));
+    QVERIFY(!download2->isFinished());
+    QCOMPARE(encryptedProvider->downloads.size(), 1);
 }
 
 void tst_QXmppFileSharingManager::download()
