@@ -368,6 +368,9 @@ public:
     QString filePath;
     // the name of the file in the URL, see QXmppFileSharingManager::setUploadFileName()
     QString uploadFileName;
+    // the file before uploading it, to detect changes while uploading it
+    qint64 fileSize = 0;
+    QDateTime fileModified;
 
     void setGeneratedMetadata(const FileSharing::MetadataRequest &request);
 };
@@ -2006,7 +2009,9 @@ public:
     Handlers of the hook QXmpp::FileSharing::GenerateMetadata add e.g. thumbnails to the files.
 
     At most three files are uploaded and the metadata of at most two files is generated at the same
-    time, the other files wait.
+    time, the other files wait. A file that is changed while uploading it fails with
+    QXmpp::FileSharing::TransferError::Type::FileError, since it would not match its size and
+    hashes.
 
     The registered providers and the QXmppHttpUploadManager they use must not be removed or
     destroyed while files are transferred, the transfers would not finish then.
@@ -2238,6 +2243,8 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::share
     upload->d->uploadFileName = createUploadFileName(metadata, d->uploadFileName);
     upload->d->metadata = std::move(metadata);
     upload->d->filePath = fileInfo.absoluteFilePath();
+    upload->d->fileSize = fileInfo.size();
+    upload->d->fileModified = fileInfo.lastModified();
 
     if (!fileInfo.exists()) {
         upload->d->error = QXmppError { u"The file does not exist"_s, QFileDevice::OpenError };
@@ -2262,8 +2269,14 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::startUpload(std::share
     // nothing waits for the result anymore
     connect(this, &QObject::destroyed, upload.get(), [upload = upload.get()] { upload->d->hashesFuture.cancel(); });
 
+    // Both reads are complete, a file changed in the meantime would not match its hashes or size.
     auto finishSuccessfully = [](QXmppFileUpload &upload) {
-        upload.d->success = true;
+        const QFileInfo fileInfo(upload.d->filePath);
+        if (fileInfo.size() != upload.d->fileSize || fileInfo.lastModified() != upload.d->fileModified) {
+            upload.d->error = QXmppError { u"The file has been changed while uploading it"_s, QFileDevice::ReadError };
+        } else {
+            upload.d->success = true;
+        }
         upload.reportFinished();
     };
 
