@@ -1670,6 +1670,8 @@ private:
     Q_SLOT void uploadErrorTypes();
     Q_SLOT void missingProvider();
     Q_SLOT void attachSources();
+    Q_SLOT void attachSourcesGroupChat();
+    Q_SLOT void attachSourcesGroupChatWithoutStanzaId();
     Q_SLOT void fallbacksDisabled();
     Q_SLOT void attachSourcesShortUpload();
     Q_SLOT void attachSourcesSlowConnection();
@@ -1680,6 +1682,7 @@ private:
     Q_SLOT void attachSourcesCancel();
     Q_SLOT void attachFiles();
     Q_SLOT void attachFilesInvalid();
+    Q_SLOT void attachFilesGroupChat();
     Q_SLOT void upload();
     Q_SLOT void uploadCancel();
     Q_SLOT void uploadFileName();
@@ -2176,6 +2179,87 @@ void tst_QXmppFileSharingManager::attachSources()
     QCOMPARE(sending.state().value(), Sending::State::Sent);
 }
 
+static constexpr QStringView ROOM_JID = u"room@muc.example.org";
+
+// Confirms the delivery of groupchat messages like a MUC room assigning a stanza ID.
+static void confirmGroupChatMessages(TestClient &client, QObject &owner, QStringList &stanzaIds)
+{
+    client.hooks(&owner).add<Messages::ConfirmDelivery>([&stanzaIds](const Messages::OutgoingMessage &message, std::optional<Result<Messages::Confirmation>> &confirmation) {
+        if (message.message().type() == QXmppMessage::GroupChat) {
+            const auto stanzaId = u"room-id-%1"_s.arg(stanzaIds.size());
+            stanzaIds << stanzaId;
+            confirmation = Messages::Confirmation { QXmppStanzaId { stanzaId, ROOM_JID.toString() } };
+        }
+    });
+}
+
+void tst_QXmppFileSharingManager::attachSourcesGroupChat()
+{
+    QObject owner;
+    QStringList stanzaIds;
+    confirmGroupChatMessages(*client, owner, stanzaIds);
+
+    httpProvider->autoFinish = false;
+    QXmppMessage message({}, ROOM_JID.toString(), u"Holidays"_s);
+    message.setType(QXmppMessage::GroupChat);
+    message.setId(u"message-id"_s);
+    auto sending = manager->sendFiles(std::move(message), { FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
+    auto task = sending.result();
+
+    httpProvider->reportSlowProgress();
+    QTRY_VERIFY(client->hasPacket());
+    auto main = takeMessage(*client);
+    QCOMPARE(main.type(), QXmppMessage::GroupChat);
+    acknowledge(*client, 1);
+    QCOMPARE(stanzaIds, QStringList { u"room-id-0"_s });
+
+    // XEP-0367: the stanza ID assigned by the room is referenced, not the ID of the stanza
+    httpProvider->finish(0, std::any(HttpProvider::createSource(0)));
+    auto attachment = takeMessage(*client);
+    QCOMPARE(attachment.type(), QXmppMessage::GroupChat);
+    QCOMPARE(attachment.attachId(), u"room-id-0"_s);
+    QCOMPARE(attachment.fileSourcesAttachments().constFirst().id(), main.sharedFiles().constFirst().id());
+    acknowledge(*client, 2);
+
+    QVERIFY(task.isFinished());
+    expectFutureVariant<Sent>(task);
+}
+
+void tst_QXmppFileSharingManager::attachSourcesGroupChatWithoutStanzaId()
+{
+    // the files are contained in the message, only the fallbacks can not be attached
+    QXmppMessage message({}, ROOM_JID.toString(), u"Holidays"_s);
+    message.setType(QXmppMessage::GroupChat);
+    auto sending = manager->sendFiles(std::move(message), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } });
+    auto task = sending.result();
+    QTRY_VERIFY(client->hasPacket());
+    auto main = takeMessage(*client);
+    QCOMPARE(main.sharedFiles().size(), 2);
+    QCOMPARE(main.sharedFiles().constFirst().httpSources().size(), 1);
+    acknowledge(*client, 1);
+    client->expectNoPacket();
+    QVERIFY(task.isFinished());
+    expectFutureVariant<Sent>(task);
+    QCOMPARE(sending.files().at(0).state().value(), SendingFile::State::Sent);
+    QCOMPARE(sending.files().at(1).state().value(), SendingFile::State::Sent);
+
+    // the sources of files uploaded afterwards can not be attached
+    httpProvider->autoFinish = false;
+    QXmppMessage message2({}, ROOM_JID.toString());
+    message2.setType(QXmppMessage::GroupChat);
+    auto sending2 = manager->sendFiles(std::move(message2), { FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
+    auto task2 = sending2.result();
+    httpProvider->reportSlowProgress();
+    QTRY_VERIFY(client->hasPacket());
+    takeMessage(*client);
+    acknowledge(*client, 2);
+    httpProvider->finish(2, std::any(HttpProvider::createSource(2)));
+    client->expectNoPacket();
+    QVERIFY(task2.isFinished());
+    expectFutureVariant<PartiallySent>(task2);
+    QCOMPARE(sending2.files().at(0).state().value(), SendingFile::State::Failed);
+}
+
 void tst_QXmppFileSharingManager::fallbacksDisabled()
 {
     QVERIFY(manager->fallbacksEnabled());
@@ -2462,6 +2546,27 @@ void tst_QXmppFileSharingManager::attachFilesInvalid()
 
     QVERIFY(httpProvider->pending.empty());
     client->expectNoPacket();
+}
+
+void tst_QXmppFileSharingManager::attachFilesGroupChat()
+{
+    QXmppMessage message({}, ROOM_JID.toString(), u"Holidays"_s);
+    message.setType(QXmppMessage::GroupChat);
+    message.setId(u"message-id"_s);
+    auto uploaded = uploadedFile({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/earlier"_s)) });
+
+    // the stanza ID assigned by the room is needed
+    auto task = manager->attachFiles(message, { FileToSend { uploaded } }).result();
+    expectFutureVariant<QXmppError>(task);
+    client->expectNoPacket();
+
+    message.setStanzaIds({ QXmppStanzaId { u"other-id"_s, u"me@example.org"_s }, QXmppStanzaId { u"room-id"_s, ROOM_JID.toString() } });
+    auto task2 = manager->attachFiles(message, { FileToSend { uploaded } }).result();
+    auto attachment = takeMessage(*client);
+    QCOMPARE(attachment.type(), QXmppMessage::GroupChat);
+    QCOMPARE(attachment.attachId(), u"room-id"_s);
+    acknowledge(*client, 1);
+    expectFutureVariant<Sent>(task2);
 }
 
 class TestFileShare : public QXmppFileShare
