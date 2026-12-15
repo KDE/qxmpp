@@ -2018,9 +2018,11 @@ public:
 
     \section1 Interrupted transfers
 
-    Transfers via HTTP are interrupted if no data is transferred for 20 seconds, unless a transfer
-    timeout is set on the QNetworkAccessManager (QNetworkAccessManager::setTransferTimeout()). They
-    are also interrupted as soon as the network changes or is lost, if a QNetworkInformation
+    Downloads via HTTP are interrupted if no data is received for 20 seconds, uploads if no data is
+    sent for 5 minutes, unless a transfer timeout is set on the QNetworkAccessManager
+    (QNetworkAccessManager::setTransferTimeout()). The progress of uploads is only reported once the
+    data is written into the send buffer of the socket, which can take long on slow connections.
+    Transfers are also interrupted as soon as the network changes or is lost, if a QNetworkInformation
     backend has been loaded, e.g. by QXmppNetworkMonitor.
 
     Interrupted downloads are continued where they stopped (via HTTP range requests if the server
