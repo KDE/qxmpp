@@ -126,7 +126,7 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
     void start()
     {
         QNetworkRequest request(url);
-        setHttpTransferTimeout(*netManager, request);
+        setHttpTransferTimeout(*netManager, request, HttpDownloadTimeout);
         if (written > 0) {
             request.setRawHeader("Range", "bytes=" + QByteArray::number(written) + '-');
             if (!validator.isEmpty()) {

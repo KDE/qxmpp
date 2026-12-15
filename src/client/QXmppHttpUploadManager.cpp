@@ -514,7 +514,7 @@ std::shared_ptr<QXmppHttpUpload> QXmppHttpUploadManager::uploadFile(std::unique_
                 request.setRawHeader(itr.key().toUtf8(), itr.value().toUtf8());
             }
 
-            setHttpTransferTimeout(*d->netManager, request);
+            setHttpTransferTimeout(*d->netManager, request, HttpUploadTimeout);
             auto *reply = d->netManager->put(request, rawSourceDevice);
             abortOnNetworkChange(reply);
             rawSourceDevice->setParent(reply);

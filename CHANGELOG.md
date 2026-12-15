@@ -132,7 +132,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - FileSharingManager: Uploads of files changed while uploading them fail (@lnj, !875)
  - FileSharingManager: Upload at most three files and generate the metadata of at most two files at the same time; open files only when hashing or uploading them (@lnj, !875)
  - HttpFileSharingProvider: Report cancelled downloads as cancelled instead of failed (@lnj, !875)
- - HttpUploadManager, HttpFileSharingProvider: Abort transfers without progress for 20 seconds, unless the `QNetworkAccessManager` has a transfer timeout, and when the network changes or is lost (@lnj, !875)
+ - HttpUploadManager, HttpFileSharingProvider: Abort downloads without progress for 20 seconds and uploads without progress for 5 minutes, unless the `QNetworkAccessManager` has a transfer timeout, and when the network changes or is lost (@lnj, !875)
  - HttpFileSharingProvider: Continue interrupted downloads where they stopped, via range requests if supported by the server, also after the network has changed or was lost (@lnj, !875)
 
 Breaking changes:
