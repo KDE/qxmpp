@@ -33,19 +33,26 @@ QXMPP_PRIVATE_EXPORT void setHttpRetryDelay(std::chrono::milliseconds delay);
 
 // Transfers of files without any progress for this time are aborted, e.g. if the connection is
 // broken without being closed. They fail with an error, so they can be started again.
-constexpr std::chrono::milliseconds HttpTransferTimeout = std::chrono::seconds(20);
+//
+// Downloads receive data continuously on working connections. The progress of uploads is only
+// reported once the data is written into the socket's send buffer. Its size is adjusted by the
+// system and draining it can take long on slow connections. Uploads are therefore only aborted
+// after a long time. Broken connections are mostly detected earlier by network changes or by
+// losing the connection to the XMPP server.
+constexpr std::chrono::milliseconds HttpDownloadTimeout = std::chrono::seconds(20);
+constexpr std::chrono::milliseconds HttpUploadTimeout = std::chrono::minutes(5);
 
 // Sets the timeout of a transfer, unless the application has set one for all transfers of the
 // network access manager.
-inline void setHttpTransferTimeout(const QNetworkAccessManager &manager, QNetworkRequest &request)
+inline void setHttpTransferTimeout(const QNetworkAccessManager &manager, QNetworkRequest &request, std::chrono::milliseconds timeout)
 {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
     if (manager.transferTimeoutAsDuration() == std::chrono::milliseconds::zero()) {
-        request.setTransferTimeout(HttpTransferTimeout);
+        request.setTransferTimeout(timeout);
     }
 #else
     if (manager.transferTimeout() == 0) {
-        request.setTransferTimeout(int(HttpTransferTimeout.count()));
+        request.setTransferTimeout(int(timeout.count()));
     }
 #endif
 }

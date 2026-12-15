@@ -2386,13 +2386,13 @@ void tst_QXmppFileSharingManager::httpTransferTimeout()
 {
     QNetworkAccessManager netManager;
     QNetworkRequest request;
-    setHttpTransferTimeout(netManager, request);
-    QCOMPARE(request.transferTimeout(), int(HttpTransferTimeout.count()));
+    setHttpTransferTimeout(netManager, request, HttpDownloadTimeout);
+    QCOMPARE(request.transferTimeout(), int(HttpDownloadTimeout.count()));
 
     // the timeout of the application is used
     netManager.setTransferTimeout(5000);
     QNetworkRequest request2;
-    setHttpTransferTimeout(netManager, request2);
+    setHttpTransferTimeout(netManager, request2, HttpDownloadTimeout);
     QCOMPARE(request2.transferTimeout(), 0);
 }
 
