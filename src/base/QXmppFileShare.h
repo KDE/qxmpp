@@ -26,7 +26,8 @@ class QXmppEncryptedFileSource;
 
 namespace QXmpp::Private {
 class XmlWriter;
-}
+struct FileSharingManagerImpl;
+}  // namespace QXmpp::Private
 
 class QXMPP_EXPORT QXmppFileSourcesAttachment
 {
@@ -91,6 +92,7 @@ public:
 protected:
     friend class QXmppFileSharingManager;
     friend class QXmppFileUpload;
+    friend struct QXmpp::Private::FileSharingManagerImpl;
 
     // Private, internally used API:
     void visitSources(std::function<bool(const std::any &)> &&visitor) const;

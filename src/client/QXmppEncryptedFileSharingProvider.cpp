@@ -88,7 +88,7 @@ auto QXmppEncryptedFileSharingProvider::downloadFile(const std::any &source,
 }
 
 auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> data,
-                                                   const QXmppFileMetadata &,
+                                                   const QXmppFileMetadata &originalMetadata,
                                                    std::function<void(quint64, quint64)> reportProgress,
                                                    std::function<void(UploadResult)> reportFinished)
     -> std::shared_ptr<Upload>
@@ -101,7 +101,8 @@ auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> da
     auto encryptedSize = encDevice->size();
 
     QXmppFileMetadata metadata;
-    metadata.setFilename(QXmppUtils::generateStanzaHash(10));
+    // chosen by QXmppFileSharingManager::setUploadFileName()
+    metadata.setFilename(originalMetadata.filename().value_or(QXmppUtils::generateStanzaHash(10)));
     metadata.setMediaType(QMimeDatabase().mimeTypeForName(u"application/octet-stream"_s));
     metadata.setSize(encryptedSize);
 

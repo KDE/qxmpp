@@ -1673,6 +1673,13 @@ using namespace std::chrono_literals;
 
 constexpr QStringView TestEncryption = u"urn:test:e2ee";
 static const auto RESOURCE_FILE = u":/test.svg"_s;
+
+// The files of a received message, as applications get them.
+static FileSharing::ReceivedFiles receivedFilesOf(const Messages::Context &context)
+{
+    const auto &metadata = context.e2eeMetadata();
+    return FileSharing::receivedFiles(context.message(), metadata && metadata->contentEncryption() == E2ee::ContentEncryption::BodyOnly);
+}
 constexpr quint64 RESOURCE_FILE_SIZE = 2280;
 
 // Uploads immediately or when the test finishes the upload.
@@ -1693,6 +1700,9 @@ public:
         std::function<void(quint64, quint64)> reportProgress;
         std::function<void(UploadResult)> reportFinished;
     };
+
+    // names of the uploaded files
+    std::vector<QString> uploadNames;
 
     class FakeDownload : public Download
     {
@@ -1737,8 +1747,9 @@ public:
         }
     }
 
-    auto uploadFile(std::unique_ptr<QIODevice> source, const QXmppFileMetadata &, std::function<void(quint64, quint64)> reportProgress, std::function<void(UploadResult)> reportFinished) -> std::shared_ptr<Upload> override
+    auto uploadFile(std::unique_ptr<QIODevice> source, const QXmppFileMetadata &metadata, std::function<void(quint64, quint64)> reportProgress, std::function<void(UploadResult)> reportFinished) -> std::shared_ptr<Upload> override
     {
+        uploadNames.push_back(metadata.filename().value_or(QString()));
         const auto index = pending.size();
         const auto size = quint64(source->readAll().size());
         if (autoFinish) {
@@ -1847,6 +1858,7 @@ private:
     Q_SLOT void sendEncrypted();
     Q_SLOT void sendUploaded();
     Q_SLOT void sendUploadedEncryptionMismatch();
+    Q_SLOT void uploadFileName();
     Q_SLOT void cancel();
     Q_SLOT void uploadFailure();
     Q_SLOT void uploadQueue();
@@ -1888,7 +1900,6 @@ private:
     Q_SLOT void thumbnails();
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
-    Q_SLOT void receiveUndecryptable();
     Q_SLOT void receiveOutOfBandDataBodyOnly();
     Q_SLOT void acceptedSources();
 
@@ -1920,8 +1931,7 @@ void tst_QXmppFileSharingManager::sendFile()
     acknowledge(*client, 1);
     QVERIFY(task.isFinished());
     auto sent = expectFutureVariant<Sent>(task);
-    QCOMPARE(sent.attachments.size(), 1);
-    QVERIFY(!sent.attachments.constFirst());
+    QCOMPARE(sending.files().at(0).state().value(), SendingFile::State::Sent);
     QCOMPARE(sending.state().value(), Sending::State::Sent);
     QCOMPARE(file.bytesTransferred().value(), RESOURCE_FILE_SIZE);
     QCOMPARE(file.bytesTotal().value(), RESOURCE_FILE_SIZE);
@@ -2001,7 +2011,7 @@ void tst_QXmppFileSharingManager::generateMetadataCancel()
         co_await promise.task();
         request.setLength(5);
     });
-    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, {}, mode);
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, mode);
     auto task = sending.result();
     QTest::qWait(100);
     QVERIFY(!task.isFinished());
@@ -2123,9 +2133,8 @@ void tst_QXmppFileSharingManager::sendFilesWithText()
     QVERIFY(task.isFinished());
     auto sent = expectFutureVariant<Sent>(task);
     QCOMPARE(unwrap(sent.message).message().id(), u"message-id"_s);
-    QCOMPARE(sent.attachments.size(), 2);
-    QVERIFY(std::holds_alternative<Messages::Sent>(unwrap(sent.attachments.at(0))));
-    QVERIFY(std::holds_alternative<Messages::Sent>(unwrap(sent.attachments.at(1))));
+    QCOMPARE(sending.files().at(0).state().value(), SendingFile::State::Sent);
+    QCOMPARE(sending.files().at(1).state().value(), SendingFile::State::Sent);
 }
 
 void tst_QXmppFileSharingManager::sendEncrypted()
@@ -2161,9 +2170,8 @@ void tst_QXmppFileSharingManager::sendEncrypted()
     QCOMPARE(encryptedProvider->pending.size(), 2);
 
     // encrypted files have no URL for clients without stateless file sharing
-    QCOMPARE(sent.attachments.size(), 2);
-    QVERIFY(!sent.attachments.at(0));
-    QVERIFY(!sent.attachments.at(1));
+    QCOMPARE(sending.files().at(0).state().value(), SendingFile::State::Sent);
+    QCOMPARE(sending.files().at(1).state().value(), SendingFile::State::Sent);
     QCOMPARE(encryptedMessages.size(), 1);
     const auto &message = encryptedMessages.constFirst();
     QVERIFY(message.body().isEmpty());
@@ -2187,23 +2195,60 @@ void tst_QXmppFileSharingManager::sendUploaded()
     expectFutureVariant<Sent>(task);
     QCOMPARE(message.body(), u"https://upload.example.org/earlier"_s);
     QCOMPARE(message.sharedFiles().constFirst().id(), u"uploaded-file"_s);
+    QVERIFY(!message.sharedFiles().constFirst().metadata().description());
+
+    // with a new description
+    auto sending2 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { file, u"Beach"_s } });
+    auto message2 = takeMessage(*client);
+    acknowledge(*client, 2);
+    auto task2 = sending2.result();
+    expectFutureVariant<Sent>(task2);
+    QCOMPARE(message2.sharedFiles().constFirst().metadata().description(), u"Beach"_s);
+}
+
+void tst_QXmppFileSharingManager::uploadFileName()
+{
+    using enum FileSharing::UploadFileName;
+    QCOMPARE(manager->uploadFileName(), RandomWithExtension);
+
+    auto upload = [&](FileSharing::UploadFileName uploadFileName) {
+        manager->setUploadFileName(uploadFileName);
+        auto task = manager->uploadFile(RESOURCE_FILE, FileSharing::Encryption::None).result();
+        [&] { QTRY_VERIFY(task.isFinished()); }();
+        // the name in the metadata of the message is not changed
+        [&] { QCOMPARE(expectFutureVariant<Uploaded>(task).fileShare.metadata().filename(), u"test.svg"_s); }();
+        return httpProvider->uploadNames.back();
+    };
+
+    const auto random = upload(Random);
+    QVERIFY(!random.isEmpty());
+    QVERIFY(!random.contains(u'.'));
+    const auto withExtension = upload(RandomWithExtension);
+    QVERIFY(withExtension.endsWith(u".svg"_s));
+    QVERIFY(withExtension != u"test.svg"_s);
+    QCOMPARE(upload(Original), u"test.svg"_s);
 }
 
 void tst_QXmppFileSharingManager::sendUploadedEncryptionMismatch()
 {
-    // the keys are not sent in the clear
+    // an encrypted file may be sent in an unencrypted message, the server would get it anyway if
+    // it was uploaded again
     auto encryptedFile = uploadedFile({}, { EncryptedProvider::createSource(0) });
-    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { encryptedFile }, FileToSend { RESOURCE_FILE } });
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { encryptedFile } });
     auto task = sending.result();
-    QVERIFY(task.isFinished());
-    QCOMPARE(expectFutureVariant<QXmppError>(task).value<QXmpp::SendError>(), QXmpp::SendError::EncryptionError);
-    QCOMPARE(sending.state().value(), Sending::State::Failed);
+    QTRY_VERIFY(client->hasPacket());
+    auto message = takeMessage(*client);
+    QCOMPARE(message.sharedFiles().constFirst().encryptedSources().size(), 1);
+    // no URL for clients without encryption for stateless file sharing
+    QVERIFY(message.body().isEmpty());
+    acknowledge(*client, 1);
+    expectFutureVariant<Sent>(task);
 
     // an unencrypted file is not sent in an encrypted message
     QXmppSendStanzaParams params;
     params.setForcedEncryption(TestEncryption.toString());
     auto unencryptedFile = uploadedFile({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/earlier"_s)) });
-    auto encryptedSending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { unencryptedFile } }, params);
+    auto encryptedSending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { unencryptedFile } }, SendMode::UploadFirst, params);
     auto encryptedTask = encryptedSending.result();
     QVERIFY(encryptedTask.isFinished());
     QCOMPARE(expectFutureVariant<QXmppError>(encryptedTask).value<QXmpp::SendError>(), QXmpp::SendError::EncryptionError);
@@ -2337,10 +2382,10 @@ void tst_QXmppFileSharingManager::fileChanged()
 
 void tst_QXmppFileSharingManager::statesBeforeResults()
 {
-    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Text"_s), { FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Text"_s), { FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
     bool messageHandled = false;
     bool resultHandled = false;
-    sending.messageResult().then(this, [&](auto &&) {
+    sending.sentMessage().then(this, [&](auto &&) {
         // the file is contained in the message, its fallback is sent afterwards
         QCOMPARE(sending.files().constFirst().state().value(), SendingFile::State::Uploaded);
         messageHandled = true;
@@ -2419,7 +2464,7 @@ void tst_QXmppFileSharingManager::missingProvider()
 {
     QXmppSendStanzaParams params;
     params.setForcedEncryption(TestEncryption.toString());
-    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, params);
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, SendMode::UploadFirst, params);
     auto task = sending.result();
     QVERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<QXmppError>(task).value<TransferError>()->type, TransferError::Type::NoUploadService);
@@ -2431,9 +2476,9 @@ void tst_QXmppFileSharingManager::attachSources()
     httpProvider->autoFinish = false;
     QXmppMessage message({}, u"alice@example.org"_s, u"Holidays"_s);
     message.setId(u"message-id"_s);
-    auto sending = manager->sendFiles(std::move(message), { FileToSend { RESOURCE_FILE, {}, u"file-a"_s }, FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
+    auto sending = manager->sendFiles(std::move(message), { FileToSend { RESOURCE_FILE, {}, u"file-a"_s }, FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
     auto task = sending.result();
-    auto messageTask = sending.messageResult();
+    auto messageTask = sending.sentMessage();
 
     // sent before the files have been uploaded
     httpProvider->reportSlowProgress();
@@ -2455,7 +2500,7 @@ void tst_QXmppFileSharingManager::attachSources()
     QVERIFY(!messageTask.isFinished());
     acknowledge(*client, 3);
     QVERIFY(messageTask.isFinished());
-    QCOMPARE(expectFutureVariant<Messages::Sent>(messageTask).message().id(), u"message-id"_s);
+    QCOMPARE(unwrap(messageTask.takeResult()).message().id(), u"message-id"_s);
     QVERIFY(!task.isFinished());
     QCOMPARE(sending.state().value(), Sending::State::Uploading);
     client->expectNoPacket();
@@ -2479,8 +2524,8 @@ void tst_QXmppFileSharingManager::attachSources()
     QVERIFY(task.isFinished());
     auto sent = expectFutureVariant<Sent>(task);
     QCOMPARE(unwrap(sent.message).message().id(), u"message-id"_s);
-    QVERIFY(std::holds_alternative<Messages::Sent>(unwrap(sent.attachments.at(0))));
-    QVERIFY(std::holds_alternative<Messages::Sent>(unwrap(sent.attachments.at(1))));
+    QCOMPARE(sending.files().at(0).state().value(), SendingFile::State::Sent);
+    QCOMPARE(sending.files().at(1).state().value(), SendingFile::State::Sent);
     QCOMPARE(sending.state().value(), Sending::State::Sent);
 }
 
@@ -2508,7 +2553,7 @@ void tst_QXmppFileSharingManager::attachSourcesGroupChat()
     QXmppMessage message({}, ROOM_JID.toString(), u"Holidays"_s);
     message.setType(QXmppMessage::GroupChat);
     message.setId(u"message-id"_s);
-    auto sending = manager->sendFiles(std::move(message), { FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
+    auto sending = manager->sendFiles(std::move(message), { FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
     auto task = sending.result();
 
     httpProvider->reportSlowProgress();
@@ -2544,16 +2589,15 @@ void tst_QXmppFileSharingManager::attachSourcesGroupChatWithoutStanzaId()
     acknowledge(*client, 1);
     client->expectNoPacket();
     QVERIFY(task.isFinished());
-    auto sent = expectFutureVariant<Sent>(task);
-    QVERIFY(!sent.attachments.at(0));
-    QVERIFY(!sent.attachments.at(1));
+    expectFutureVariant<Sent>(task);
     QCOMPARE(sending.files().at(0).state().value(), SendingFile::State::Sent);
+    QCOMPARE(sending.files().at(1).state().value(), SendingFile::State::Sent);
 
     // the sources of files uploaded afterwards can not be attached
     httpProvider->autoFinish = false;
     QXmppMessage message2({}, ROOM_JID.toString());
     message2.setType(QXmppMessage::GroupChat);
-    auto sending2 = manager->sendFiles(std::move(message2), { FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
+    auto sending2 = manager->sendFiles(std::move(message2), { FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
     auto task2 = sending2.result();
     httpProvider->reportSlowProgress();
     QTRY_VERIFY(client->hasPacket());
@@ -2562,8 +2606,7 @@ void tst_QXmppFileSharingManager::attachSourcesGroupChatWithoutStanzaId()
     httpProvider->finish(2, std::any(HttpProvider::createSource(2)));
     client->expectNoPacket();
     QVERIFY(task2.isFinished());
-    auto sent2 = expectFutureVariant<Sent>(task2);
-    QVERIFY(std::holds_alternative<QXmppError>(unwrap(sent2.attachments.at(0))));
+    expectFutureVariant<PartiallySent>(task2);
     QCOMPARE(sending2.files().at(0).state().value(), SendingFile::State::Failed);
 }
 
@@ -2599,13 +2642,13 @@ void tst_QXmppFileSharingManager::fallbacksDisabled()
     acknowledge(*client, 2);
     client->expectNoPacket();
     auto task2 = sending2.result();
-    auto sent = expectFutureVariant<Sent>(task2);
-    QVERIFY(!sent.attachments.at(0));
-    QVERIFY(!sent.attachments.at(1));
+    expectFutureVariant<Sent>(task2);
+    QCOMPARE(sending2.files().at(0).state().value(), SendingFile::State::Sent);
+    QCOMPARE(sending2.files().at(1).state().value(), SendingFile::State::Sent);
 
     // missing sources are still attached
     httpProvider->autoFinish = false;
-    auto sending3 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
+    auto sending3 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
     httpProvider->reportSlowProgress();
     QTRY_VERIFY(client->hasPacket());
     checkNoFallback(takeMessage(*client));
@@ -2619,7 +2662,7 @@ void tst_QXmppFileSharingManager::fallbacksDisabled()
 void tst_QXmppFileSharingManager::attachSourcesShortUpload()
 {
     httpProvider->autoFinish = false;
-    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
     auto task = sending.result();
     httpProvider->pending.at(0).reportProgress(RESOURCE_FILE_SIZE - 1, RESOURCE_FILE_SIZE);
 
@@ -2634,14 +2677,15 @@ void tst_QXmppFileSharingManager::attachSourcesShortUpload()
     QCOMPARE(message.body(), u"https://upload.example.org/file0"_s);
     QCOMPARE(message.sharedFiles().constFirst().httpSources().size(), 1);
     acknowledge(*client, 1);
-    QVERIFY(!expectFutureVariant<Sent>(task).attachments.constFirst());
+    expectFutureVariant<Sent>(task);
+    QCOMPARE(sending.files().constFirst().state().value(), SendingFile::State::Sent);
     client->expectNoPacket();
 }
 
 void tst_QXmppFileSharingManager::attachSourcesSlowConnection()
 {
     httpProvider->autoFinish = false;
-    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
 
     // the time for connecting is not part of the estimated duration
     QTest::qWait(500);
@@ -2674,7 +2718,7 @@ void tst_QXmppFileSharingManager::attachSourcesEncrypted()
 
     QXmppSendStanzaParams params;
     params.setForcedEncryption(TestEncryption.toString());
-    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, params, SendMode::AttachSources);
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, SendMode::AttachSources, params);
     QTRY_COMPARE(encryptedMessages.size(), 1);
     QVERIFY(encryptedMessages.at(0).body().isEmpty());
     QVERIFY(encryptedMessages.at(0).hasHint(QXmppMessage::Store));
@@ -2696,7 +2740,7 @@ void tst_QXmppFileSharingManager::attachSourcesUploaded()
 {
     // the sources are known, so the message contains them
     auto file = uploadedFile({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/earlier"_s)) });
-    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { file } }, {}, SendMode::AttachSources);
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { file } }, SendMode::AttachSources);
     auto task = sending.result();
     auto message = takeMessage(*client);
     client->expectNoPacket();
@@ -2704,7 +2748,7 @@ void tst_QXmppFileSharingManager::attachSourcesUploaded()
     QCOMPARE(message.body(), u"https://upload.example.org/earlier"_s);
     QCOMPARE(message.sharedFiles().constFirst().httpSources().size(), 1);
     auto sent = expectFutureVariant<Sent>(task);
-    QVERIFY(!sent.attachments.constFirst());
+    QCOMPARE(sending.files().at(0).state().value(), SendingFile::State::Sent);
     client->expectNoPacket();
 
     // the ID is generated if the file has none
@@ -2718,7 +2762,7 @@ void tst_QXmppFileSharingManager::attachSourcesUploaded()
 void tst_QXmppFileSharingManager::attachSourcesUploadFailure()
 {
     httpProvider->autoFinish = false;
-    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
     auto task = sending.result();
     httpProvider->reportSlowProgress();
     QTRY_VERIFY(client->hasPacket());
@@ -2740,27 +2784,30 @@ void tst_QXmppFileSharingManager::attachSourcesUploadFailure()
     QCOMPARE(files.at(1).state().value(), SendingFile::State::Sent);
     QVERIFY(!files.at(1).error());
 
-    auto sent = expectFutureVariant<Sent>(task);
-    QCOMPARE(std::get<QXmppError>(unwrap(sent.attachments.at(0))).description, u"Upload failed"_s);
-    QVERIFY(std::holds_alternative<Messages::Sent>(unwrap(sent.attachments.at(1))));
+    QVERIFY(expectFutureVariant<PartiallySent>(task).message);
+    QCOMPARE(sending.state().value(), Sending::State::PartiallySent);
+    QCOMPARE(sending.files().at(0).error()->description, u"Upload failed"_s);
+    QCOMPARE(sending.files().at(1).state().value(), SendingFile::State::Sent);
 }
 
 void tst_QXmppFileSharingManager::attachSourcesNotSent()
 {
     // failing before the message has been sent
     httpProvider->autoFinish = false;
-    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
     auto task = sending.result();
-    auto messageTask = sending.messageResult();
+    auto messageTask = sending.sentMessage();
 
     httpProvider->finish(0, QXmppError { u"Upload failed"_s, {} });
     QCOMPARE(expectFutureVariant<QXmppError>(task).description, u"Upload failed"_s);
-    QCOMPARE(expectFutureVariant<QXmppError>(messageTask).description, u"Upload failed"_s);
+    QCOMPARE(sending.state().value(), Sending::State::Failed);
+    QVERIFY(messageTask.isFinished());
+    QVERIFY(!messageTask.takeResult());
     QVERIFY(!httpProvider->pending.at(1).reportFinished);
     client->expectNoPacket();
 
     // missing file
-    auto missing = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { u":/missing"_s } }, {}, SendMode::AttachSources);
+    auto missing = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { u":/missing"_s } }, SendMode::AttachSources);
     auto missingTask = missing.result();
     QVERIFY(missingTask.isFinished());
     expectFutureVariant<QXmppError>(missingTask);
@@ -2773,7 +2820,7 @@ void tst_QXmppFileSharingManager::attachSourcesCancel()
     httpProvider->autoFinish = false;
 
     // before the message has been sent
-    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
     auto task = sending.result();
     sending.cancel();
     QTRY_VERIFY(task.isFinished());
@@ -2781,18 +2828,20 @@ void tst_QXmppFileSharingManager::attachSourcesCancel()
     client->expectNoPacket();
 
     // afterwards
-    auto sending2 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, {}, SendMode::AttachSources);
+    auto sending2 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
     httpProvider->reportSlowProgress();
     auto task2 = sending2.result();
-    auto messageTask = sending2.messageResult();
+    auto messageTask = sending2.sentMessage();
     QTRY_VERIFY(client->hasPacket());
     client->takePacket();
     acknowledge(*client, 1);
     sending2.cancel();
     QTRY_VERIFY(task2.isFinished());
-    expectFutureVariant<Cancelled>(task2);
-    expectFutureVariant<Messages::Sent>(messageTask);
-    QCOMPARE(sending2.state().value(), Sending::State::Cancelled);
+    // the message has been sent, but not the source of the file
+    QVERIFY(expectFutureVariant<PartiallySent>(task2).message);
+    QVERIFY(messageTask.takeResult().has_value());
+    QCOMPARE(sending2.state().value(), Sending::State::PartiallySent);
+    QCOMPARE(sending2.files().constFirst().state().value(), SendingFile::State::Cancelled);
     client->expectNoPacket();
 }
 
@@ -2816,13 +2865,23 @@ void tst_QXmppFileSharingManager::attachFiles()
     QCOMPARE(takeMessage(*client).fileSourcesAttachments().constFirst().id(), u"file-b"_s);
     acknowledge(*client, 2);
 
-    auto sent = expectFutureVariant<Sent>(task);
-    QVERIFY(!sent.message);
-    QVERIFY(std::holds_alternative<Messages::Sent>(unwrap(sent.attachments.at(0))));
-    QVERIFY(std::holds_alternative<Messages::Sent>(unwrap(sent.attachments.at(1))));
-    QVERIFY(std::holds_alternative<QXmppError>(unwrap(sent.attachments.at(2))));
-    auto messageTask = sending.messageResult();
-    expectFutureVariant<QXmppError>(messageTask);
+    QVERIFY(!expectFutureVariant<PartiallySent>(task).message);
+    QCOMPARE(sending.state().value(), Sending::State::PartiallySent);
+    QCOMPARE(sending.files().at(0).state().value(), SendingFile::State::Sent);
+    QCOMPARE(sending.files().at(1).state().value(), SendingFile::State::Sent);
+    QCOMPARE(sending.files().at(2).state().value(), SendingFile::State::Failed);
+    // attachFiles() sends no message with the files
+    auto messageTask = sending.sentMessage();
+    QVERIFY(messageTask.isFinished());
+    QVERIFY(!messageTask.takeResult());
+
+    // nothing has been attached
+    auto failing = manager->attachFiles(message, { FileToSend { u":/missing"_s, {}, u"file-c"_s } });
+    auto failingTask = failing.result();
+    QTRY_VERIFY(failingTask.isFinished());
+    expectFutureVariant<QXmppError>(failingTask);
+    QCOMPARE(failing.state().value(), Sending::State::Failed);
+    client->expectNoPacket();
 }
 
 void tst_QXmppFileSharingManager::attachFilesInvalid()
@@ -2902,7 +2961,7 @@ void tst_QXmppFileSharingManager::upload()
     QCOMPARE(encrypted.state().value(), FileSharing::Upload::State::Failed);
     auto encryptedTask = encrypted.result();
     QVERIFY(encryptedTask.isFinished());
-    expectFutureVariant<QXmppError>(encryptedTask);
+    QCOMPARE(expectFutureVariant<TransferError>(encryptedTask).type, TransferError::Type::NoUploadService);
 }
 
 void tst_QXmppFileSharingManager::uploadCancel()
@@ -2922,6 +2981,10 @@ void tst_QXmppFileSharingManager::uploadCancel()
     QCOMPARE(upload.state().value(), FileSharing::Upload::State::Cancelled);
     QVERIFY(!httpProvider->pending.at(0).reportFinished);
 }
+
+// the deprecated downloadFile() writing into a QIODevice
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
 
 void tst_QXmppFileSharingManager::downloadUnsupportedSource()
 {
@@ -3057,6 +3120,8 @@ void tst_QXmppFileSharingManager::downloadCbcWithoutHash()
     QCOMPARE(encryptedProvider->downloads.size(), 1);
 }
 
+QT_WARNING_POP
+
 void tst_QXmppFileSharingManager::download()
 {
     QTemporaryDir parent;
@@ -3078,7 +3143,7 @@ void tst_QXmppFileSharingManager::download()
         QTRY_VERIFY(task.isFinished());
         auto downloaded = expectFutureVariant<Downloaded>(task);
         QCOMPARE(QFileInfo(downloaded.filePath).fileName(), name);
-        QCOMPARE(downloaded.hashVerificationResult, QXmppFileDownload::NoStrongHashes);
+        QCOMPARE(downloaded.integrity, Integrity::Unverified);
         QCOMPARE(fileData(downloaded.filePath), "data"_ba);
         QCOMPARE(download.state().value(), Download::State::Finished);
         // also available afterwards
@@ -3229,9 +3294,9 @@ void tst_QXmppFileSharingManager::downloadFailure()
     auto expectFailure = [&](Download download, const QString &text, Type type) {
         auto task = download.result();
         QTRY_VERIFY(task.isFinished());
-        const auto error = expectFutureVariant<QXmppError>(task);
+        const auto error = expectFutureVariant<TransferError>(task);
         QCOMPARE(error.description, text);
-        QCOMPARE(error.value<TransferError>()->type, type);
+        QCOMPARE(error.type, type);
         QCOMPARE(download.state().value(), Download::State::Failed);
         QVERIFY(allFiles(directory.path()).isEmpty());
     };
@@ -3271,7 +3336,7 @@ void tst_QXmppFileSharingManager::downloadFailure()
     QFile file(directory.filePath(u"file"_s));
     QVERIFY(file.open(QIODevice::WriteOnly));
     auto task = manager->downloadFile(downloadableFile(u"a.txt"_s), file.fileName()).result();
-    QCOMPARE(expectFutureVariant<QXmppError>(task).value<TransferError>()->type, Type::FileError);
+    QCOMPARE(expectFutureVariant<TransferError>(task).type, Type::FileError);
 }
 
 void tst_QXmppFileSharingManager::thumbnails()
@@ -3295,7 +3360,7 @@ void tst_QXmppFileSharingManager::receiveOutOfBandData()
     std::optional<FileSharing::ReceivedFiles> received;
     std::optional<QXmppMessage> message;
     client->hooks(&owner).add<Messages::Received>([&](Messages::Context &context) {
-        received = FileSharing::receivedFiles(context);
+        received = receivedFilesOf(context);
         message = context.message();
         return HookResult::Continue;
     });
@@ -3344,7 +3409,7 @@ void tst_QXmppFileSharingManager::receiveOutOfBandDataIgnored()
     QObject owner;
     std::optional<FileSharing::ReceivedFiles> received;
     client->hooks(&owner).add<Messages::Received>([&](Messages::Context &context) {
-        received = FileSharing::receivedFiles(context);
+        received = receivedFilesOf(context);
         return HookResult::Continue;
     });
 
@@ -3368,66 +3433,6 @@ void tst_QXmppFileSharingManager::receiveOutOfBandDataIgnored()
     QVERIFY(received->files.isEmpty());
 }
 
-struct TestEncrypted {
-    static constexpr std::tuple XmlTag = { u"encrypted", TestEncryption };
-
-    static std::optional<TestEncrypted> fromDom(const QDomElement &) { return TestEncrypted {}; }
-    void toXml(QXmlStreamWriter *) const { }
-};
-
-// Files in the clear next to encrypted content that could not be decrypted may have been added by
-// the server.
-void tst_QXmppFileSharingManager::receiveUndecryptable()
-{
-    Xml::Registry::registerEncryptedContainer<TestEncrypted>(Xml::Scope::Message);
-    auto unregister = qScopeGuard([] { Xml::Registry::unregisterElement<TestEncrypted>(); });
-
-    QObject owner;
-    std::optional<FileSharing::ReceivedFiles> received;
-    std::optional<Messages::DecryptionState> state;
-    client->hooks(&owner).add<Messages::Received>([&](Messages::Context &context) {
-        received = FileSharing::receivedFiles(context);
-        state = context.decryptionState();
-        return HookResult::Continue;
-    });
-    const auto message = u"<message from='alice@example.org/phone' to='me@example.org/res' type='chat' id='1'>"
-                         "<body>https://upload.example.org/photo.jpg</body>"
-                         "<x xmlns='jabber:x:oob'><url>https://upload.example.org/photo.jpg</url></x>"
-                         "<file-sharing xmlns='urn:xmpp:sfs:0' id='file'><file xmlns='urn:xmpp:file:metadata:0'><name>a.txt</name></file>"
-                         "<sources><url-data xmlns='http://jabber.org/protocol/url-data' target='https://upload.example.org/a.txt'/></sources></file-sharing>"
-                         "<encrypted xmlns='urn:test:e2ee'/>"
-                         "</message>"_s;
-
-    // no provider, the message is parsed completely
-    client->injectMessage(message);
-    QCOMPARE(state, Messages::DecryptionState::Unsupported);
-    QVERIFY(received && received->files.isEmpty());
-
-    // only the body is encrypted, the other elements are parsed completely
-    E2ee::DecryptResult result = QXmppError { u"No session"_s, {} };
-    E2ee::Providers(client->hooks(&owner)).add(E2ee::Provider {
-        .encryption = TestEncryption,
-        .contentEncryption = E2ee::ContentEncryption::BodyOnly,
-        .decryptMessage = [&](E2ee::DecryptRequest) { return makeReadyTask<E2ee::DecryptResult>(E2ee::DecryptResult(result)); },
-    });
-    received.reset();
-    client->injectMessage(message);
-    QCOMPARE(state, Messages::DecryptionState::Failed);
-    QVERIFY(received && received->files.isEmpty());
-
-    result = E2ee::NoEnvelope {};
-    received.reset();
-    client->injectMessage(message);
-    QCOMPARE(state, Messages::DecryptionState::NoEnvelope);
-    QVERIFY(received && received->files.isEmpty());
-
-    // unencrypted
-    received.reset();
-    client->injectMessage(QString(message).remove(u"<encrypted xmlns='urn:test:e2ee'/>"_s));
-    QCOMPARE(state, Messages::DecryptionState::NotEncrypted);
-    QVERIFY(received && received->files.size() == 1);
-}
-
 // Next to an encryption of only the body, the elements in the clear are not authenticated.
 void tst_QXmppFileSharingManager::receiveOutOfBandDataBodyOnly()
 {
@@ -3447,7 +3452,7 @@ void tst_QXmppFileSharingManager::receiveOutOfBandDataBodyOnly()
         QXmppE2eeMetadata metadata;
         metadata.setContentEncryption(E2ee::ContentEncryption::BodyOnly);
         data.e2eeMetadata = metadata;
-        return FileSharing::receivedFiles(context);
+        return receivedFilesOf(context);
     };
 
     // the URL is authenticated by the body, the description is not
