@@ -1945,6 +1945,8 @@ void tst_QXmppFileSharingManager::sendFile()
     QCOMPARE(uploaded.fileShare.id(), fileId);
     QCOMPARE(uploaded.fileShare.metadata().description(), u"An image"_s);
     QCOMPARE(uploaded.fileShare.metadata().filename(), u"test.svg"_s);
+    // cancelling after sending has no effect
+    QVERIFY(!sending.cancel());
 
     // the URL is the body for clients without stateless file sharing
     auto message = takeMessage(*client);
@@ -2055,7 +2057,8 @@ void tst_QXmppFileSharingManager::generateMetadataCancel()
     QVERIFY(!task.isFinished());
     client->expectNoPacket();
 
-    sending.cancel();
+    QVERIFY(sending.cancel());
+    QVERIFY(!sending.cancel());
     QTRY_VERIFY(task.isFinished());
     expectFutureVariant<Cancelled>(task);
     QCOMPARE(sending.state().value(), Sending::State::Cancelled);
