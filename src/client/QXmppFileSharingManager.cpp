@@ -775,6 +775,7 @@ struct FileSharing::SendingFile::Data {
     // input
     QString filePath;
     std::optional<QString> description;
+    std::optional<QString> fileName;
     // referenced by the message attaching the sources
     QString id;
     // set while uploading and afterwards
@@ -1496,6 +1497,16 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
     earlier upload is used or one is generated.
 
     QXmppFileSharingManager::attachFiles() needs the ID of the file in the message sent before.
+    SendingFile::id() returns the ID used.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::FileToSend::fileName
+
+    The name of the file shown to the recipients instead of the name of the file on disk, e.g. for
+    a temporary file. For the result of an earlier upload, it replaces the name given for uploading
+    the file, if set. The type of the file is still determined from its name on disk and its
+    content.
 */
 
 /*!
@@ -1614,6 +1625,18 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
 FileSharing::SendingFile::SendingFile()
     : d(std::make_shared<Data>())
 {
+}
+
+/*!
+    Returns the ID of the file, which messages attaching its sources refer to.
+
+    It is QXmpp::FileSharing::FileToSend::id, the ID of an earlier upload or a generated one. It is
+    set from the beginning, so applications can store it for attaching the sources via
+    QXmppFileSharingManager::attachFiles() after a restart.
+*/
+QString FileSharing::SendingFile::id() const
+{
+    return d->id;
 }
 
 /*! Returns the state of the file. */
@@ -1990,7 +2013,7 @@ struct QXmpp::Private::FileSharingManagerImpl {
     using Sending = FileSharing::Sending;
 
     static std::shared_ptr<QXmppFileSharingProvider> uploadProvider(const QXmppFileSharingManager *manager, bool encrypted);
-    static std::shared_ptr<QXmppFileUpload> startUpload(QXmppFileSharingManager *manager, std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description);
+    static std::shared_ptr<QXmppFileUpload> startUpload(QXmppFileSharingManager *manager, std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description, const std::optional<QString> &fileName = {});
     static std::shared_ptr<QXmppFileDownload> startDownload(QXmppFileSharingManager *manager, const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output);
     static void downloadNextSource(QXmppFileSharingManager *manager, std::shared_ptr<FileSharing::Download::Data> data, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error);
     static Sending startSending(QXmppFileSharingManager *manager, QXmppMessage &&message, QList<FileSharing::FileToSend> &&files, QXmppSendStanzaParams &&params, FileSharing::SendMode mode, bool messageSent);
@@ -2451,11 +2474,14 @@ std::shared_ptr<QXmppFileSharingProvider> QXmpp::Private::FileSharingManagerImpl
     return {};
 }
 
-std::shared_ptr<QXmppFileUpload> QXmpp::Private::FileSharingManagerImpl::startUpload(QXmppFileSharingManager *manager, std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description)
+std::shared_ptr<QXmppFileUpload> QXmpp::Private::FileSharingManagerImpl::startUpload(QXmppFileSharingManager *manager, std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description, const std::optional<QString> &fileName)
 {
     QFileInfo fileInfo(filePath);
     auto metadata = QXmppFileMetadata::fromFileInfo(fileInfo);
     metadata.setDescription(description);
+    if (fileName) {
+        metadata.setFilename(*fileName);
+    }
 
     std::shared_ptr<QXmppFileUpload> upload(new QXmppFileUpload());
     upload->d->uploadFileName = createUploadFileName(metadata, manager->d->uploadFileName);
@@ -2950,6 +2976,7 @@ FileSharing::Sending QXmpp::Private::FileSharingManagerImpl::startSending(QXmppF
         } else {
             data.filePath = std::get<QString>(file.file);
             data.description = std::move(file.description);
+            data.fileName = std::move(file.fileName);
             data.bytesTotal = quint64(std::max<qint64>(QFileInfo(data.filePath).size(), 0));
         }
         // the ID in a message sent before can not be generated
@@ -2958,9 +2985,14 @@ FileSharing::Sending QXmpp::Private::FileSharingManagerImpl::startSending(QXmppF
         }
         if (auto *uploaded = std::get_if<FileSharing::Uploaded>(&file.file)) {
             uploaded->fileShare.setId(data.id);
-            if (file.description) {
+            if (file.description || file.fileName) {
                 auto metadata = uploaded->fileShare.metadata();
-                metadata.setDescription(std::move(file.description));
+                if (file.description) {
+                    metadata.setDescription(std::move(file.description));
+                }
+                if (file.fileName) {
+                    metadata.setFilename(std::move(*file.fileName));
+                }
                 uploaded->fileShare.setMetadata(metadata);
             }
             data.uploaded = std::move(*uploaded);
@@ -3072,7 +3104,7 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
                 co_return;
             }
         }
-        file.d->upload = startUpload(manager, provider, file.d->filePath, file.d->description);
+        file.d->upload = startUpload(manager, provider, file.d->filePath, file.d->description, file.d->fileName);
     }
     Steps::watchUploads(manager, files, events);
 
