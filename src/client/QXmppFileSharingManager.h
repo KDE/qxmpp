@@ -272,7 +272,7 @@ public:
     QBindable<State> state() const;
     QList<SendingFile> files() const;
 
-    void cancel();
+    bool cancel();
     QXmppTask<std::optional<QXmpp::Messages::Sent>> sentMessage() const;
     QXmppTask<Result> result() const;
 
@@ -306,7 +306,7 @@ public:
     QBindable<quint64> bytesTransferred() const;
     QBindable<quint64> bytesTotal() const;
 
-    void cancel();
+    bool cancel();
     QXmppTask<Result> result() const;
 
 private:
@@ -344,7 +344,7 @@ public:
     QBindable<quint64> bytesTransferred() const;
     QBindable<quint64> bytesTotal() const;
 
-    void cancel();
+    bool cancel();
     QXmppTask<Result> result() const;
 
 private:

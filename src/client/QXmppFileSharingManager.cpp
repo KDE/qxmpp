@@ -1075,12 +1075,16 @@ QBindable<quint64> FileSharing::Download::bytesTotal() const
     return &d->bytesTotal;
 }
 
-/*! Cancels the download. Nothing is left in the directory. */
-void FileSharing::Download::cancel()
+/*!
+    Cancels the download. Nothing is left in the directory.
+
+    Returns \c false if the download has already finished.
+*/
+bool FileSharing::Download::cancel()
 {
     auto data = d;
     if (data->result.get() || data->cancelled) {
-        return;
+        return false;
     }
     data->cancelled = true;
     // The partial file is removed afterwards, it must have been closed, e.g. on Windows.
@@ -1088,6 +1092,7 @@ void FileSharing::Download::cancel()
         cancelTransfer();
     }
     data->finish(Cancelled());
+    return true;
 }
 
 /*! Returns the result of the download. */
@@ -1184,17 +1189,22 @@ QBindable<quint64> FileSharing::Upload::bytesTotal() const
     return &d->bytesTotal;
 }
 
-/*! Cancels the upload. */
-void FileSharing::Upload::cancel()
+/*!
+    Cancels the upload.
+
+    Returns \c false if the upload has already finished.
+*/
+bool FileSharing::Upload::cancel()
 {
     auto data = d;
     if (data->result.get()) {
-        return;
+        return false;
     }
     data->finish(Cancelled());
     if (auto upload = data->upload) {
         upload->cancel();
     }
+    return true;
 }
 
 /*! Returns the result of the upload. */
@@ -1704,12 +1714,15 @@ QList<FileSharing::SendingFile> FileSharing::Sending::files() const
 
     With SendMode::AttachSources, the message may have been sent already. Only the sources of the
     files uploaded until then are attached then and the result is
-    QXmpp::FileSharing::PartiallySent. Has no effect once the messages are being sent.
+    QXmpp::FileSharing::PartiallySent.
+
+    Returns \c false if nothing has been cancelled, because the messages are already being sent or
+    sending has finished. The result then tells what has been sent.
 */
-void FileSharing::Sending::cancel()
+bool FileSharing::Sending::cancel()
 {
-    if (d->finished || d->state.value() != State::Uploading) {
-        return;
+    if (d->finished || d->cancelled || d->state.value() != State::Uploading) {
+        return false;
     }
     d->cancelled = true;
     for (const auto &file : std::as_const(d->files)) {
@@ -1717,6 +1730,7 @@ void FileSharing::Sending::cancel()
             file.d->upload->cancel();
         }
     }
+    return true;
 }
 
 /*!
