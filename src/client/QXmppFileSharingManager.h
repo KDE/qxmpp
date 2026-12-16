@@ -190,11 +190,14 @@ struct TransferError {
         NoSupportedSource,
         IntegrityError,
         FileError,
+        EncryptionError,
         Other,
     };
     Type type = Type::Other;
     QString description;
     std::any details;
+
+    QXMPP_EXPORT bool isTemporary() const;
 };
 
 enum class UploadFileName {
@@ -227,7 +230,7 @@ public:
     };
 
     QBindable<State> state() const;
-    std::optional<QXmppError> error() const;
+    std::optional<TransferError> error() const;
     QBindable<quint64> bytesTransferred() const;
     QBindable<quint64> bytesTotal() const;
     QBindable<std::optional<Uploaded>> uploaded() const;
@@ -262,7 +265,7 @@ public:
         Failed,
     };
 
-    using Result = std::variant<Sent, PartiallySent, QXmpp::Cancelled, QXmppError>;
+    using Result = std::variant<Sent, PartiallySent, QXmpp::Cancelled, TransferError>;
 
     QBindable<State> state() const;
     QList<SendingFile> files() const;
