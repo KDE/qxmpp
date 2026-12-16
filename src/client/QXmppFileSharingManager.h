@@ -157,9 +157,10 @@ struct MetadataThumbnail {
 class QXMPP_EXPORT MetadataRequest
 {
 public:
-    explicit MetadataRequest(const QString &filePath);
+    explicit MetadataRequest(const QString &filePath, const QMimeType &mimeType = {});
 
     QString filePath() const;
+    QMimeType mimeType() const;
 
     std::optional<QSize> dimensions() const;
     void setDimensions(std::optional<QSize> dimensions);

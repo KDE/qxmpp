@@ -2010,6 +2010,7 @@ void tst_QXmppFileSharingManager::generateMetadata()
     QStringList paths;
     client->hooks(this).add<FileSharing::GenerateMetadata>([&](FileSharing::MetadataRequest request) {
         paths << request.filePath();
+        QCOMPARE(request.mimeType().name(), u"image/svg+xml"_s);
         request.setDimensions(QSize(20, 10));
         // ignored
         request.addThumbnail({}, jpeg, QSize(2, 1));

@@ -403,6 +403,7 @@ namespace QXmpp::FileSharing {
 
 struct MetadataRequest::Data {
     QString filePath;
+    QMimeType mimeType;
     std::optional<QSize> dimensions;
     std::optional<uint32_t> length;
     QList<MetadataThumbnail> thumbnails;
@@ -455,14 +456,21 @@ struct MetadataRequest::Data {
     \since QXmpp 1.18
 */
 
-/*! Creates a request for the file at \a filePath. */
-MetadataRequest::MetadataRequest(const QString &filePath)
-    : d(std::make_shared<Data>(Data { filePath, {}, {}, {} }))
+/*! Creates a request for the file at \a filePath of type \a mimeType. */
+MetadataRequest::MetadataRequest(const QString &filePath, const QMimeType &mimeType)
+    : d(std::make_shared<Data>(Data { filePath, mimeType, {}, {}, {} }))
 {
 }
 
 /*! Returns the path of the file. */
 QString MetadataRequest::filePath() const { return d->filePath; }
+
+/*!
+    Returns the type of the file, determined from its name and content.
+
+    Handlers can use it for deciding e.g. whether they can create a thumbnail of the file.
+*/
+QMimeType MetadataRequest::mimeType() const { return d->mimeType; }
 
 /*! Returns the dimensions of the image or video in pixels. */
 std::optional<QSize> MetadataRequest::dimensions() const { return d->dimensions; }
@@ -2667,7 +2675,7 @@ std::shared_ptr<QXmppFileUpload> QXmpp::Private::FileSharingManagerImpl::startUp
     };
 
     // The slot is held until the handlers have finished, also if the upload has been cancelled.
-    FileSharing::MetadataRequest request(upload->d->filePath);
+    FileSharing::MetadataRequest request(upload->d->filePath, upload->d->metadata.mediaType().value_or(QMimeType()));
     auto runHook = [manager, onMetadata, request](std::shared_ptr<JobQueue::Slot> slot) {
         manager->hooks().run<FileSharing::GenerateMetadata>(request).then(manager, [onMetadata, request, slot]() {
             slot->release();
