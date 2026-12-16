@@ -368,6 +368,7 @@ struct ReceivedFiles {
 };
 
 QXMPP_EXPORT ReceivedFiles receivedFiles(const QXmppMessage &message, bool bodyOnlyEncrypted);
+QXMPP_EXPORT ReceivedFiles receivedFiles(const QXmppMessage &message, const QXmpp::Messages::Context &context);
 QXMPP_EXPORT std::optional<QXmppFileSourcesAttachment> acceptedSources(const QXmppFileSourcesAttachment &sources, bool contentEncrypted, const SourcesTarget &target);
 
 }  // namespace QXmpp::FileSharing

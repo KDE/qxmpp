@@ -1877,9 +1877,7 @@ FileSharing::ReceivedFiles FileSharing::receivedFiles(const QXmppMessage &messag
 {
     // Elements in the clear next to a body-only encryption are not authenticated, only an URL in
     // the body is.
-    const bool bodyOnly = bodyOnlyEncrypted;
-
-    if (!bodyOnly) {
+    if (!bodyOnlyEncrypted) {
         if (auto files = message.sharedFiles(); !files.isEmpty()) {
             return { std::move(files) };
         }
@@ -1902,7 +1900,7 @@ FileSharing::ReceivedFiles FileSharing::receivedFiles(const QXmppMessage &messag
         if (!url.isValid() || (url.scheme() != u"https" && url.scheme() != u"http")) {
             continue;
         }
-        if (bodyOnly && body != outOfBandUrl.url()) {
+        if (bodyOnlyEncrypted && body != outOfBandUrl.url()) {
             continue;
         }
 
@@ -1914,7 +1912,7 @@ FileSharing::ReceivedFiles FileSharing::receivedFiles(const QXmppMessage &messag
             }
         }
         // only the URL is authenticated by the body
-        if (!bodyOnly && outOfBandUrl.description() && !outOfBandUrl.description()->isEmpty()) {
+        if (!bodyOnlyEncrypted && outOfBandUrl.description() && !outOfBandUrl.description()->isEmpty()) {
             metadata.setDescription(outOfBandUrl.description());
         }
 
@@ -1929,6 +1927,27 @@ FileSharing::ReceivedFiles FileSharing::receivedFiles(const QXmppMessage &messag
 
     const bool bodyIsUrl = outOfBandUrls.size() == 1 && body == outOfBandUrls.constFirst().url();
     return { std::move(files), bodyIsUrl };
+}
+
+/*!
+    Returns the files of the received \a message with its \a context.
+
+    Unlike receivedFiles(const QXmppMessage &, bool), it checks the encryption of the message
+    itself: messages that are encrypted but could not be decrypted have no files, for an encryption
+    protecting only the body (QXmpp::E2ee::ContentEncryption::BodyOnly) only a URL in the body is
+    used.
+
+    \since QXmpp 1.18
+*/
+FileSharing::ReceivedFiles FileSharing::receivedFiles(const QXmppMessage &message, const Messages::Context &context)
+{
+    using enum Messages::DecryptionState;
+    const auto state = context.decryptionState();
+    if (state != NotEncrypted && state != Decrypted) {
+        return {};
+    }
+    const auto &e2eeMetadata = context.e2eeMetadata();
+    return receivedFiles(message, e2eeMetadata && e2eeMetadata->contentEncryption() == E2ee::ContentEncryption::BodyOnly);
 }
 
 namespace {
