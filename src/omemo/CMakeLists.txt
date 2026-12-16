@@ -9,6 +9,7 @@ set(OMEMO_HEADER_DIR "${CMAKE_INSTALL_INCLUDEDIR}/${QXMPP_TARGET}/Omemo")
 set(OMEMO_INSTALL_HEADER_FILES
     QXmppOmemoManager.h
     QXmppOmemoMemoryStorage.h
+    QXmppOmemoPortableData.h
     QXmppOmemoStorage.h
 )
 set(OMEMO_SOURCE_FILES
@@ -25,6 +26,7 @@ set(OMEMO_SOURCE_FILES
     QXmppOmemoManager.cpp
     QXmppOmemoManager_p.cpp
     QXmppOmemoMemoryStorage.cpp
+    QXmppOmemoPortableData.cpp
     QXmppOmemoStorage.cpp
 )
 

@@ -57,6 +57,12 @@ struct Bundle {
 QByteArray omemo0IdentityKey(const QByteArray &omemo2Key);
 // Whether the UTF-8 encoded device label has been signed with the OMEMO 2 identity key.
 bool isLabelSignatureValid(const QByteArray &identityKey, const QString &label, const QByteArray &signature);
+// Whether the data has been signed with the OMEMO 2 identity key (XEdDSA).
+bool isSignatureValid(const QByteArray &identityKey, QByteArrayView data, const QByteArray &signature);
+// Whether the private identity key (serialized by libomemo-c) belongs to the OMEMO 2 identity key.
+bool isIdentityKeyPairValid(const QByteArray &privateKey, const QByteArray &publicKey);
+// Whether the raw Curve25519 private key (32 bytes) belongs to the raw public key (32 bytes).
+bool isKeyPairValid(const QByteArray &privateKey, const QByteArray &publicKey);
 
 // Owns the libomemo-c context. All sessions using it must be destroyed before.
 class SignalContext

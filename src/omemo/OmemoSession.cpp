@@ -173,12 +173,49 @@ QByteArray omemo0IdentityKey(const QByteArray &omemo2Key)
 
 bool isLabelSignatureValid(const QByteArray &identityKey, const QString &label, const QByteArray &signature)
 {
+    return isSignatureValid(identityKey, label.toUtf8(), signature);
+}
+
+bool isSignatureValid(const QByteArray &identityKey, QByteArrayView data, const QByteArray &signature)
+{
     const auto key = decodeIdentityKey(identityKey, Version::Omemo2, nullptr);
     if (!key) {
         return false;
     }
-    const auto message = label.toUtf8();
-    return curve_verify_signature(key.get(), bytes(message), size_t(message.size()), bytes(signature), size_t(signature.size())) == 1;
+    return curve_verify_signature(key.get(), reinterpret_cast<const uint8_t *>(data.data()), size_t(data.size()), bytes(signature), size_t(signature.size())) == 1;
+}
+
+namespace {
+
+// The public key of a private key, compared in the Curve25519 form, which is unambiguous.
+bool matchesPrivateKey(const QByteArray &privateKey, const ec_public_key *publicKey)
+{
+    if (privateKey.size() != KEY_SIZE) {
+        return false;
+    }
+    RefCountedPtr<ec_private_key> decodedPrivateKey;
+    if (curve_decode_private_point(decodedPrivateKey.ptrRef(), bytes(privateKey), size_t(privateKey.size()), nullptr) < 0) {
+        return false;
+    }
+    RefCountedPtr<ec_public_key> derivedKey;
+    if (curve_generate_public_key(derivedKey.ptrRef(), decodedPrivateKey.get()) < 0) {
+        return false;
+    }
+    return BufferPtr(ec_public_key_get_mont(derivedKey.get())).toByteArray() == BufferPtr(ec_public_key_get_mont(publicKey)).toByteArray();
+}
+
+}  // namespace
+
+bool isIdentityKeyPairValid(const QByteArray &privateKey, const QByteArray &publicKey)
+{
+    const auto key = decodeIdentityKey(publicKey, Version::Omemo2, nullptr);
+    return key && matchesPrivateKey(privateKey, key.get());
+}
+
+bool isKeyPairValid(const QByteArray &privateKey, const QByteArray &publicKey)
+{
+    const auto key = decodePreKey(publicKey, Version::Omemo2, nullptr);
+    return key && matchesPrivateKey(privateKey, key.get());
 }
 
 SignalContext::SignalContext()
