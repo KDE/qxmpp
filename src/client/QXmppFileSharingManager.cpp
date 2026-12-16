@@ -511,6 +511,9 @@ void MetadataRequest::addThumbnail(const QByteArray &data, const QMimeType &mime
 
     \brief Provides progress of stateless file sharing uploads.
 
+    \deprecated [1.18] Use QXmpp::FileSharing::Upload, returned by
+    QXmppFileSharingManager::uploadFile(const QString &, QXmpp::FileSharing::Encryption, const std::optional<QString> &).
+
     \since QXmpp 1.5
 */
 
@@ -672,7 +675,10 @@ public:
     \inmodule QXmpp
     \inheaderfile QXmppFileSharingManager.h
 
-    \brief Provides progress of stateless file sharing uploads.
+    \brief Provides progress of stateless file sharing downloads.
+
+    \deprecated [1.18] Use QXmpp::FileSharing::Download, returned by
+    QXmppFileSharingManager::downloadFile(const QXmppFileShare &, const QString &).
 
     \since QXmpp 1.5
 */
