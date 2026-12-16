@@ -95,9 +95,17 @@ static FileSharing::TransferError::Type transferErrorType(const QXmppError &erro
         return stanzaError->type() == QXmppStanza::Error::Wait ? Type::ServiceUnavailable : Type::Other;
     }
     if (const auto sendError = error.value<SendError>()) {
-        return *sendError == SendError::Disconnected || *sendError == SendError::SocketWriteError || *sendError == SendError::ConfirmationTimeout
-            ? Type::ConnectionFailed
-            : Type::Other;
+        switch (*sendError) {
+        case SendError::Disconnected:
+        case SendError::SocketWriteError:
+        case SendError::ConfirmationTimeout:
+            return Type::ConnectionFailed;
+        case SendError::EncryptionError:
+        case SendError::NoEncryptionRecipients:
+            return Type::EncryptionError;
+        case SendError::Cancelled:
+            return Type::Other;
+        }
     }
     if (error.holdsType<TimeoutError>()) {
         return Type::ConnectionFailed;
@@ -108,8 +116,8 @@ static FileSharing::TransferError::Type transferErrorType(const QXmppError &erro
     return Type::Other;
 }
 
-// Converts an error of uploading or downloading a file into a FileSharing::TransferError keeping
-// the original error as its details.
+// Converts an error of uploading, downloading or sending a file into a FileSharing::TransferError
+// keeping the original error as its details.
 static QXmppError transferError(QXmppError &&error)
 {
     if (!error.holdsType<FileSharing::TransferError>()) {
@@ -124,7 +132,7 @@ static QXmppError transferError(QString description, FileSharing::TransferError:
     return QXmppError { description, FileSharing::TransferError { type, description, {} } };
 }
 
-// The FileSharing::TransferError of an error of uploading or downloading a file.
+// The FileSharing::TransferError of an error of uploading, downloading or sending a file.
 static FileSharing::TransferError toTransferError(QXmppError &&error)
 {
     auto converted = transferError(std::move(error));
@@ -763,7 +771,7 @@ struct FileSharing::SendingFile::Data {
     QProperty<quint64> bytesTotal { 0 };
     QProperty<std::optional<FileSharing::Uploaded>> uploaded;
     QProperty<State> state { State::Uploading };
-    std::optional<QXmppError> error;
+    std::optional<TransferError> error;
     // input
     QString filePath;
     std::optional<QString> description;
@@ -772,7 +780,7 @@ struct FileSharing::SendingFile::Data {
     // set while uploading and afterwards
     std::shared_ptr<QXmppFileUpload> upload;
 
-    void finish(State value, std::optional<QXmppError> &&newError = {})
+    void finish(State value, std::optional<TransferError> &&newError = {})
     {
         if (state.value() != State::Uploading && state.value() != State::Uploaded) {
             return;
@@ -780,6 +788,8 @@ struct FileSharing::SendingFile::Data {
         error = std::move(newError);
         state = value;
     }
+
+    void finish(State value, QXmppError &&newError) { finish(value, toTransferError(std::move(newError))); }
 };
 
 struct FileSharing::Sending::Data {
@@ -792,6 +802,8 @@ struct FileSharing::Sending::Data {
     bool finished = false;
 
     void finishMessage(std::optional<Messages::Sent> &&value) { sentMessage.finish(std::move(value)); }
+
+    void finish(QXmppError &&error) { finish(Result(toTransferError(std::move(error)))); }
 
     void finish(Result &&value)
     {
@@ -806,7 +818,7 @@ struct FileSharing::Sending::Data {
                     [](const Sent &) {},
                     [](const PartiallySent &) {},
                     [&](const Cancelled &) { file.d->finish(SendingFile::State::Cancelled); },
-                    [&](const QXmppError &error) { file.d->finish(SendingFile::State::Failed, QXmppError(error)); },
+                    [&](const TransferError &error) { file.d->finish(SendingFile::State::Failed, TransferError(error)); },
                 },
                 value);
         }
@@ -815,7 +827,7 @@ struct FileSharing::Sending::Data {
                 [](const Sent &) { return State::Sent; },
                 [](const PartiallySent &) { return State::PartiallySent; },
                 [](const Cancelled &) { return State::Cancelled; },
-                [](const QXmppError &) { return State::Failed; },
+                [](const TransferError &) { return State::Failed; },
             },
             value);
         state = newState;
@@ -841,10 +853,10 @@ struct FileSharing::Sending::Data {
     \inmodule QXmpp
     \inheaderfile QXmppFileSharingManager.h
 
-    \brief Why a file could not be uploaded or downloaded.
+    \brief Why a file could not be uploaded, downloaded or sent.
 
-    It is the error of QXmpp::FileSharing::Upload::Result and QXmpp::FileSharing::Download::Result.
-    The QXmppError of failed uploads of QXmpp::FileSharing::Sending holds it.
+    It is the error of QXmpp::FileSharing::Upload::Result, QXmpp::FileSharing::Download::Result,
+    QXmpp::FileSharing::Sending::Result and QXmpp::FileSharing::SendingFile::error().
 
     \since QXmpp 1.18
 */
@@ -865,8 +877,16 @@ struct FileSharing::Sending::Data {
     \value IntegrityError The downloaded data does not match the checksums or the authentication tag
     of the file.
     \value FileError The local file could not be read or written.
-    \value Other Any other error, e.g. an untrusted certificate or an invalid response of the
-    service.
+    \value EncryptionError The message with the files could not be encrypted end-to-end, e.g.
+    because no device of the recipients is trusted (QXmpp::SendError::NoEncryptionRecipients), or a
+    file uploaded without encryption was to be sent in an encrypted message.
+    \value Other Any other error, e.g. an untrusted certificate, an invalid response of the
+    service or invalid parameters.
+
+    Errors of sending a message are mapped to ConnectionFailed (QXmpp::SendError::Disconnected,
+    QXmpp::SendError::SocketWriteError and QXmpp::SendError::ConfirmationTimeout), EncryptionError
+    or Other. After QXmpp::SendError::ConfirmationTimeout, the message may have been delivered
+    nevertheless, so sending it again can deliver it twice.
 */
 
 /*!
@@ -884,6 +904,15 @@ struct FileSharing::Sending::Data {
     \brief The error causing it, if any, e.g. a QNetworkReply::NetworkError, a QXmppStanza::Error, a
     QXmpp::SendError or a QFileDevice::FileError.
 */
+
+/*!
+    Returns whether trying again later may succeed, i.e. whether the type is
+    Type::ConnectionFailed or Type::ServiceUnavailable.
+*/
+bool FileSharing::TransferError::isTemporary() const
+{
+    return type == Type::ConnectionFailed || type == Type::ServiceUnavailable;
+}
 
 /*!
     \enum QXmpp::FileSharing::UploadFileName
@@ -1578,8 +1607,8 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
     \typedef QXmpp::FileSharing::Sending::Result
 
     Contains QXmpp::FileSharing::Sent, QXmpp::FileSharing::PartiallySent, QXmpp::Cancelled or
-    QXmppError. Cancelled and errors mean that nothing has been sent. Errors of uploading a file
-    hold a QXmpp::FileSharing::TransferError, errors of sending a message a QXmpp::SendError.
+    QXmpp::FileSharing::TransferError. Cancelled and errors mean that nothing has been sent. Errors
+    of sending the message are mapped as described for QXmpp::FileSharing::TransferError::Type.
 */
 
 FileSharing::SendingFile::SendingFile()
@@ -1594,12 +1623,10 @@ QBindable<FileSharing::SendingFile::State> FileSharing::SendingFile::state() con
 }
 
 /*!
-    Returns why the file could not be uploaded or sent, if its state is State::Failed.
-
-    Errors of uploading the file hold a QXmpp::FileSharing::TransferError, errors of sending its
-    sources a QXmpp::SendError.
+    Returns why the file could not be uploaded or its sources could not be sent, if its state is
+    State::Failed.
 */
-std::optional<QXmppError> FileSharing::SendingFile::error() const
+std::optional<FileSharing::TransferError> FileSharing::SendingFile::error() const
 {
     return d->error;
 }
@@ -1997,7 +2024,7 @@ struct QXmpp::Private::FileSharingManagerImpl {
     {
         return std::visit(
             overloaded {
-                [](QXmppError &&error) -> FileSharing::Sending::Result { return transferError(std::move(error)); },
+                [](QXmppError &&error) -> FileSharing::Sending::Result { return toTransferError(std::move(error)); },
                 [](Cancelled &&cancelled) -> FileSharing::Sending::Result { return cancelled; },
                 [](FileSharing::Uploaded &&) -> FileSharing::Sending::Result { Q_UNREACHABLE(); },
             },
@@ -2967,13 +2994,14 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
         events->messageResult = std::move(result);
         events->notify();
     };
-    auto fail = [&](FileSharing::Sending::Result &&result) {
+    // takes a FileSharing::Sending::Result or a QXmppError
+    auto fail = [&](auto &&result) {
         for (const auto &file : files) {
             if (file.d->upload && !file.d->upload->isFinished()) {
                 file.d->upload->cancel();
             }
         }
-        sending->finish(std::move(result));
+        sending->finish(std::forward<decltype(result)>(result));
     };
     auto wait = [events] {
         events->waiting = true;
@@ -3169,7 +3197,7 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
         // nothing has been sent by attachFiles()
         if (auto failed = std::ranges::find_if(files, [](const SendingFile &file) { return file.d->error.has_value(); });
             failed != files.end()) {
-            sending->finish(QXmppError(*failed->d->error));
+            sending->finish(FileSharing::Sending::Result(*failed->d->error));
         } else {
             sending->finish(Cancelled());
         }

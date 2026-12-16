@@ -1849,6 +1849,7 @@ class tst_QXmppFileSharingManager : public QObject
 private:
     Q_SLOT void init();
     Q_SLOT void sendFile();
+    Q_SLOT void transferErrorTemporary();
     Q_SLOT void generateMetadata();
     Q_SLOT void generateMetadataCancel_data();
     Q_SLOT void generateMetadataCancel();
@@ -1961,6 +1962,16 @@ void tst_QXmppFileSharingManager::sendFile()
     auto laterTask = sending.result();
     QVERIFY(laterTask.isFinished());
     expectFutureVariant<Sent>(laterTask);
+}
+
+void tst_QXmppFileSharingManager::transferErrorTemporary()
+{
+    using Type = TransferError::Type;
+    QVERIFY(TransferError { Type::ConnectionFailed }.isTemporary());
+    QVERIFY(TransferError { Type::ServiceUnavailable }.isTemporary());
+    QVERIFY(!TransferError { Type::NotFound }.isTemporary());
+    QVERIFY(!TransferError { Type::EncryptionError }.isTemporary());
+    QVERIFY(!TransferError { Type::Other }.isTemporary());
 }
 
 void tst_QXmppFileSharingManager::generateMetadata()
@@ -2228,7 +2239,9 @@ void tst_QXmppFileSharingManager::sendUploadedEncryptionMismatch()
     auto encryptedSending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { unencryptedFile } }, SendMode::UploadFirst, params);
     auto encryptedTask = encryptedSending.result();
     QVERIFY(encryptedTask.isFinished());
-    QCOMPARE(expectFutureVariant<QXmppError>(encryptedTask).value<QXmpp::SendError>(), QXmpp::SendError::EncryptionError);
+    const auto encryptionError = expectFutureVariant<QXmpp::FileSharing::TransferError>(encryptedTask);
+    QCOMPARE(encryptionError.type, QXmpp::FileSharing::TransferError::Type::EncryptionError);
+    QCOMPARE(std::any_cast<QXmpp::SendError>(encryptionError.details), QXmpp::SendError::EncryptionError);
 
     QVERIFY(httpProvider->pending.empty());
     client->expectNoPacket();
@@ -2266,7 +2279,7 @@ void tst_QXmppFileSharingManager::uploadFailure()
     // the other upload is cancelled
     httpProvider->finish(1, QXmppError { u"Upload failed"_s, {} });
     QTRY_VERIFY(task.isFinished());
-    QCOMPARE(expectFutureVariant<QXmppError>(task).description, u"Upload failed"_s);
+    QCOMPARE(expectFutureVariant<QXmpp::FileSharing::TransferError>(task).description, u"Upload failed"_s);
     QCOMPARE(sending.state().value(), Sending::State::Failed);
     QVERIFY(!httpProvider->pending.at(0).reportFinished);
     client->expectNoPacket();
@@ -2290,7 +2303,7 @@ void tst_QXmppFileSharingManager::uploadQueue()
 
     // the waiting files are not uploaded anymore
     QTRY_VERIFY(task.isFinished());
-    expectFutureVariant<QXmppError>(task);
+    expectFutureVariant<QXmpp::FileSharing::TransferError>(task);
     QCOMPARE(httpProvider->pending.size(), size_t(4));
     for (const auto &file : sending.files()) {
         QVERIFY(file.state().value() == SendingFile::State::Failed || file.state().value() == SendingFile::State::Cancelled);
@@ -2352,8 +2365,8 @@ void tst_QXmppFileSharingManager::fileChanged()
     httpProvider->finish(0, std::any(HttpProvider::createSource(0)));
 
     QTRY_VERIFY(task.isFinished());
-    const auto error = expectFutureVariant<QXmppError>(task);
-    QCOMPARE(unwrap(error.value<TransferError>()).type, TransferError::Type::FileError);
+    const auto error = expectFutureVariant<QXmpp::FileSharing::TransferError>(task);
+    QCOMPARE(error.type, TransferError::Type::FileError);
     client->expectNoPacket();
 }
 
@@ -2429,11 +2442,9 @@ void tst_QXmppFileSharingManager::uploadErrorTypes()
     httpProvider->finish(0, QXmppError { u"Upload failed"_s, details });
     QTRY_VERIFY(task.isFinished());
 
-    for (const auto &error : { expectFutureVariant<QXmppError>(task), *sending.files().constFirst().error() }) {
-        const auto transferError = error.value<TransferError>();
-        QVERIFY(transferError);
-        QCOMPARE(transferError->type, type);
-        QCOMPARE(transferError->details.type(), details.type());
+    for (const auto &error : { expectFutureVariant<QXmpp::FileSharing::TransferError>(task), *sending.files().constFirst().error() }) {
+        QCOMPARE(error.type, type);
+        QCOMPARE(error.details.type(), details.type());
     }
 }
 
@@ -2444,7 +2455,7 @@ void tst_QXmppFileSharingManager::missingProvider()
     auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, SendMode::UploadFirst, params);
     auto task = sending.result();
     QVERIFY(task.isFinished());
-    QCOMPARE(expectFutureVariant<QXmppError>(task).value<TransferError>()->type, TransferError::Type::NoUploadService);
+    QCOMPARE(expectFutureVariant<QXmpp::FileSharing::TransferError>(task).type, TransferError::Type::NoUploadService);
     QVERIFY(httpProvider->pending.empty());
 }
 
@@ -2776,7 +2787,7 @@ void tst_QXmppFileSharingManager::attachSourcesNotSent()
     auto messageTask = sending.sentMessage();
 
     httpProvider->finish(0, QXmppError { u"Upload failed"_s, {} });
-    QCOMPARE(expectFutureVariant<QXmppError>(task).description, u"Upload failed"_s);
+    QCOMPARE(expectFutureVariant<QXmpp::FileSharing::TransferError>(task).description, u"Upload failed"_s);
     QCOMPARE(sending.state().value(), Sending::State::Failed);
     QVERIFY(messageTask.isFinished());
     QVERIFY(!messageTask.takeResult());
@@ -2787,7 +2798,7 @@ void tst_QXmppFileSharingManager::attachSourcesNotSent()
     auto missing = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { u":/missing"_s } }, SendMode::AttachSources);
     auto missingTask = missing.result();
     QVERIFY(missingTask.isFinished());
-    expectFutureVariant<QXmppError>(missingTask);
+    expectFutureVariant<QXmpp::FileSharing::TransferError>(missingTask);
     client->sendMessage(QXmppMessage({}, u"alice@example.org"_s, u"Even later"_s));
     QCOMPARE(takeMessage(*client).body(), u"Even later"_s);
 }
@@ -2856,7 +2867,7 @@ void tst_QXmppFileSharingManager::attachFiles()
     auto failing = manager->attachFiles(message, { FileToSend { u":/missing"_s, {}, u"file-c"_s } });
     auto failingTask = failing.result();
     QTRY_VERIFY(failingTask.isFinished());
-    expectFutureVariant<QXmppError>(failingTask);
+    expectFutureVariant<QXmpp::FileSharing::TransferError>(failingTask);
     QCOMPARE(failing.state().value(), Sending::State::Failed);
     client->expectNoPacket();
 }
@@ -2865,13 +2876,13 @@ void tst_QXmppFileSharingManager::attachFilesInvalid()
 {
     // no message ID
     auto task = manager->attachFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE, {}, u"file"_s } }).result();
-    expectFutureVariant<QXmppError>(task);
+    expectFutureVariant<QXmpp::FileSharing::TransferError>(task);
 
     // no file ID
     QXmppMessage message({}, u"alice@example.org"_s);
     message.setId(u"message-id"_s);
     auto task2 = manager->attachFiles(message, { FileToSend { RESOURCE_FILE } }).result();
-    expectFutureVariant<QXmppError>(task2);
+    expectFutureVariant<QXmpp::FileSharing::TransferError>(task2);
 
     QVERIFY(httpProvider->pending.empty());
     client->expectNoPacket();
@@ -2886,7 +2897,7 @@ void tst_QXmppFileSharingManager::attachFilesGroupChat()
 
     // the stanza ID assigned by the room is needed
     auto task = manager->attachFiles(message, { FileToSend { uploaded } }).result();
-    expectFutureVariant<QXmppError>(task);
+    expectFutureVariant<QXmpp::FileSharing::TransferError>(task);
     client->expectNoPacket();
 
     message.setStanzaIds({ QXmppStanzaId { u"other-id"_s, u"me@example.org"_s }, QXmppStanzaId { u"room-id"_s, ROOM_JID.toString() } });
