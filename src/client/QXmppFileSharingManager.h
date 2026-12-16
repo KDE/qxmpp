@@ -216,6 +216,7 @@ struct FileToSend {
     std::variant<QString, Uploaded> file;
     std::optional<QString> description;
     QString id;
+    std::optional<QString> fileName;
 };
 
 class QXMPP_EXPORT SendingFile
@@ -229,6 +230,7 @@ public:
         Failed,
     };
 
+    QString id() const;
     QBindable<State> state() const;
     std::optional<TransferError> error() const;
     QBindable<quint64> bytesTransferred() const;

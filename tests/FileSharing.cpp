@@ -1849,6 +1849,7 @@ class tst_QXmppFileSharingManager : public QObject
 private:
     Q_SLOT void init();
     Q_SLOT void sendFile();
+    Q_SLOT void sendFileName();
     Q_SLOT void transferErrorTemporary();
     Q_SLOT void generateMetadata();
     Q_SLOT void generateMetadataCancel_data();
@@ -1925,6 +1926,9 @@ void tst_QXmppFileSharingManager::sendFile()
     auto file = sending.files().constFirst();
     QCOMPARE(file.bytesTotal().value(), RESOURCE_FILE_SIZE);
     QCOMPARE(sending.state().value(), Sending::State::Uploading);
+    // the ID is known before the file has been uploaded
+    const auto fileId = file.id();
+    QVERIFY(!fileId.isEmpty());
 
     auto task = sending.result();
     QTRY_VERIFY(client->hasPacket());
@@ -1938,8 +1942,9 @@ void tst_QXmppFileSharingManager::sendFile()
     QCOMPARE(file.bytesTotal().value(), RESOURCE_FILE_SIZE);
 
     const auto uploaded = unwrap(file.uploaded().value());
-    QVERIFY(!uploaded.fileShare.id().isEmpty());
+    QCOMPARE(uploaded.fileShare.id(), fileId);
     QCOMPARE(uploaded.fileShare.metadata().description(), u"An image"_s);
+    QCOMPARE(uploaded.fileShare.metadata().filename(), u"test.svg"_s);
 
     // the URL is the body for clients without stateless file sharing
     auto message = takeMessage(*client);
@@ -1962,6 +1967,28 @@ void tst_QXmppFileSharingManager::sendFile()
     auto laterTask = sending.result();
     QVERIFY(laterTask.isFinished());
     expectFutureVariant<Sent>(laterTask);
+}
+
+void tst_QXmppFileSharingManager::sendFileName()
+{
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { .file = RESOURCE_FILE, .id = u"drawing"_s, .fileName = u"drawing.svg"_s } });
+    QCOMPARE(sending.files().constFirst().id(), u"drawing"_s);
+    QTRY_VERIFY(client->hasPacket());
+    acknowledge(*client, 1);
+    auto message = takeMessage(*client);
+    QCOMPARE(message.sharedFiles().constFirst().id(), u"drawing"_s);
+    auto metadata = message.sharedFiles().constFirst().metadata();
+    QCOMPARE(metadata.filename(), u"drawing.svg"_s);
+    // the type is still determined from the file
+    QCOMPARE(unwrap(metadata.mediaType()).name(), u"image/svg+xml"_s);
+
+    // the name of an earlier upload is replaced
+    auto earlier = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { .file = uploadedFile({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/earlier"_s)) }), .fileName = u"renamed.svg"_s } });
+    QTRY_VERIFY(client->hasPacket());
+    acknowledge(*client, 1);
+    message = takeMessage(*client);
+    QCOMPARE(message.sharedFiles().constFirst().metadata().filename(), u"renamed.svg"_s);
+    QCOMPARE(earlier.files().constFirst().id(), message.sharedFiles().constFirst().id());
 }
 
 void tst_QXmppFileSharingManager::transferErrorTemporary()
