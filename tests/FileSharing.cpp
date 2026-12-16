@@ -1676,8 +1676,7 @@ static const auto RESOURCE_FILE = u":/test.svg"_s;
 // The files of a received message, as applications get them.
 static FileSharing::ReceivedFiles receivedFilesOf(const Messages::Context &context)
 {
-    const auto &metadata = context.e2eeMetadata();
-    return FileSharing::receivedFiles(context.message(), metadata && metadata->contentEncryption() == E2ee::ContentEncryption::BodyOnly);
+    return FileSharing::receivedFiles(context.message(), context);
 }
 
 constexpr quint64 RESOURCE_FILE_SIZE = 2280;
@@ -1903,6 +1902,7 @@ private:
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
     Q_SLOT void receiveOutOfBandDataBodyOnly();
+    Q_SLOT void receiveUndecryptable();
     Q_SLOT void acceptedSources();
 
     std::unique_ptr<TestClient> client;
@@ -3515,6 +3515,22 @@ static QXmppHash hash(HashAlgorithm algorithm)
     hash.setAlgorithm(algorithm);
     hash.setHash("hash"_ba);
     return hash;
+}
+
+void tst_QXmppFileSharingManager::receiveUndecryptable()
+{
+    QXmppMessage message(u"alice@example.org/phone"_s, u"me@example.org/res"_s);
+    QXmppFileShare file;
+    file.setId(u"injected"_s);
+    message.setSharedFiles({ file });
+
+    Messages::Context context(QXmppMessage(message), Messages::Origin::Stream);
+    MessageContextAccess::d(context).decryptionState = Messages::DecryptionState::Failed;
+    // the elements may have been added by the server
+    QVERIFY(FileSharing::receivedFiles(message, context).files.isEmpty());
+
+    MessageContextAccess::d(context).decryptionState = Messages::DecryptionState::NotEncrypted;
+    QCOMPARE(FileSharing::receivedFiles(message, context).files.size(), 1);
 }
 
 void tst_QXmppFileSharingManager::acceptedSources()
