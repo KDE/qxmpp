@@ -6,23 +6,29 @@
 
 #include "QXmppPubSubManager.h"
 
+#include "QXmppAccountMigrationManager.h"
 #include "QXmppClient.h"
 #include "QXmppConstants_p.h"
+#include "QXmppDataForm.h"
 #include "QXmppDiscoveryManager.h"
 #include "QXmppJid_p.h"
+#include "QXmppPromise.h"
 #include "QXmppPubSubAffiliation.h"
 #include "QXmppPubSubBaseItem.h"
 #include "QXmppPubSubEventHandler.h"
+#include "QXmppPubSubNodeConfig.h"
 #include "QXmppPubSubSubscribeOptions.h"
 #include "QXmppPubSubSubscription.h"
 #include "QXmppStanza.h"
 #include "QXmppStanzaHandling_p.h"
 #include "QXmppUtils.h"
 #include "QXmppUtils_p.h"
+#include "QXmppXmlElement.h"
 
 #include "Algorithms.h"
 #include "Async.h"
 #include "StringLiterals.h"
+#include "XmlWriter.h"
 
 #include <QDomElement>
 
@@ -129,6 +135,20 @@ using namespace QXmpp::Private;
         \li return subscription on success
         \li correctly handle configuration required (and other) cases
     \endlist
+
+    \section1 Account migration
+
+    With QXmppAccountMigrationManager, all PEP nodes of the account are exported with their
+    configuration, affiliations, subscriptions and items as defined in \xep{0227}{Portable
+    Import/Export Format for XMPP-IM Servers}, e.g. also the \xep{0402}{PEP Native Bookmarks}.
+    Only the node of \xep{0283}{Moved} is not exported, it applies to the old account only. Nodes
+    that cannot be exported are reported via QXmppAccountMigrationManager::errorOccurred().
+
+    On import, the nodes are created with their configuration, existing nodes are configured.
+    The affiliations and subscriptions of the old and the new account are not imported. If a node
+    can neither be created nor exists, its items are not published, which could create the node
+    with the default configuration. Errors are reported via
+    QXmppAccountMigrationManager::errorOccurred() and do not abort the import.
 
     \include hook-usage.qdocinc QXmppPubSubManager
 
@@ -239,6 +259,442 @@ using namespace QXmpp::Private;
     error (QXmppStanza::Error).
 */
 
+namespace QXmpp::Private {
+
+// Item with an arbitrary payload, used to export and import the items of all PEP nodes.
+struct PepExportItem : QXmppPubSubBaseItem {
+    std::optional<Xml::Element> payload;
+
+    void parsePayload(const QDomElement &el) override
+    {
+        payload = Xml::Element::fromDom(el);
+    }
+    void serializePayload(QXmlStreamWriter *writer) const override
+    {
+        if (payload) {
+            XmlWriter w(writer);
+            payload->toXml(w);
+        }
+    }
+};
+
+// Configuration, affiliations and subscriptions of the own PEP nodes, stored as
+// <pubsub xmlns='http://jabber.org/protocol/pubsub#owner'/> (XEP-0227, section 4.6.1).
+struct PepNodesData {
+    struct Node {
+        QString name;
+        std::optional<QXmppPubSubNodeConfig> config;
+        QList<QXmppPubSubAffiliation> affiliations;
+        QList<QXmppPubSubSubscription> subscriptions;
+    };
+
+    std::vector<Node> nodes;
+
+    Node &node(const QString &name)
+    {
+        auto it = std::ranges::find(nodes, name, &Node::name);
+        if (it == nodes.end()) {
+            return nodes.emplace_back(Node { name });
+        }
+        return *it;
+    }
+
+    static std::variant<PepNodesData, QXmppError> fromDom(const QDomElement &el)
+    {
+        if (el.tagName() != u"pubsub" || el.namespaceURI() != ns_pubsub_owner) {
+            return QXmppError { u"Invalid element."_s, {} };
+        }
+
+        PepNodesData data;
+        for (const auto &child : iterChildElements(el, {}, ns_pubsub_owner)) {
+            const auto nodeName = child.attribute(u"node"_s);
+            if (nodeName.isEmpty()) {
+                continue;
+            }
+
+            if (child.tagName() == u"configure") {
+                QXmppDataForm form;
+                form.parse(firstChildElement(child, u"x", ns_data));
+                if (auto config = QXmppPubSubNodeConfig::fromDataForm(form)) {
+                    data.node(nodeName).config = std::move(*config);
+                } else {
+                    return QXmppError { u"Invalid configuration of PEP node '%1'."_s.arg(nodeName), {} };
+                }
+            } else if (child.tagName() == u"affiliations") {
+                auto &node = data.node(nodeName);
+                for (const auto &affiliationEl : iterChildElements(child, u"affiliation", ns_pubsub_owner)) {
+                    QXmppPubSubAffiliation affiliation;
+                    affiliation.parse(affiliationEl);
+                    node.affiliations.push_back(std::move(affiliation));
+                }
+            } else if (child.tagName() == u"subscriptions") {
+                auto &node = data.node(nodeName);
+                for (const auto &subscriptionEl : iterChildElements(child, u"subscription", ns_pubsub_owner)) {
+                    QXmppPubSubSubscription subscription;
+                    subscription.parse(subscriptionEl);
+                    node.subscriptions.push_back(std::move(subscription));
+                }
+            }
+        }
+        return data;
+    }
+
+    void toXml(XmlWriter &w) const
+    {
+        w.write(Element {
+            { u"pubsub", ns_pubsub_owner },
+            [&] {
+                for (const auto &node : nodes) {
+                    if (node.config) {
+                        w.write(Element { u"configure", Attribute { u"node", node.name }, node.config->toDataForm() });
+                    }
+                    if (!node.affiliations.isEmpty()) {
+                        w.write(Element { u"affiliations", Attribute { u"node", node.name }, node.affiliations });
+                    }
+                    if (!node.subscriptions.isEmpty()) {
+                        w.write(Element { u"subscriptions", Attribute { u"node", node.name }, node.subscriptions });
+                    }
+                }
+            },
+        });
+    }
+};
+
+// Items of the own PEP nodes, stored as <pubsub xmlns='http://jabber.org/protocol/pubsub'/>
+// (XEP-0227, section 4.6.2).
+struct PepItemsData {
+    struct Node {
+        QString name;
+        QList<PepExportItem> items;
+    };
+
+    std::vector<Node> nodes;
+
+    static std::variant<PepItemsData, QXmppError> fromDom(const QDomElement &el)
+    {
+        if (el.tagName() != u"pubsub" || el.namespaceURI() != ns_pubsub) {
+            return QXmppError { u"Invalid element."_s, {} };
+        }
+
+        PepItemsData data;
+        for (const auto &itemsEl : iterChildElements(el, u"items", ns_pubsub)) {
+            Node node { itemsEl.attribute(u"node"_s) };
+            if (node.name.isEmpty()) {
+                continue;
+            }
+            for (const auto &itemEl : iterChildElements(itemsEl, u"item", ns_pubsub)) {
+                PepExportItem item;
+                item.parse(itemEl);
+                node.items.push_back(std::move(item));
+            }
+            data.nodes.push_back(std::move(node));
+        }
+        return data;
+    }
+
+    void toXml(XmlWriter &w) const
+    {
+        w.write(Element {
+            { u"pubsub", ns_pubsub },
+            [&] {
+                for (const auto &node : nodes) {
+                    w.write(Element {
+                        u"items",
+                        Attribute { u"node", node.name },
+                        [&] {
+                            for (const auto &item : node.items) {
+                                item.toXml(w.writer());
+                            }
+                        },
+                    });
+                }
+            },
+        });
+    }
+};
+
+// Accounts without PEP nodes have no elements.
+static void serializePepNodesData(const PepNodesData &data, QXmlStreamWriter &writer)
+{
+    if (!data.nodes.empty()) {
+        XmlWriter(&writer).write(data);
+    }
+}
+
+static void serializePepItemsData(const PepItemsData &data, QXmlStreamWriter &writer)
+{
+    if (!data.nodes.empty()) {
+        XmlWriter(&writer).write(data);
+    }
+}
+
+// Whether the service does not support a request, e.g. requesting the subscriptions of a node.
+static bool isUnsupported(const QXmppError &error)
+{
+    using Condition = QXmppStanza::Error::Condition;
+    if (auto stanzaError = error.value<QXmppStanza::Error>()) {
+        return stanzaError->condition() == Condition::FeatureNotImplemented ||
+            stanzaError->condition() == Condition::ServiceUnavailable;
+    }
+    return false;
+}
+
+static QXmppError pepNodeError(QStringView action, const QString &node, QXmppError error)
+{
+    error.description = u"Could not %1 PEP node '%2': %3"_s.arg(action, node, error.description);
+    return error;
+}
+
+static QXmppTask<QXmppPubSubManager::SubscriptionsResult> requestOwnerSubscriptions(QXmppClient *client, QString service, QString node)
+{
+    PubSubIq request;
+    request.setType(QXmppIq::Get);
+    request.setTo(service);
+    request.setQueryType(PubSubIqBase::OwnerSubscriptions);
+    request.setQueryNode(node);
+
+    co_return parseIq<PubSubIq<>>(
+        co_await client->sendIq(std::move(request)),
+        [](auto &&iq) -> QXmppPubSubManager::SubscriptionsResult { return iq.subscriptions(); });
+}
+
+// XEP-0060, section 8.9.2: Modify Affiliation
+static QXmppTask<QXmppClient::EmptyResult> setOwnerAffiliations(QXmppClient *client, const QString &service, const QString &node, const QList<QXmppPubSubAffiliation> &affiliations)
+{
+    PubSubIq request;
+    request.setType(QXmppIq::Set);
+    request.setTo(service);
+    request.setQueryType(PubSubIqBase::OwnerAffiliations);
+    request.setQueryNode(node);
+    request.setAffiliations(affiliations);
+    return client->sendGenericIq(std::move(request));
+}
+
+// XEP-0060, section 8.8.2: Modify Subscriptions
+static QXmppTask<QXmppClient::EmptyResult> setOwnerSubscriptions(QXmppClient *client, const QString &service, const QString &node, const QList<QXmppPubSubSubscription> &subscriptions)
+{
+    PubSubIq request;
+    request.setType(QXmppIq::Set);
+    request.setTo(service);
+    request.setQueryType(PubSubIqBase::OwnerSubscriptions);
+    request.setQueryNode(node);
+    // The subscription IDs and options are not transferable.
+    request.setSubscriptions(transform<QList<QXmppPubSubSubscription>>(subscriptions, [](const auto &subscription) {
+        return QXmppPubSubSubscription(subscription.jid(), {}, {}, subscription.state());
+    }));
+    return client->sendGenericIq(std::move(request));
+}
+
+static QXmppTask<Result<QList<PepExportItem>>> requestPepNodeItems(QXmppPubSubManager *manager, QString ownJid, QString node)
+{
+    auto result = co_await manager->requestOwnPepItems<PepExportItem>(node);
+    if (hasError(result)) {
+        co_return getError(std::move(result));
+    }
+    auto value = getValue(std::move(result));
+    auto &items = value.items;
+
+    // The service returned only a part of the items, request the remaining ones by their IDs.
+    if (const auto &continuation = value.continuation;
+        continuation && (continuation->count() < 0 || continuation->count() > items.size())) {
+        auto idsResult = co_await manager->requestOwnPepItemIds(node);
+        if (hasError(idsResult)) {
+            co_return getError(std::move(idsResult));
+        }
+        auto missingIds = getValue(std::move(idsResult));
+        missingIds.removeIf([&](const QString &id) {
+            return std::ranges::any_of(items, [&](const PepExportItem &item) { return item.id() == id; });
+        });
+
+        if (!missingIds.isEmpty()) {
+            auto missingResult = co_await manager->requestItems<PepExportItem>(ownJid, node, missingIds);
+            if (hasError(missingResult)) {
+                co_return getError(std::move(missingResult));
+            }
+            items.append(getValue(std::move(missingResult)).items);
+        }
+    }
+    co_return std::move(items);
+}
+
+struct PepData {
+    PepNodesData nodes;
+    PepItemsData items;
+};
+
+static QXmppTask<Result<PepData>> exportPep(QXmppPubSubManager *manager, QXmppClient *client, AccountMigration::ExportContext context)
+{
+    auto nodesResult = co_await manager->requestOwnPepNodes();
+    if (hasError(nodesResult)) {
+        auto error = getError(std::move(nodesResult));
+        if (isUnsupported(error)) {
+            co_return PepData();
+        }
+        co_return error;
+    }
+    auto nodeNames = getValue(std::move(nodesResult));
+    // The notice that the old account moved (XEP-0283) does not apply to the new account.
+    nodeNames.removeAll(ns_moved.toString());
+
+    struct NodeRequests {
+        QString name;
+        QXmppTask<QXmppPubSubManager::NodeConfigResult> config;
+        QXmppTask<Result<QList<PepExportItem>>> items;
+        QXmppTask<QXmppPubSubManager::AffiliationsResult> affiliations;
+        QXmppTask<QXmppPubSubManager::SubscriptionsResult> subscriptions;
+    };
+
+    // The requests for all nodes run in parallel.
+    const auto ownJid = client->configuration().jidBare();
+    auto requests = transform<std::vector<NodeRequests>>(nodeNames, [&](const QString &node) {
+        return NodeRequests {
+            node,
+            manager->requestOwnPepNodeConfiguration(node),
+            requestPepNodeItems(manager, ownJid, node),
+            manager->requestNodeAffiliations(ownJid, node),
+            requestOwnerSubscriptions(client, ownJid, node),
+        };
+    });
+
+    PepNodesData nodesData;
+    PepItemsData itemsData;
+    for (auto &request : requests) {
+        auto config = co_await request.config;
+        auto items = co_await request.items;
+        auto affiliations = co_await request.affiliations;
+        auto subscriptions = co_await request.subscriptions;
+
+        // A node can only be imported with its configuration and items.
+        if (hasError(config)) {
+            context.reportError(pepNodeError(u"export", request.name, getError(std::move(config))));
+            continue;
+        }
+        if (hasError(items)) {
+            context.reportError(pepNodeError(u"export", request.name, getError(std::move(items))));
+            continue;
+        }
+
+        PepNodesData::Node node { request.name, getValue(std::move(config)) };
+        if (hasValue(affiliations)) {
+            node.affiliations = getValue(std::move(affiliations));
+            for (auto &affiliation : node.affiliations) {
+                affiliation.setNode({});
+            }
+        } else if (auto error = getError(std::move(affiliations)); !isUnsupported(error)) {
+            context.reportError(pepNodeError(u"export the affiliations of", request.name, std::move(error)));
+        }
+        if (hasValue(subscriptions)) {
+            node.subscriptions = getValue(std::move(subscriptions));
+            for (auto &subscription : node.subscriptions) {
+                subscription.setNode({});
+            }
+        } else if (auto error = getError(std::move(subscriptions)); !isUnsupported(error)) {
+            context.reportError(pepNodeError(u"export the subscriptions of", request.name, std::move(error)));
+        }
+        nodesData.nodes.push_back(std::move(node));
+
+        auto nodeItems = getValue(std::move(items));
+        for (auto &item : nodeItems) {
+            // set by the new service
+            item.setPublisher({});
+        }
+        itemsData.nodes.push_back({ request.name, std::move(nodeItems) });
+    }
+
+    co_return PepData { std::move(nodesData), std::move(itemsData) };
+}
+
+// The items are stored in a separate element, they are passed via the promise.
+static QXmppTask<Result<PepNodesData>> exportPepData(QXmppPubSubManager *manager, QXmppClient *client, AccountMigration::ExportContext context, QXmppPromise<Result<PepItemsData>> items)
+{
+    auto result = co_await exportPep(manager, client, std::move(context));
+    if (hasError(result)) {
+        items.finish(Result<PepItemsData>(PepItemsData()));
+        co_return getError(std::move(result));
+    }
+    auto data = getValue(std::move(result));
+    items.finish(Result<PepItemsData>(std::move(data.items)));
+    co_return std::move(data.nodes);
+}
+
+static QXmppTask<Result<>> importPepNode(QXmppPubSubManager *manager, QXmppClient *client, AccountMigration::ImportContext context, PepNodesData::Node node, QList<PepExportItem> items)
+{
+    auto created = co_await (node.config ? manager->createOwnPepNode(node.name, *node.config)
+                                         : manager->createOwnPepNode(node.name));
+    if (hasError(created)) {
+        auto error = getError(std::move(created));
+        auto stanzaError = error.value<QXmppStanza::Error>();
+        if (!stanzaError || stanzaError->condition() != QXmppStanza::Error::Conflict) {
+            // Without the node, publishing would create it with the default configuration, e.g.
+            // with a more open access model.
+            context.reportError(pepNodeError(u"import", node.name, std::move(error)));
+            co_return Success();
+        }
+
+        // The node exists already, e.g. created by another extension after connecting.
+        if (node.config) {
+            auto configured = co_await manager->configureOwnPepNode(node.name, *node.config);
+            if (hasError(configured)) {
+                context.reportError(pepNodeError(u"import the configuration of", node.name, getError(std::move(configured))));
+            }
+        }
+    }
+
+    // The affiliations and subscriptions of the old account are replaced by the ones of the new
+    // account.
+    const auto oldJid = context.data().accountJid();
+    const auto ownJid = client->configuration().jidBare();
+    const auto isOwnJid = [&](const QString &jid) {
+        return bareJidsEqual(jid, oldJid) || bareJidsEqual(jid, ownJid);
+    };
+
+    node.affiliations.removeIf([&](const auto &affiliation) { return isOwnJid(affiliation.jid()); });
+    if (!node.affiliations.isEmpty()) {
+        auto result = co_await setOwnerAffiliations(client, ownJid, node.name, node.affiliations);
+        if (hasError(result)) {
+            context.reportError(pepNodeError(u"import the affiliations of", node.name, getError(std::move(result))));
+        }
+    }
+
+    node.subscriptions.removeIf([&](const auto &subscription) { return isOwnJid(subscription.jid()); });
+    if (!node.subscriptions.isEmpty()) {
+        auto result = co_await setOwnerSubscriptions(client, ownJid, node.name, node.subscriptions);
+        if (hasError(result)) {
+            context.reportError(pepNodeError(u"import the subscriptions of", node.name, getError(std::move(result))));
+        }
+    }
+
+    // One by one, publishing multiple items at once is not supported by all services.
+    for (const auto &item : std::as_const(items)) {
+        auto result = co_await manager->publishOwnPepItem(node.name, item);
+        if (hasError(result)) {
+            context.reportError(pepNodeError(u"import the items of", node.name, getError(std::move(result))));
+            break;
+        }
+    }
+    co_return Success();
+}
+
+static void importPepData(QXmppPubSubManager *manager, QXmppClient *client, AccountMigration::ImportContext &context)
+{
+    auto nodesData = context.data().extension<PepNodesData>().value_or(PepNodesData());
+    auto itemsData = context.data().extension<PepItemsData>().value_or(PepItemsData());
+
+    // nodes with items, but without configuration
+    for (const auto &itemsNode : itemsData.nodes) {
+        nodesData.node(itemsNode.name);
+    }
+
+    for (auto &node : nodesData.nodes) {
+        auto itemsNode = std::ranges::find(itemsData.nodes, node.name, &PepItemsData::Node::name);
+        auto items = itemsNode != itemsData.nodes.end() ? std::move(itemsNode->items) : QList<PepExportItem>();
+        // The nodes are imported in parallel.
+        context.addTask(importPepNode(manager, client, context, std::move(node), std::move(items)));
+    }
+}
+
+}  // namespace QXmpp::Private
+
 /*! Default constructor. */
 QXmppPubSubManager::QXmppPubSubManager()
 {
@@ -246,6 +702,22 @@ QXmppPubSubManager::QXmppPubSubManager()
     hooks().add<Disco::CollectInfo>([](QList<QString> &features, auto &) {
         features << staticString(ns_pubsub_rsm);
     });
+
+    // data import/export
+    hooks().add<AccountMigration::Import>([this](AccountMigration::ImportContext &context) {
+        importPepData(this, client(), context);
+    });
+    hooks().add<AccountMigration::Export>([this](AccountMigration::ExportContext &context) {
+        QXmppPromise<QXmpp::Result<PepItemsData>> items;
+        context.addTask(items.task());
+        context.addTask(exportPepData(this, client(), context, std::move(items)));
+    });
+
+    using Format = QXmppExportData::Format;
+    QXmppExportData::registerExtension<PepNodesData, PepNodesData::fromDom, serializePepNodesData>(u"pubsub", ns_pubsub_owner);
+    QXmppExportData::registerExtension<PepNodesData, PepNodesData::fromDom, serializePepNodesData>(Format::Xep0227, u"pubsub", ns_pubsub_owner);
+    QXmppExportData::registerExtension<PepItemsData, PepItemsData::fromDom, serializePepItemsData>(u"pubsub", ns_pubsub);
+    QXmppExportData::registerExtension<PepItemsData, PepItemsData::fromDom, serializePepItemsData>(Format::Xep0227, u"pubsub", ns_pubsub);
 }
 
 /*! Default destructor. */

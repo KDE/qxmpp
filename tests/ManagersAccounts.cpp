@@ -737,6 +737,9 @@ private:
     Q_SLOT void testRealImportExport();
     Q_SLOT void testSerialization();
     Q_SLOT void testSerializationXep0227();
+    Q_SLOT void testPepImportExport();
+    Q_SLOT void testPepImportWithoutNode();
+    Q_SLOT void testPrivateStorageImportExport();
 };
 
 struct DataExtension {
@@ -754,6 +757,567 @@ static auto serializeDataExtension(const DataExtension &ext, QXmlStreamWriter &w
     w.writeDefaultNamespace("org.qxmpp.tests");
     w.writeCharacters(ext.data);
     w.writeEndElement();
+}
+
+// Answers the request for the own PEP nodes of the export with no nodes.
+static void expectNoPepNodes(TestClient *client)
+{
+    auto id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='get'>"
+        "<query xmlns='http://jabber.org/protocol/disco#items'/>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'>"
+                   "<query xmlns='http://jabber.org/protocol/disco#items'/>"
+                   "</iq>"_s
+                       .arg(id));
+}
+
+void tst_QXmppAccountMigrationManager::testPepImportExport()
+{
+    auto client = newClient(false, false);
+    client->addNewExtension<QXmppDiscoveryManager>();
+    client->addNewExtension<QXmppPubSubManager>();
+    auto *manager = client->findExtension<QXmppAccountMigrationManager>();
+
+    QList<QXmppError> errors;
+    connect(manager, &QXmppAccountMigrationManager::errorOccurred, this, [&](const QXmppError &error) {
+        errors << error;
+    });
+
+    auto exportTask = manager->exportData();
+
+    auto id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='get'>"
+        "<query xmlns='http://jabber.org/protocol/disco#items'/>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'>"
+                   "<query xmlns='http://jabber.org/protocol/disco#items'>"
+                   "<item jid='pasnox@xmpp.example' node='urn:xmpp:bookmarks:1'/>"
+                   "<item jid='pasnox@xmpp.example' node='http://jabber.org/protocol/nick'/>"
+                   "<item jid='pasnox@xmpp.example' node='urn:xmpp:forbidden'/>"
+                   "<item jid='pasnox@xmpp.example' node='urn:xmpp:moved:1'/>"
+                   "</query>"
+                   "</iq>"_s
+                       .arg(id));
+
+    // bookmarks node: whitelisted, with an affiliation and a subscription, the service returns
+    // only the first item
+    id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='get'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+        "<configure node='urn:xmpp:bookmarks:1'/>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'>"
+                   "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+                   "<configure node='urn:xmpp:bookmarks:1'>"
+                   "<x xmlns='jabber:x:data' type='form'>"
+                   "<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/pubsub#node_config</value></field>"
+                   "<field var='pubsub#access_model' type='list-single'>"
+                   "<option><value>open</value></option>"
+                   "<option><value>whitelist</value></option>"
+                   "<value>whitelist</value>"
+                   "</field>"
+                   "<field var='pubsub#max_items' type='text-single'><value>max</value></field>"
+                   "</x>"
+                   "</configure>"
+                   "</pubsub>"
+                   "</iq>"_s
+                       .arg(id));
+
+    id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='get'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+        "<items node='urn:xmpp:bookmarks:1'/>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'>"
+                   "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+                   "<items node='urn:xmpp:bookmarks:1'>"
+                   "<item id='orchard@chat.example' publisher='pasnox@xmpp.example'>"
+                   "<conference xmlns='urn:xmpp:bookmarks:1' name='The Orchard'>"
+                   "<nick>Nox</nick>"
+                   "<password>secret</password>"
+                   "<extensions><state xmlns='http://myclient.example/bookmark/state' minimized='true'/></extensions>"
+                   "</conference>"
+                   "</item>"
+                   "</items>"
+                   "<set xmlns='http://jabber.org/protocol/rsm'><first index='0'>a</first><last>a</last><count>2</count></set>"
+                   "</pubsub>"
+                   "</iq>"_s
+                       .arg(id));
+
+    id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='get'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+        "<affiliations node='urn:xmpp:bookmarks:1'/>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'>"
+                   "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+                   "<affiliations node='urn:xmpp:bookmarks:1'>"
+                   "<affiliation jid='pasnox@xmpp.example' affiliation='owner'/>"
+                   "<affiliation jid='mercutio@example.net' affiliation='member'/>"
+                   "</affiliations>"
+                   "</pubsub>"
+                   "</iq>"_s
+                       .arg(id));
+
+    id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='get'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+        "<subscriptions node='urn:xmpp:bookmarks:1'/>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'>"
+                   "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+                   "<subscriptions node='urn:xmpp:bookmarks:1'>"
+                   "<subscription jid='mercutio@example.net' subscription='subscribed' subid='123-abc'/>"
+                   "<subscription jid='pasnox@xmpp.example/desktop' subscription='subscribed' subid='456-def'/>"
+                   "</subscriptions>"
+                   "</pubsub>"
+                   "</iq>"_s
+                       .arg(id));
+
+    // the remaining item is requested by its ID
+    id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='get'>"
+        "<query xmlns='http://jabber.org/protocol/disco#items' node='urn:xmpp:bookmarks:1'/>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'>"
+                   "<query xmlns='http://jabber.org/protocol/disco#items' node='urn:xmpp:bookmarks:1'>"
+                   "<item jid='pasnox@xmpp.example' name='orchard@chat.example'/>"
+                   "<item jid='pasnox@xmpp.example' name='play@chat.example'/>"
+                   "</query>"
+                   "</iq>"_s
+                       .arg(id));
+
+    id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='get'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+        "<items node='urn:xmpp:bookmarks:1'><item id='play@chat.example'/></items>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'>"
+                   "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+                   "<items node='urn:xmpp:bookmarks:1'>"
+                   "<item id='play@chat.example'>"
+                   "<conference xmlns='urn:xmpp:bookmarks:1' name='The Play'/>"
+                   "</item>"
+                   "</items>"
+                   "</pubsub>"
+                   "</iq>"_s
+                       .arg(id));
+
+    // nick node: the service does not support requesting affiliations
+    id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='get'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+        "<configure node='http://jabber.org/protocol/nick'/>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'>"
+                   "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+                   "<configure node='http://jabber.org/protocol/nick'>"
+                   "<x xmlns='jabber:x:data' type='form'>"
+                   "<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/pubsub#node_config</value></field>"
+                   "<field var='pubsub#access_model' type='list-single'><value>open</value></field>"
+                   "</x>"
+                   "</configure>"
+                   "</pubsub>"
+                   "</iq>"_s
+                       .arg(id));
+
+    id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='get'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+        "<items node='http://jabber.org/protocol/nick'/>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'>"
+                   "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+                   "<items node='http://jabber.org/protocol/nick'>"
+                   "<item id='current'><nick xmlns='http://jabber.org/protocol/nick'>Nox</nick></item>"
+                   "</items>"
+                   "</pubsub>"
+                   "</iq>"_s
+                       .arg(id));
+
+    id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='get'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+        "<affiliations node='http://jabber.org/protocol/nick'/>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='error'>"
+                   "<error type='cancel'>"
+                   "<feature-not-implemented xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>"
+                   "</error>"
+                   "</iq>"_s
+                       .arg(id));
+
+    id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='get'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+        "<subscriptions node='http://jabber.org/protocol/nick'/>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'>"
+                   "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+                   "<subscriptions node='http://jabber.org/protocol/nick'/>"
+                   "</pubsub>"
+                   "</iq>"_s
+                       .arg(id));
+
+    // forbidden node: the configuration cannot be requested, the node is skipped
+    for (const auto &request : {
+             u"<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'><configure node='urn:xmpp:forbidden'/></pubsub>"_s,
+             u"<pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='urn:xmpp:forbidden'/></pubsub>"_s,
+             u"<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'><affiliations node='urn:xmpp:forbidden'/></pubsub>"_s,
+             u"<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'><subscriptions node='urn:xmpp:forbidden'/></pubsub>"_s,
+         }) {
+        id = client->expectPacketRandomOrder(u"<iq to='pasnox@xmpp.example' type='get'>"_s + request + u"</iq>"_s);
+        client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='error'>"
+                       "<error type='auth'>"
+                       "<forbidden xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>"
+                       "</error>"
+                       "</iq>"_s
+                           .arg(id));
+    }
+
+    client->expectNoPacket();
+    auto data = expectFutureVariant<QXmppExportData>(exportTask);
+
+    QCOMPARE(errors.size(), 1);
+    QVERIFY(errors.constFirst().description.contains(u"urn:xmpp:forbidden"_s));
+    errors.clear();
+
+    // XEP-0227, section 4.6, the nodes are sorted by name
+    const QByteArray expectedXml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<server-data xmlns=\"urn:xmpp:pie:0\">"
+        "<host jid=\"xmpp.example\">"
+        "<user name=\"pasnox\">"
+        "<pubsub xmlns=\"http://jabber.org/protocol/pubsub\">"
+        "<items node=\"http://jabber.org/protocol/nick\">"
+        "<item id=\"current\"><nick xmlns=\"http://jabber.org/protocol/nick\">Nox</nick></item>"
+        "</items>"
+        "<items node=\"urn:xmpp:bookmarks:1\">"
+        "<item id=\"orchard@chat.example\">"
+        "<conference xmlns=\"urn:xmpp:bookmarks:1\" name=\"The Orchard\">"
+        "<nick>Nox</nick>"
+        "<password>secret</password>"
+        "<extensions><state xmlns=\"http://myclient.example/bookmark/state\" minimized=\"true\"/></extensions>"
+        "</conference>"
+        "</item>"
+        "<item id=\"play@chat.example\"><conference xmlns=\"urn:xmpp:bookmarks:1\" name=\"The Play\"/></item>"
+        "</items>"
+        "</pubsub>"
+        "<pubsub xmlns=\"http://jabber.org/protocol/pubsub#owner\">"
+        "<configure node=\"http://jabber.org/protocol/nick\">"
+        "<x xmlns=\"jabber:x:data\" type=\"form\">"
+        "<field type=\"hidden\" var=\"FORM_TYPE\"><value>http://jabber.org/protocol/pubsub#node_config</value></field>"
+        "<field type=\"list-single\" var=\"pubsub#access_model\"><value>open</value></field>"
+        "</x>"
+        "</configure>"
+        "<configure node=\"urn:xmpp:bookmarks:1\">"
+        "<x xmlns=\"jabber:x:data\" type=\"form\">"
+        "<field type=\"hidden\" var=\"FORM_TYPE\"><value>http://jabber.org/protocol/pubsub#node_config</value></field>"
+        "<field type=\"list-single\" var=\"pubsub#access_model\"><value>whitelist</value></field>"
+        "<field type=\"text-single\" var=\"pubsub#max_items\"><value>max</value></field>"
+        "</x>"
+        "</configure>"
+        "<affiliations node=\"urn:xmpp:bookmarks:1\">"
+        "<affiliation affiliation=\"owner\" jid=\"pasnox@xmpp.example\"/>"
+        "<affiliation affiliation=\"member\" jid=\"mercutio@example.net\"/>"
+        "</affiliations>"
+        "<subscriptions node=\"urn:xmpp:bookmarks:1\">"
+        "<subscription jid=\"mercutio@example.net\" subscription=\"subscribed\"/>"
+        "<subscription jid=\"pasnox@xmpp.example/desktop\" subscription=\"subscribed\"/>"
+        "</subscriptions>"
+        "</pubsub>"
+        "</user>"
+        "</host>"
+        "</server-data>\n";
+
+    const auto xml = packetToXml(data, QXmppExportData::Format::Xep0227);
+    if (xml != expectedXml) {
+        qDebug() << "Actual:\n"
+                 << xml.constData();
+    }
+    QCOMPARE(xml, expectedXml);
+
+    // round trip in both formats
+    auto parsed = expectVariant<QXmppExportData>(QXmppExportData::fromDom(xmlToDom(xml)));
+    QCOMPARE(packetToXml(parsed, QXmppExportData::Format::Xep0227), expectedXml);
+    const auto qxmppXml = packetToXml(parsed, QXmppExportData::Format::QXmpp);
+    parsed = expectVariant<QXmppExportData>(QXmppExportData::fromDom(xmlToDom(qxmppXml)));
+    QCOMPARE(packetToXml(parsed, QXmppExportData::Format::Xep0227), expectedXml);
+
+    // import into a new account
+    client->configuration().setJid(u"nox@new.example"_s);
+    auto importTask = manager->importData(parsed);
+
+    // the bookmarks node exists already and is configured
+    id = client->expectPacketRandomOrder(
+        u"<iq to='nox@new.example' type='set'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+        "<create node='urn:xmpp:bookmarks:1'/>"
+        "<configure>"
+        "<x xmlns='jabber:x:data' type='submit'>"
+        "<field type='hidden' var='FORM_TYPE'><value>http://jabber.org/protocol/pubsub#node_config</value></field>"
+        "<field type='list-single' var='pubsub#access_model'><value>whitelist</value></field>"
+        "<field type='text-single' var='pubsub#max_items'><value>max</value></field>"
+        "</x>"
+        "</configure>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='nox@new.example' type='error'>"
+                   "<error type='cancel'>"
+                   "<conflict xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>"
+                   "</error>"
+                   "</iq>"_s
+                       .arg(id));
+
+    id = client->expectPacketRandomOrder(
+        u"<iq to='nox@new.example' type='set'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+        "<create node='http://jabber.org/protocol/nick'/>"
+        "<configure>"
+        "<x xmlns='jabber:x:data' type='submit'>"
+        "<field type='hidden' var='FORM_TYPE'><value>http://jabber.org/protocol/pubsub#node_config</value></field>"
+        "<field type='list-single' var='pubsub#access_model'><value>open</value></field>"
+        "</x>"
+        "</configure>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='nox@new.example' type='result'/>"_s.arg(id));
+
+    id = client->expectPacketRandomOrder(
+        u"<iq to='nox@new.example' type='set'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+        "<configure node='urn:xmpp:bookmarks:1'>"
+        "<x xmlns='jabber:x:data' type='submit'>"
+        "<field type='hidden' var='FORM_TYPE'><value>http://jabber.org/protocol/pubsub#node_config</value></field>"
+        "<field type='list-single' var='pubsub#access_model'><value>whitelist</value></field>"
+        "<field type='text-single' var='pubsub#max_items'><value>max</value></field>"
+        "</x>"
+        "</configure>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='nox@new.example' type='result'/>"_s.arg(id));
+
+    id = client->expectPacketRandomOrder(
+        u"<iq to='nox@new.example' type='set'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+        "<publish node='http://jabber.org/protocol/nick'>"
+        "<item id='current'><nick xmlns='http://jabber.org/protocol/nick'>Nox</nick></item>"
+        "</publish>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='nox@new.example' type='result'/>"_s.arg(id));
+
+    // the affiliations and subscriptions of the old account are not imported
+    id = client->expectPacketRandomOrder(
+        u"<iq to='nox@new.example' type='set'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+        "<affiliations node='urn:xmpp:bookmarks:1'>"
+        "<affiliation affiliation='member' jid='mercutio@example.net'/>"
+        "</affiliations>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='nox@new.example' type='result'/>"_s.arg(id));
+
+    id = client->expectPacketRandomOrder(
+        u"<iq to='nox@new.example' type='set'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+        "<subscriptions node='urn:xmpp:bookmarks:1'>"
+        "<subscription jid='mercutio@example.net' subscription='subscribed'/>"
+        "</subscriptions>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='nox@new.example' type='error'>"
+                   "<error type='cancel'>"
+                   "<feature-not-implemented xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>"
+                   "</error>"
+                   "</iq>"_s
+                       .arg(id));
+
+    // the items are published one by one
+    id = client->expectPacketRandomOrder(
+        u"<iq to='nox@new.example' type='set'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+        "<publish node='urn:xmpp:bookmarks:1'>"
+        "<item id='orchard@chat.example'>"
+        "<conference xmlns='urn:xmpp:bookmarks:1' name='The Orchard'>"
+        "<nick>Nox</nick>"
+        "<password>secret</password>"
+        "<extensions><state xmlns='http://myclient.example/bookmark/state' minimized='true'/></extensions>"
+        "</conference>"
+        "</item>"
+        "</publish>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->expectNoPacket();
+    client->inject(u"<iq id='%1' from='nox@new.example' type='result'/>"_s.arg(id));
+
+    id = client->expectPacketRandomOrder(
+        u"<iq to='nox@new.example' type='set'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+        "<publish node='urn:xmpp:bookmarks:1'>"
+        "<item id='play@chat.example'><conference xmlns='urn:xmpp:bookmarks:1' name='The Play'/></item>"
+        "</publish>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='nox@new.example' type='result'/>"_s.arg(id));
+
+    client->expectNoPacket();
+    expectFutureVariant<Success>(importTask);
+
+    // failing subscriptions do not abort the import
+    QCOMPARE(errors.size(), 1);
+    QVERIFY(errors.constFirst().description.contains(u"subscriptions"_s));
+}
+
+void tst_QXmppAccountMigrationManager::testPepImportWithoutNode()
+{
+    auto client = newClient(false, false);
+    client->addNewExtension<QXmppDiscoveryManager>();
+    client->addNewExtension<QXmppPubSubManager>();
+    auto *manager = client->findExtension<QXmppAccountMigrationManager>();
+
+    QList<QXmppError> errors;
+    connect(manager, &QXmppAccountMigrationManager::errorOccurred, this, [&](const QXmppError &error) {
+        errors << error;
+    });
+
+    // items without configuration
+    const auto data = expectVariant<QXmppExportData>(QXmppExportData::fromDom(xmlToDom(
+        u"<server-data xmlns='urn:xmpp:pie:0'>"
+        "<host jid='xmpp.example'>"
+        "<user name='pasnox'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+        "<items node='urn:xmpp:bookmarks:1'>"
+        "<item id='orchard@chat.example'><conference xmlns='urn:xmpp:bookmarks:1'/></item>"
+        "</items>"
+        "</pubsub>"
+        "</user>"
+        "</host>"
+        "</server-data>"_s)));
+
+    auto importTask = manager->importData(data);
+
+    // creating the node fails: the items are not published, that could create the node with the
+    // default configuration
+    auto id = client->expectPacketRandomOrder(
+        u"<iq to='pasnox@xmpp.example' type='set'>"
+        "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+        "<create node='urn:xmpp:bookmarks:1'/>"
+        "</pubsub>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='error'>"
+                   "<error type='cancel'>"
+                   "<not-allowed xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>"
+                   "</error>"
+                   "</iq>"_s
+                       .arg(id));
+
+    client->expectNoPacket();
+    expectFutureVariant<Success>(importTask);
+    QCOMPARE(errors.size(), 1);
+}
+
+void tst_QXmppAccountMigrationManager::testPrivateStorageImportExport()
+{
+    auto client = newClient(false, false);
+    client->addNewExtension<QXmppBookmarkManager>();
+    auto *manager = client->findExtension<QXmppAccountMigrationManager>();
+
+    auto exportTask = manager->exportData();
+
+    auto id = client->expectPacketRandomOrder(
+        u"<iq type='get'>"
+        "<query xmlns='jabber:iq:private'><storage xmlns='storage:bookmarks'/></query>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' type='result'>"
+                   "<query xmlns='jabber:iq:private'>"
+                   "<storage xmlns='storage:bookmarks'>"
+                   "<conference jid='orchard@chat.example'>"
+                   "<nick>Nox</nick>"
+                   "<password>secret</password>"
+                   "</conference>"
+                   "<url url='https://example.org/'/>"
+                   "</storage>"
+                   "</query>"
+                   "</iq>"_s
+                       .arg(id));
+
+    client->expectNoPacket();
+    const auto data = expectFutureVariant<QXmppExportData>(exportTask);
+
+    // XEP-0227, section 4.3
+    const QByteArray expectedXml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<server-data xmlns=\"urn:xmpp:pie:0\">"
+        "<host jid=\"xmpp.example\">"
+        "<user name=\"pasnox\">"
+        "<query xmlns=\"jabber:iq:private\">"
+        "<storage xmlns=\"storage:bookmarks\">"
+        "<conference jid=\"orchard@chat.example\">"
+        "<nick>Nox</nick>"
+        "<password>secret</password>"
+        "</conference>"
+        "<url url=\"https://example.org/\"/>"
+        "</storage>"
+        "</query>"
+        "</user>"
+        "</host>"
+        "</server-data>\n";
+
+    const auto xml = packetToXml(data, QXmppExportData::Format::Xep0227);
+    if (xml != expectedXml) {
+        qDebug() << "Actual:\n"
+                 << xml.constData();
+    }
+    QCOMPARE(xml, expectedXml);
+
+    auto parsed = expectVariant<QXmppExportData>(QXmppExportData::fromDom(xmlToDom(xml)));
+    QCOMPARE(packetToXml(parsed, QXmppExportData::Format::Xep0227), expectedXml);
+    parsed = expectVariant<QXmppExportData>(QXmppExportData::fromDom(xmlToDom(packetToXml(parsed, QXmppExportData::Format::QXmpp))));
+    QCOMPARE(packetToXml(parsed, QXmppExportData::Format::Xep0227), expectedXml);
+
+    auto importTask = manager->importData(parsed);
+    id = client->expectPacketRandomOrder(
+        u"<iq type='set'>"
+        "<query xmlns='jabber:iq:private'>"
+        "<storage xmlns='storage:bookmarks'>"
+        "<conference jid='orchard@chat.example'>"
+        "<nick>Nox</nick>"
+        "<password>secret</password>"
+        "</conference>"
+        "<url url='https://example.org/'/>"
+        "</storage>"
+        "</query>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' type='result'/>"_s.arg(id));
+
+    client->expectNoPacket();
+    expectFutureVariant<Success>(importTask);
+
+    // Empty bookmarks are not exported, importing them could remove the PEP bookmarks.
+    exportTask = manager->exportData();
+    id = client->expectPacketRandomOrder(
+        u"<iq type='get'>"
+        "<query xmlns='jabber:iq:private'><storage xmlns='storage:bookmarks'/></query>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' type='result'>"
+                   "<query xmlns='jabber:iq:private'><storage xmlns='storage:bookmarks'/></query>"
+                   "</iq>"_s
+                       .arg(id));
+
+    importTask = manager->importData(expectFutureVariant<QXmppExportData>(exportTask));
+    client->expectNoPacket();
+    expectFutureVariant<Success>(importTask);
 }
 
 void tst_QXmppAccountMigrationManager::testImportExport()
@@ -951,6 +1515,7 @@ void tst_QXmppAccountMigrationManager::testRealImportExport()
         "</pubsub>"
         "</iq>"_s.arg(id));
 
+    expectNoPepNodes(client.get());
     client->expectNoPacket();
 
     auto data = expectFutureVariant<QXmppExportData>(exportTask);
@@ -1069,6 +1634,7 @@ void tst_QXmppAccountMigrationManager::testSerialization()
         "</iq>"_s
             .arg(packetId));
 
+    expectNoPepNodes(client.get());
     client->expectNoPacket();
 
     // test serialize

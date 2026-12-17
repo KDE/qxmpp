@@ -14,7 +14,9 @@ Run by:
 Handlers are added by:
 \list
 \li QXmppAccountMigrationManager
+\li QXmppBookmarkManager
 \li QXmppMixManager
+\li QXmppPubSubManager
 \li QXmppRosterManager
 \li QXmppVCardManager
 \endlist
@@ -30,7 +32,9 @@ Run by:
 Handlers are added by:
 \list
 \li QXmppAccountMigrationManager
+\li QXmppBookmarkManager
 \li QXmppMixManager
+\li QXmppPubSubManager
 \li QXmppRosterManager
 \li QXmppVCardManager
 \endlist
@@ -366,10 +370,15 @@ Adds handlers to the hooks:
 
 Adds handlers to the hooks:
 \list
+\li QXmpp::AccountMigration::Export
+\li QXmpp::AccountMigration::Import
 \li QXmpp::Connection::SessionEnded
 \li QXmpp::Connection::SessionStarted
 \li QXmpp::Connection::StanzaReceived
 \endlist
+
+Requires QXmppAccountMigrationManager on the client, its handlers of
+QXmpp::AccountMigration::Export and QXmpp::AccountMigration::Import are only run by it.
 
 //! [QXmppBookmarkManager]
 
@@ -618,6 +627,8 @@ run by it.
 
 Adds handlers to the hooks:
 \list
+\li QXmpp::AccountMigration::Export
+\li QXmpp::AccountMigration::Import
 \li QXmpp::Connection::StanzaReceived
 \li QXmpp::Disco::CollectInfo
 \endlist
@@ -626,6 +637,9 @@ Runs the hooks:
 \list
 \li QXmpp::PubSub::EventReceived
 \endlist
+
+Requires QXmppAccountMigrationManager on the client, its handlers of
+QXmpp::AccountMigration::Export and QXmpp::AccountMigration::Import are only run by it.
 
 //! [QXmppPubSubManager]
 

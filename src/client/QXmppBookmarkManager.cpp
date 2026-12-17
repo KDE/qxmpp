@@ -4,16 +4,21 @@
 
 #include "QXmppBookmarkManager.h"
 
+#include "QXmppAccountMigrationManager.h"
 #include "QXmppBookmarkSet.h"
 #include "QXmppClient.h"
 #include "QXmppConstants_p.h"
 #include "QXmppIq.h"
+#include "QXmppIqStanza.h"
 #include "QXmppJid_p.h"
 #include "QXmppStanzaHandling_p.h"
 #include "QXmppTask.h"
 #include "QXmppUtils.h"
 #include "QXmppUtils_p.h"
+#include "QXmppXmlElement.h"
 
+#include "Algorithms.h"
+#include "Async.h"
 #include "StringLiterals.h"
 #include "XmlWriter.h"
 
@@ -64,6 +69,94 @@ void QXmppPrivateStorageIq::toXmlElementFromChild(QXmlStreamWriter *writer) cons
     XmlWriter(writer).write(Element { { u"query", ns_private }, m_bookmarks });
 }
 
+namespace QXmpp::Private {
+
+// Private XML storage (XEP-0049) with elements of any namespace. Used as IQ payload and for the
+// account migration, stored as <query xmlns='jabber:iq:private'/> (XEP-0227, section 4.3).
+struct PrivateStorage {
+    std::vector<Xml::Element> elements;
+
+    static constexpr std::tuple XmlTag = { u"query", ns_private };
+    static std::optional<PrivateStorage> fromDom(const QDomElement &el)
+    {
+        return PrivateStorage {
+            transform<std::vector<Xml::Element>>(iterChildElements(el), &Xml::Element::fromDom),
+        };
+    }
+    void toXml(XmlWriter &w) const
+    {
+        w.write(Element { XmlTag, elements });
+    }
+};
+
+static Result<PrivateStorage> parsePrivateStorage(const QDomElement &el)
+{
+    if (el.tagName() != u"query" || el.namespaceURI() != ns_private) {
+        return QXmppError { u"Invalid element."_s, {} };
+    }
+    return *PrivateStorage::fromDom(el);
+}
+
+static void serializePrivateStorage(const PrivateStorage &data, QXmlStreamWriter &writer)
+{
+    if (!data.elements.empty()) {
+        XmlWriter(&writer).write(data);
+    }
+}
+
+// An empty element is the same as no element. Setting it could remove the XEP-0402 bookmarks on
+// servers synchronizing them with the private XML storage.
+static bool isEmpty(const Xml::Element &element)
+{
+    return element.children().empty() && element.text().isEmpty();
+}
+
+// Whether the server does not support the private XML storage.
+static bool isUnsupported(const QXmppError &error)
+{
+    using Condition = QXmppStanza::Error::Condition;
+    if (auto stanzaError = error.value<QXmppStanza::Error>()) {
+        return stanzaError->condition() == Condition::FeatureNotImplemented ||
+            stanzaError->condition() == Condition::ServiceUnavailable;
+    }
+    return false;
+}
+
+static QXmppTask<Result<PrivateStorage>> exportBookmarks(QXmppClient *client)
+{
+    auto result = co_await client->sendIq(Iq::Get<PrivateStorage> {
+        .payload = PrivateStorage { { Xml::Element(u"storage"_s, ns_bookmarks.toString()) } },
+    });
+    if (hasError(result)) {
+        auto error = getError(std::move(result));
+        if (isUnsupported(error)) {
+            co_return PrivateStorage();
+        }
+        co_return error;
+    }
+    auto storage = getValue(std::move(result));
+    std::erase_if(storage.elements, [](const auto &element) {
+        return element.tag() != u"storage" || element.xmlns() != ns_bookmarks || isEmpty(element);
+    });
+    co_return storage;
+}
+
+static void importPrivateStorage(QXmppClient *client, AccountMigration::ImportContext &context)
+{
+    const auto data = context.data().extension<PrivateStorage>();
+    if (!data) {
+        return;
+    }
+    // One request per element, a request may only contain elements of one namespace.
+    for (const auto &element : data->elements) {
+        if (!isEmpty(element)) {
+            context.addTask(client->sendIq(Iq::Set<PrivateStorage> { .payload = PrivateStorage { { element } } }));
+        }
+    }
+}
+
+}  // namespace QXmpp::Private
+
 class QXmppBookmarkManagerPrivate
 {
 public:
@@ -82,6 +175,17 @@ QXmppBookmarkManager::QXmppBookmarkManager()
     hooks().add<Connection::SessionStarted>(this, &QXmppBookmarkManager::requestBookmarks);
     hooks().add<Connection::SessionEnded>(this, &QXmppBookmarkManager::resetBookmarks);
     d->bookmarksReceived = false;
+
+    // data import/export
+    hooks().add<AccountMigration::Import>([this](AccountMigration::ImportContext &context) {
+        importPrivateStorage(client(), context);
+    });
+    hooks().add<AccountMigration::Export>([this](AccountMigration::ExportContext &context) {
+        context.addTask(exportBookmarks(client()));
+    });
+
+    QXmppExportData::registerExtension<PrivateStorage, parsePrivateStorage, serializePrivateStorage>(u"query", ns_private);
+    QXmppExportData::registerExtension<PrivateStorage, parsePrivateStorage, serializePrivateStorage>(QXmppExportData::Format::Xep0227, u"query", ns_private);
 }
 
 QXmppBookmarkManager::~QXmppBookmarkManager() = default;

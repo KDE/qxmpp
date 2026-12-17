@@ -20,6 +20,14 @@ class QXmppBookmarkSet;
     \brief The QXmppBookmarkManager class allows you to store and retrieve
     bookmarks as defined by \xep{0048}{Bookmarks}.
 
+    \section1 Account migration
+
+    With QXmppAccountMigrationManager, the bookmarks are exported from the private XML storage as
+    defined in \xep{0227}{Portable Import/Export Format for XMPP-IM Servers}. Empty bookmarks are
+    not exported, storing them could remove the \xep{0402}{PEP Native Bookmarks} on servers
+    synchronizing both. On import, all elements of the private XML storage in the data are
+    stored, also the ones of other namespaces, e.g. from exports of servers.
+
     \include hook-usage.qdocinc QXmppBookmarkManager
 */
 
