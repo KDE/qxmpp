@@ -17,18 +17,18 @@ The existing \c QXmpp* classes are renamed in QXmpp 2.0.
 \list 1
 \li Entry points are declared directly in \c QXmpp: the client, the managers, the storage
     interfaces and their implementations, the top-level stanzas and types shared by several
-    features (e.g. \c QXmpp::OmemoManager, \c QXmpp::OmemoStorage, \c QXmpp::OmemoMemoryStorage,
-    \c QXmpp::TrustLevel).
+    features (e.g. QXmpp::OmemoManager, QXmpp::OmemoStorage, QXmpp::OmemoMemoryStorage,
+    QXmpp::TrustLevel).
     A manager is always named \c QXmpp::<Feature>Manager, even if a namespace
     \c QXmpp::<Feature> exists.
 \li The types of a single feature are declared in \c QXmpp::<Feature>, e.g. the types a manager
-    returns, takes or emits (\c QXmpp::Omemo::Device, \c QXmpp::Omemo::DeviceWatch,
-    \c QXmpp::Muc::Role).
+    returns, takes or emits (QXmpp::Omemo::Device, QXmpp::Omemo::DeviceWatch,
+    QXmpp::Muc::Role).
     A feature without such types does not get a namespace.
 \li Public namespaces are at most two levels deep (\c QXmpp::<Feature>).
     The name of a namespace must not be the name of a type in \c QXmpp.
 \li A feature has the same name everywhere: in the namespace, in the manager and in the other
-    entry points (\c QXmpp::Omemo, \c QXmpp::OmemoManager, \c QXmpp::OmemoStorage).
+    entry points (QXmpp::Omemo, QXmpp::OmemoManager, QXmpp::OmemoStorage).
 \li Internal code is declared in \c QXmpp::Private or \c QXmpp::<Feature>::Private; these rules
     do not apply to it.
 \endlist
