@@ -141,8 +141,10 @@ using namespace QXmpp::Private;
     With QXmppAccountMigrationManager, all PEP nodes of the account are exported with their
     configuration, affiliations, subscriptions and items as defined in \xep{0227}{Portable
     Import/Export Format for XMPP-IM Servers}, e.g. also the \xep{0402}{PEP Native Bookmarks}.
-    Only the node of \xep{0283}{Moved} is not exported, it applies to the old account only. Nodes
-    that cannot be exported are reported via QXmppAccountMigrationManager::errorOccurred().
+    The node of \xep{0283}{Moved} is not exported, it applies to the old account only. The device
+    lists and bundles of \xep{0384}{OMEMO Encryption} are not exported either, each device
+    publishes its own ones on login. Nodes that cannot be exported are reported via
+    QXmppAccountMigrationManager::errorOccurred().
 
     On import, the nodes are created with their configuration, existing nodes are configured.
     The affiliations and subscriptions of the old and the new account are not imported. If a node
@@ -445,6 +447,18 @@ static QXmppError pepNodeError(QStringView action, const QString &node, QXmppErr
     return error;
 }
 
+// Whether a PEP node belongs to the account and not to a device or the old account only.
+static bool isMigratedPepNode(QStringView node)
+{
+    // The notice that the old account moved (XEP-0283) does not apply to the new account.
+    if (node == ns_moved) {
+        return false;
+    }
+    // The OMEMO device lists and bundles (XEP-0384) are published by each device on login. The
+    // devices of the old account may not be used with the new account.
+    return !node.startsWith(ns_omemo) && !node.startsWith(u"urn:xmpp:omemo:");
+}
+
 static QXmppTask<QXmppPubSubManager::SubscriptionsResult> requestOwnerSubscriptions(QXmppClient *client, QString service, QString node)
 {
     PubSubIq request;
@@ -533,8 +547,7 @@ static QXmppTask<Result<PepData>> exportPep(QXmppPubSubManager *manager, QXmppCl
         co_return error;
     }
     auto nodeNames = getValue(std::move(nodesResult));
-    // The notice that the old account moved (XEP-0283) does not apply to the new account.
-    nodeNames.removeAll(ns_moved.toString());
+    nodeNames.removeIf([](const QString &node) { return !isMigratedPepNode(node); });
 
     struct NodeRequests {
         QString name;

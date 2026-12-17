@@ -796,6 +796,10 @@ void tst_QXmppAccountMigrationManager::testPepImportExport()
                    "<item jid='pasnox@xmpp.example' node='http://jabber.org/protocol/nick'/>"
                    "<item jid='pasnox@xmpp.example' node='urn:xmpp:forbidden'/>"
                    "<item jid='pasnox@xmpp.example' node='urn:xmpp:moved:1'/>"
+                   "<item jid='pasnox@xmpp.example' node='urn:xmpp:omemo:2:devices'/>"
+                   "<item jid='pasnox@xmpp.example' node='urn:xmpp:omemo:2:bundles'/>"
+                   "<item jid='pasnox@xmpp.example' node='eu.siacs.conversations.axolotl.devicelist'/>"
+                   "<item jid='pasnox@xmpp.example' node='eu.siacs.conversations.axolotl.bundles:123'/>"
                    "</query>"
                    "</iq>"_s
                        .arg(id));
