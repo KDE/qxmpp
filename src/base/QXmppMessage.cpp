@@ -202,6 +202,7 @@ public:
     // XEP-0091: Legacy Delayed Delivery | XEP-0203: Delayed Delivery
     QDateTime stamp;
     StampType stampType = DelayedDelivery;
+    Jid stampBy;
 
     // XEP-0184: Message Delivery Receipts
     QString receiptId;
@@ -566,6 +567,33 @@ QDateTime QXmppMessage::stamp() const
 void QXmppMessage::setStamp(const QDateTime &stamp)
 {
     d->stamp = stamp;
+}
+
+/*!
+    Returns the entity that delayed the delivery of the message, e.g. the server that stored the
+    message while the recipient was offline or the MUC room that sent it from its history
+    (\c from attribute of \xep{0203}{Delayed Delivery} or \xep{0091}{Legacy Delayed Delivery}).
+
+    The JID is null if the attribute is missing or invalid.
+
+    \sa stamp()
+    \since QXmpp 1.18
+*/
+Jid QXmppMessage::stampBy() const
+{
+    return d->stampBy;
+}
+
+/*!
+    Sets the entity that delayed the delivery of the message to \a by.
+
+    The JID is only sent together with a valid stamp().
+
+    \since QXmpp 1.18
+*/
+void QXmppMessage::setStampBy(const Jid &by)
+{
+    d->stampBy = by;
 }
 
 /*!
@@ -2256,6 +2284,7 @@ bool QXmppMessage::parseExtension(const QDomElement &element, QXmpp::SceMode sce
         d->stamp = QXmppUtils::datetimeFromString(
             element.attribute(u"stamp"_s));
         d->stampType = DelayedDelivery;
+        d->stampBy = jidOrNull(element.attribute(u"from"_s));
         return true;
     }
     if (element.tagName() == u"x") {
@@ -2273,6 +2302,7 @@ bool QXmppMessage::parseExtension(const QDomElement &element, QXmpp::SceMode sce
                 d->stamp.setTimeZone(QTimeZone(0));
 #endif
                 d->stampType = LegacyDelayedDelivery;
+                d->stampBy = jidOrNull(element.attribute(u"from"_s));
             }
             return true;
         }
@@ -2409,11 +2439,16 @@ void QXmppMessage::serializeExtensions(QXmlStreamWriter *writer, QXmpp::SceMode 
             QDateTime utcStamp = d->stamp.toUTC();
             if (d->stampType == DelayedDelivery) {
                 // XEP-0203: Delayed Delivery
-                w.write(Element { { u"delay", ns_delayed_delivery }, Attribute { u"stamp", utcStamp } });
+                w.write(Element {
+                    { u"delay", ns_delayed_delivery },
+                    OptionalAttribute { u"from", d->stampBy.toString() },
+                    Attribute { u"stamp", utcStamp },
+                });
             } else {
                 // XEP-0091: Legacy Delayed Delivery
                 w.write(Element {
                     { u"x", ns_legacy_delayed_delivery },
+                    OptionalAttribute { u"from", d->stampBy.toString() },
                     Attribute { u"stamp", utcStamp.toString(u"yyyyMMddThh:mm:ss") },
                 });
             }

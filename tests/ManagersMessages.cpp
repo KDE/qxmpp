@@ -164,7 +164,7 @@ static QString mamResult(const QString &id, const QString &message, const QStrin
 {
     return u"<message to='juliet@capulet.lit/chamber'"_s + (from.isEmpty() ? QString() : u" from='"_s + from + u'\'') +
         u"><result xmlns='urn:xmpp:mam:2' queryid='QUERYID' id='"_s +
-        id + u"'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' stamp='2010-07-10T23:08:25Z'/>"_s +
+        id + u"'><forwarded xmlns='urn:xmpp:forward:0'><delay xmlns='urn:xmpp:delay' from='capulet.lit' stamp='2010-07-10T23:08:25Z'/>"_s +
         message + u"</forwarded></result></message>"_s;
 }
 
@@ -501,7 +501,7 @@ void tst_QXmppMamManager::retrieveMessagesUnencrypted()
     handleMamResult(mam, queryId, "<message id='aeb213' to='juliet@capulet.lit/chamber' from='mam.server.org'>"
                                   "<result xmlns='urn:xmpp:mam:2' queryid='QUERYID' id='28482-98726-73623'>"
                                   "<forwarded xmlns='urn:xmpp:forward:0'>"
-                                  "<delay xmlns='urn:xmpp:delay' stamp='2010-07-10T23:08:25Z'/>"
+                                  "<delay xmlns='urn:xmpp:delay' from='capulet.lit' stamp='2010-07-10T23:08:25Z'/>"
                                   "<message xmlns='jabber:client'"
                                   " to='juliet@capulet.lit/balcony'"
                                   " from='romeo@montague.lit/orchard'"
@@ -536,6 +536,8 @@ void tst_QXmppMamManager::retrieveMessagesUnencrypted()
     auto retrieved = expectFutureVariant<QXmppMamManager::RetrievedMessages>(task);
     QCOMPARE(retrieved.messages.size(), 2);
     QCOMPARE(retrieved.messages.at(0).body(), "Call me but love, and I'll be new baptized; Henceforth I never will be Romeo.");
+    QCOMPARE(retrieved.messages.at(0).stampBy().toString(), u"capulet.lit"_s);
+    QVERIFY(retrieved.messages.at(1).stampBy().isNull());
     QCOMPARE(retrieved.messages.at(1).body(), "What man art thou that thus bescreen'd in night so stumblest on my counsel?");
     QCOMPARE(retrieved.result.resultSetReply().first(), "28482-98726-73623");
 }
@@ -561,7 +563,7 @@ void tst_QXmppMamManager::retrieveMessagesEncrypted()
     handleMamResult(mam, queryId, "<message id='aeb213' to='juliet@capulet.lit/chamber' from='mam.server.org'>"
                                   "<result xmlns='urn:xmpp:mam:2' queryid='QUERYID' id='28482-98726-73623'>"
                                   "<forwarded xmlns='urn:xmpp:forward:0'>"
-                                  "<delay xmlns='urn:xmpp:delay' stamp='2010-07-10T23:08:25Z'/>"
+                                  "<delay xmlns='urn:xmpp:delay' from='capulet.lit' stamp='2010-07-10T23:08:25Z'/>"
                                   "<message xmlns='jabber:client'"
                                   " to='juliet@capulet.lit/balcony'"
                                   " from='romeo@montague.lit/orchard'"
@@ -598,6 +600,8 @@ void tst_QXmppMamManager::retrieveMessagesEncrypted()
     auto retrieved = expectFutureVariant<QXmppMamManager::RetrievedMessages>(task);
     QCOMPARE(retrieved.messages.size(), 2);
     QCOMPARE(retrieved.messages.at(0).body(), "Call me but love, and I'll be new baptized; Henceforth I never will be Romeo.");
+    QCOMPARE(retrieved.messages.at(0).stampBy().toString(), u"capulet.lit"_s);
+    QVERIFY(retrieved.messages.at(1).stampBy().isNull());
     QCOMPARE(retrieved.messages.at(1).body(), "What man art thou that thus bescreen'd in night so stumblest on my counsel?");
     QCOMPARE(retrieved.result.resultSetReply().first(), "28482-98726-73623");
 }
@@ -635,6 +639,7 @@ void tst_QXmppMamManager::retrieveMessagesPipeline()
     QCOMPARE(retrieved.messages.at(0).body(), u"secret"_s);
     QCOMPARE(retrieved.messages.at(0).e2eeMetadata()->encryptionNamespace(), MamTestEncryption);
     QCOMPARE(retrieved.messages.at(0).stamp(), QDateTime(QDate(2010, 7, 10), QTime(23, 8, 25), QTimeZone::UTC));
+    QCOMPARE(retrieved.messages.at(0).stampBy().toString(), u"capulet.lit"_s);
     QCOMPARE(retrieved.messages.at(1).body(), u"sent"_s);
 
     // archived messages are neither passed to Received nor delivered as live messages

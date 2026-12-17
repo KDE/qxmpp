@@ -11,6 +11,7 @@
 
 #include "QXmppFallback.h"
 #include "QXmppFileShare.h"
+#include "QXmppJid.h"
 #include "QXmppMucData.h"
 #include "QXmppStanza.h"
 #include "QXmppStanzaId.h"
@@ -204,6 +205,8 @@ public:
     // XEP-0091: Legacy Delayed Delivery | XEP-0203: Delayed Delivery
     QDateTime stamp() const;
     void setStamp(const QDateTime &stamp);
+    QXmpp::Jid stampBy() const;
+    void setStampBy(const QXmpp::Jid &by);
 
     // XEP-0184: Message Delivery Receipts
     bool isReceiptRequested() const;

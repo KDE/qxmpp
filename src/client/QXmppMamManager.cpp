@@ -42,9 +42,21 @@ auto sum(const T &c)
     return std::accumulate(c.begin(), c.end(), 0);
 }
 
+// XEP-0203: Delayed Delivery of the forwarded message, added by the archive
+struct MamDelay {
+    QDateTime stamp;
+    Jid from;
+
+    void apply(QXmppMessage &message) const
+    {
+        message.setStamp(stamp);
+        message.setStampBy(from);
+    }
+};
+
 struct MamMessage {
     QDomElement element;
-    std::optional<QDateTime> delay;
+    std::optional<MamDelay> delay;
     // ID in the archive
     QString id;
 };
@@ -57,7 +69,7 @@ QXmppMessage parseMamMessage(const MamMessage &mamMessage, EncryptedType encrypt
     QXmppMessage m;
     m.parse(mamMessage.element, encrypted == Encrypted ? ScePublic : SceAll);
     if (mamMessage.delay) {
-        m.setStamp(*mamMessage.delay);
+        mamMessage.delay->apply(m);
     }
     return m;
 }
@@ -81,10 +93,13 @@ std::optional<std::tuple<MamMessage, QString>> parseMamMessageResult(const QDomE
         return {};
     }
 
-    auto parseDelay = [](const auto &forwardedEl) -> std::optional<QDateTime> {
+    auto parseDelay = [](const auto &forwardedEl) -> std::optional<MamDelay> {
         auto delayEl = firstChildElement(forwardedEl, u"delay", ns_delayed_delivery);
         if (!delayEl.isNull()) {
-            return QXmppUtils::datetimeFromString(delayEl.attribute(u"stamp"_s));
+            return MamDelay {
+                QXmppUtils::datetimeFromString(delayEl.attribute(u"stamp"_s)),
+                jidOrNull(delayEl.attribute(u"from"_s)),
+            };
         }
         return {};
     };
@@ -710,7 +725,7 @@ void QXmppMamManagerPrivate::processMessage(const QString &queryId, RetrieveRequ
     auto &incomingMessages = client->d->incomingMessages;
     auto parsed = incomingMessages.parse(message.element, e2eeExt);
     if (message.delay) {
-        parsed.message.setStamp(*message.delay);
+        message.delay->apply(parsed.message);
     }
 
     Context context(std::move(parsed.message), Origin::Mam);

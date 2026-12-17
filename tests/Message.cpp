@@ -331,34 +331,54 @@ void tst_QXmppMessage::testDelay_data()
 {
     QTest::addColumn<QByteArray>("xml");
     QTest::addColumn<QDateTime>("stamp");
+    QTest::addColumn<QString>("from");
 
     QTest::newRow("delay")
         << QByteArray("<message type=\"normal\">"
                       "<delay xmlns=\"urn:xmpp:delay\" stamp=\"2010-06-29T08:23:06Z\"/>"
                       "</message>")
-        << QDateTime(QDate(2010, 06, 29), QTime(8, 23, 6), TimeZoneUTC);
+        << QDateTime(QDate(2010, 06, 29), QTime(8, 23, 6), TimeZoneUTC)
+        << QString();
+
+    QTest::newRow("delay-from")
+        << QByteArray("<message type=\"groupchat\">"
+                      "<delay xmlns=\"urn:xmpp:delay\" from=\"coven@macbeth.shakespeare.lit\" stamp=\"2002-09-10T23:05:37Z\"/>"
+                      "</message>")
+        << QDateTime(QDate(2002, 9, 10), QTime(23, 5, 37), TimeZoneUTC)
+        << u"coven@macbeth.shakespeare.lit"_s;
 
     QTest::newRow("legacy")
         << QByteArray("<message type=\"normal\">"
                       "<x xmlns=\"jabber:x:delay\" stamp=\"20100629T08:23:06\"/>"
                       "</message>")
-        << QDateTime(QDate(2010, 06, 29), QTime(8, 23, 6), TimeZoneUTC);
+        << QDateTime(QDate(2010, 06, 29), QTime(8, 23, 6), TimeZoneUTC)
+        << QString();
+
+    QTest::newRow("legacy-from")
+        << QByteArray("<message type=\"normal\">"
+                      "<x xmlns=\"jabber:x:delay\" from=\"capulet.com\" stamp=\"20100629T08:23:06\"/>"
+                      "</message>")
+        << QDateTime(QDate(2010, 06, 29), QTime(8, 23, 6), TimeZoneUTC)
+        << u"capulet.com"_s;
 }
 
 void tst_QXmppMessage::testDelay()
 {
     QFETCH(QByteArray, xml);
     QFETCH(QDateTime, stamp);
+    QFETCH(QString, from);
 
     QXmppMessage message;
     parsePacket(message, xml);
     QCOMPARE(message.stamp(), stamp);
+    QCOMPARE(message.stampBy().toString(), from);
     serializePacket(message, xml);
 
     // added by the server, so also in the public part of encrypted messages
     QXmppMessage publicPart;
     publicPart.parse(xmlToDom(xml), QXmpp::ScePublic);
     QCOMPARE(publicPart.stamp(), stamp);
+    QCOMPARE(publicPart.stampBy().toString(), from);
 }
 
 void tst_QXmppMessage::testMucUserPublic()
