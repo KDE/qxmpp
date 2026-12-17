@@ -2199,10 +2199,8 @@ void tst_QXmppMuc::changeNicknameTimeout()
     test.expect(u"<presence to='coven@chat.shakespeare.lit/oldhag'/>"_s);
     QVERIFY(!nickTask.isFinished());
 
-    // Wait for timeout
-    QTest::qWait(100);
-
-    QVERIFY(nickTask.isFinished());
+    // timers are not exact on all platforms
+    QTRY_VERIFY(nickTask.isFinished());
     auto error = expectVariant<QXmppError>(nickTask.result());
     QVERIFY(error.description.contains(u"timed out"_s));
     // Room should still be valid after a nick-change timeout
@@ -2879,10 +2877,8 @@ void tst_QXmppMuc::leaveRoomTimeout()
     test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
     QVERIFY(!leaveTask.isFinished());
 
-    // Wait for timeout
-    QTest::qWait(100);
-
-    QVERIFY(leaveTask.isFinished());
+    // timers are not exact on all platforms
+    QTRY_VERIFY(leaveTask.isFinished());
     auto error = expectVariant<QXmppError>(leaveTask.result());
     QVERIFY(error.description.contains(u"timed out"_s));
 }
