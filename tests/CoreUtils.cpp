@@ -1284,10 +1284,15 @@ void tst_QXmppXmlElement::testRoundTripComplex()
     QCOMPARE(element.children().at(1).xmlns(), u"urn:example:other"_s);
     QCOMPARE(element.children().at(1).children().at(0).text(), u"deep"_s);
 
-    // Serialization re-declares inherited namespaces, so the output is not
-    // byte-identical to the input. Verify semantic round-trip stability instead:
-    // re-parsing the serialized output yields the same structure.
-    auto reparsed = Xml::Element::fromDom(xmlToDom(serialize(element).toUtf8()));
+    // Inherited namespaces are not declared again.
+    const auto serialized = serialize(element);
+    QVERIFY(serialized.contains(u"<body>text</body>"_s));
+    QVERIFY(serialized.contains(u"<inner>deep</inner>"_s));
+
+    // The order of the attributes is not kept, so the output is not byte-identical to the input.
+    // Verify semantic round-trip stability instead: re-parsing the serialized output yields the
+    // same structure.
+    auto reparsed = Xml::Element::fromDom(xmlToDom(serialized.toUtf8()));
     QCOMPARE(element, reparsed);
 }
 

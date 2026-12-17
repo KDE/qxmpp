@@ -147,19 +147,30 @@ Element Element::fromDom(const QDomElement &el)
     return result;
 }
 
+// The namespace is only written if it differs from the one of the parent element.
+static void writeElement(XmlWriter &writer, const Element &element, QStringView parentXmlns)
+{
+    const auto writeContent = [&] {
+        for (const auto &attribute : element.attributes()) {
+            writer.write(QXmpp::Private::Attribute { attribute.name, attribute.value });
+        }
+        writer.write(OptionalCharacters { element.text() });
+        for (const auto &child : element.children()) {
+            writeElement(writer, child, element.xmlns());
+        }
+    };
+
+    if (element.xmlns().isEmpty() || element.xmlns() == parentXmlns) {
+        writer.write(QXmpp::Private::Element { element.tag(), writeContent });
+    } else {
+        writer.write(QXmpp::Private::Element { std::tuple { element.tag(), element.xmlns() }, writeContent });
+    }
+}
+
 /*! Recursively serializes the element to \a writer. */
 void Element::toXml(XmlWriter &writer) const
 {
-    writer.write(QXmpp::Private::Element {
-        std::tuple { m_tag, m_xmlns },
-        [&] {
-            for (const auto &attribute : m_attributes) {
-                writer.write(QXmpp::Private::Attribute { attribute.name, attribute.value });
-            }
-        },
-        OptionalCharacters { m_text },
-        m_children,
-    });
+    writeElement(writer, *this, {});
 }
 
 }  // namespace QXmpp::Xml
