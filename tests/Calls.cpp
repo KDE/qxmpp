@@ -1523,6 +1523,8 @@ private:
 
 void tst_QXmppCallManager::initTestCase()
 {
+    gst_init(nullptr, nullptr);
+
     auto *rtpBin = gst_element_factory_make("rtpbin", nullptr);
     if (!rtpBin) {
         QSKIP("GStreamer rtpbin element not available (install gstreamer-good plugins)");
@@ -1676,6 +1678,7 @@ void tst_QXmppCallManager::testCall()
     config.setDomain(testDomain);
     config.setHost(testHost.toString());
     config.setPort(testPort);
+    config.setStreamSecurityMode(QXmppConfiguration::TLSDisabled);
     config.setUser("sender");
     config.setPassword("testpwd");
     sender.connectToServer(config);
