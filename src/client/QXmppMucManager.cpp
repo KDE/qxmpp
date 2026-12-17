@@ -168,8 +168,7 @@ QXmppMucRoom::QXmppMucRoom(QXmppClient *client, const QString &jid, QObject *par
     d->discoManager = client->findExtension<QXmppDiscoveryManager>();
     d->jid = jid;
 
-    connect(d->client, &QXmppClient::disconnected,
-            this, &QXmppMucRoom::_q_disconnected);
+    d->client->hooks(this).add<Connection::SessionEnded>(this, &QXmppMucRoom::_q_disconnected);
 
     connect(d->client, &QXmppClient::messageReceived,
             this, &QXmppMucRoom::_q_messageReceived);

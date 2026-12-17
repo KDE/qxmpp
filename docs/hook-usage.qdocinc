@@ -47,9 +47,11 @@ Handlers are added by:
 \list
 \li QXmppBlockingManager
 \li QXmppBookmarkManager
+\li QXmppCallManager
 \li QXmppCarbonManagerV2
 \li QXmppDiscoveryManager
 \li QXmppMixManager
+\li QXmppMucManager
 \li QXmppMucManagerV2
 \li QXmppOmemoManager
 \li QXmppRosterManager
@@ -69,8 +71,10 @@ Handlers are added by:
 \li QXmpp::OmemoManager
 \li QXmppBookmarkManager
 \li QXmppCarbonManagerV2
+\li QXmppMovedManager
 \li QXmppMucManagerV2
 \li QXmppPepBookmarkManager
+\li QXmppRegistrationManager
 \li QXmppRosterManager
 \endlist
 
@@ -385,6 +389,7 @@ Adds handlers to the hooks:
 
 Adds handlers to the hooks:
 \list
+\li QXmpp::Connection::SessionEnded
 \li QXmpp::Disco::CollectInfo
 \li QXmpp::Iq::Received
 \endlist
@@ -542,6 +547,7 @@ run by it.
 
 Adds handlers to the hooks:
 \list
+\li QXmpp::Connection::SessionStarted
 \li QXmpp::Disco::CollectInfo
 \endlist
 
@@ -552,6 +558,7 @@ Adds handlers to the hooks:
 
 Adds handlers to the hooks:
 \list
+\li QXmpp::Connection::SessionEnded
 \li QXmpp::Connection::StanzaReceived
 \li QXmpp::Disco::CollectInfo
 \endlist
@@ -627,6 +634,7 @@ Runs the hooks:
 
 Adds handlers to the hooks:
 \list
+\li QXmpp::Connection::SessionStarted
 \li QXmpp::Connection::StanzaReceived
 \li QXmpp::Disco::CollectInfo
 \endlist

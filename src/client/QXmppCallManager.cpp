@@ -233,6 +233,7 @@ std::optional<TurnServer> QXmppCallManagerPrivate::turnServer() const
 QXmppCallManager::QXmppCallManager()
     : d(std::make_unique<QXmppCallManagerPrivate>(this))
 {
+    hooks().add<Connection::SessionEnded>(this, &QXmppCallManager::onDisconnected);
     hooks().add<Iq::Received<Iq::Set<LegacyIqRequest<QXmppJingleIq>>>>([this](Iq::Set<LegacyIqRequest<QXmppJingleIq>> &&request, const Iq::Context &context) -> QXmppTask<Iq::Reply> {
         if (context.isEncrypted()) {
             return makeReadyTask(Iq::Reply::encryptionNotSupported());
@@ -309,7 +310,6 @@ void QXmppCallManager::setFallbackTurnServer(const std::optional<TurnServer> &se
 
 void QXmppCallManager::onRegistered(QXmppClient *client)
 {
-    connect(client, &QXmppClient::disconnected, this, &QXmppCallManager::onDisconnected);
     connect(client, &QXmppClient::presenceReceived, this, &QXmppCallManager::onPresenceReceived);
 }
 

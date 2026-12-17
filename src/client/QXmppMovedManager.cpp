@@ -138,6 +138,22 @@ QXmppMovedManager::QXmppMovedManager()
     hooks().add<Disco::CollectInfo>([](QList<QString> &features, auto &) {
         features << staticString(ns_moved);
     });
+    hooks().add<Connection::SessionStarted>([this] {
+        if (d->serverSupport) {
+            return;
+        }
+        if (!this->client()->findExtension<QXmppDiscoveryManager>()) {
+            warning(u"MovedManager: Missing recommended QXmppDiscoveryManager"_s);
+            return;
+        }
+        d->serverSupport = watchServerSupport();
+        d->serverSupportNotifier = d->serverSupport->supported().addNotifier([this] {
+            QT_WARNING_PUSH
+            QT_WARNING_DISABLE_DEPRECATED
+            Q_EMIT supportedByServerChanged();
+            QT_WARNING_POP
+        });
+    });
 }
 
 QXmppMovedManager::~QXmppMovedManager() = default;
@@ -268,30 +284,11 @@ QXmppTask<QXmpp::SendResult> QXmppMovedManager::notifyContact(const QString &con
 
 void QXmppMovedManager::onRegistered(QXmppClient *client)
 {
-    connect(client, &QXmppClient::connected, this, [this] {
-        if (d->serverSupport) {
-            return;
-        }
-        if (!this->client()->findExtension<QXmppDiscoveryManager>()) {
-            warning(u"MovedManager: Missing recommended QXmppDiscoveryManager"_s);
-            return;
-        }
-        d->serverSupport = watchServerSupport();
-        d->serverSupportNotifier = d->serverSupport->supported().addNotifier([this] {
-            QT_WARNING_PUSH
-            QT_WARNING_DISABLE_DEPRECATED
-            Q_EMIT supportedByServerChanged();
-            QT_WARNING_POP
-        });
-    });
-
     Q_ASSERT_X(client->findExtension<QXmppPubSubManager>(), "QXmppMovedManager", "QXmppPubSubManager is missing");
 }
 
 void QXmppMovedManager::onUnregistered(QXmppClient *client)
 {
-    disconnect(client, &QXmppClient::connected, this, nullptr);
-
     const auto wasSupported = d->serverSupport && d->serverSupport->supported().value();
     d->serverSupportNotifier = {};
     d->serverSupport = {};

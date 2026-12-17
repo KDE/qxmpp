@@ -63,6 +63,18 @@ QXmppRegistrationManager::QXmppRegistrationManager()
     hooks().add<Disco::CollectInfo>([](QList<QString> &features, auto &) {
         features << ns_register.toString();
     });
+    hooks().add<Connection::SessionStarted>([this] {
+        if (d->serverSupport || !this->client()->findExtension<QXmppDiscoveryManager>()) {
+            return;
+        }
+        d->serverSupport = watchServerSupport();
+        d->serverSupportNotifier = d->serverSupport->supported().addNotifier([this] {
+            QT_WARNING_PUSH
+            QT_WARNING_DISABLE_DEPRECATED
+            Q_EMIT supportedByServerChanged();
+            QT_WARNING_POP
+        });
+    });
 }
 
 QXmppRegistrationManager::~QXmppRegistrationManager() = default;
@@ -352,19 +364,6 @@ bool QXmppRegistrationManager::handleIncomingStanza(const QDomElement &stanza)
 
 void QXmppRegistrationManager::onRegistered(QXmppClient *client)
 {
-    connect(client, &QXmppClient::connected, this, [this] {
-        if (d->serverSupport || !this->client()->findExtension<QXmppDiscoveryManager>()) {
-            return;
-        }
-        d->serverSupport = watchServerSupport();
-        d->serverSupportNotifier = d->serverSupport->supported().addNotifier([this] {
-            QT_WARNING_PUSH
-            QT_WARNING_DISABLE_DEPRECATED
-            Q_EMIT supportedByServerChanged();
-            QT_WARNING_POP
-        });
-    });
-
     connect(client, &QXmppClient::disconnected, this, [this, client]() {
         client->setIgnoredStreamErrors({});
 
