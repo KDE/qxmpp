@@ -4,6 +4,7 @@
 
 #include "QXmppCarbonManager.h"
 
+#include "QXmppCarbons_p.h"
 #include "QXmppClient.h"
 #include "QXmppConstants_p.h"
 #include "QXmppDiscoveryManager.h"
@@ -61,13 +62,11 @@ void QXmppCarbonManager::setCarbonsEnabled(bool enabled)
     m_carbonsEnabled = enabled;
 
     if (client()) {
-        QXmppIq iq(QXmppIq::Set);
-        QXmppElement carbonselement;
-        carbonselement.setTagName(m_carbonsEnabled ? u"enable"_s : u"disable"_s);
-        carbonselement.setAttribute(u"xmlns"_s, staticString(ns_carbons));
-
-        iq.setExtensions(QXmppElementList() << carbonselement);
-        client()->send(std::move(iq));
+        if (m_carbonsEnabled) {
+            client()->sendIq(Iq::Set<CarbonsEnable> {});
+        } else {
+            client()->sendIq(Iq::Set<CarbonsDisable> {});
+        }
     }
 }
 

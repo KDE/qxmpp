@@ -4,6 +4,7 @@
 
 #include "QXmppCarbonManagerV2.h"
 
+#include "QXmppCarbons_p.h"
 #include "QXmppClient.h"
 #include "QXmppClient_p.h"
 #include "QXmppConstants_p.h"
@@ -23,46 +24,6 @@
 
 using namespace QXmpp;
 using namespace QXmpp::Private;
-
-class CarbonEnableIq : public QXmppIq
-{
-public:
-    CarbonEnableIq()
-    {
-        setType(QXmppIq::Set);
-    }
-
-    // parsing not implemented
-    void parseElementFromChild(const QDomElement &) override
-    {
-    }
-    void toXmlElementFromChild(QXmlStreamWriter *writer) const override
-    {
-        XmlWriter(writer).write(Element { { u"enable", ns_carbons } });
-    }
-};
-
-auto parseIq(std::variant<QDomElement, QXmppError> &&sendResult) -> std::optional<QXmppError>
-{
-    if (hasValue(sendResult)) {
-        auto &el = getValue(sendResult);
-
-        auto iqType = el.attribute(u"type"_s);
-        if (iqType == u"result") {
-            return {};
-        }
-        QXmppIq iq;
-        iq.parse(el);
-        if (auto error = iq.errorOptional()) {
-            return QXmppError { error->text(), std::move(*error) };
-        }
-        // Only happens with IQs with type=error, but no <error/> element
-        return QXmppError { u"Unknown error received."_s, QXmppStanza::Error() };
-    } else if (hasError(sendResult)) {
-        return getError(std::move(sendResult));
-    }
-    return {};
-}
 
 /*!
     \class QXmppCarbonManagerV2
@@ -214,8 +175,8 @@ QXmppTask<void> QXmppCarbonManagerV2::enableCarbons(std::shared_ptr<ConnectionSt
         }
     }
 
-    auto result = co_await client()->sendIq(CarbonEnableIq()).withContext(this);
-    if (auto err = parseIq(std::move(result))) {
+    auto result = co_await client()->sendIq(Iq::Set<CarbonsEnable> {}).withContext(this);
+    if (auto *err = std::get_if<QXmppError>(&result)) {
         warning(u"Could not enable message carbons: " + err->description);
     } else {
         m_enabled = true;
