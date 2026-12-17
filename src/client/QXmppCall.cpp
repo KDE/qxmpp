@@ -33,6 +33,94 @@
 using namespace std::chrono_literals;
 using namespace QXmpp::Private;
 
+namespace {
+
+enum class ElementMedia {
+    Unknown,
+    Audio,
+    Video,
+};
+
+// Determines whether an element handles audio or video by its class or by the class of the
+// nearest parent that is specific, e.g. pipewiresrc handles both but is used for audio inside
+// autoaudiosrc.
+ElementMedia elementMedia(GstElement *element)
+{
+    for (auto *object = GST_OBJECT(element); object && GST_IS_ELEMENT(object); object = GST_OBJECT_PARENT(object)) {
+        auto *factory = gst_element_get_factory(GST_ELEMENT(object));
+        if (!factory) {
+            continue;
+        }
+        const auto klass = QByteArrayView(gst_element_factory_get_metadata(factory, GST_ELEMENT_METADATA_KLASS));
+        const auto isAudio = klass.contains("Audio");
+        const auto isVideo = klass.contains("Video");
+        if (isAudio != isVideo) {
+            return isAudio ? ElementMedia::Audio : ElementMedia::Video;
+        }
+    }
+    return ElementMedia::Unknown;
+}
+
+// Sets an enum property to the given value if the application did not change it.
+void setDefaultEnumProperty(GstElement *element, const char *name, const char *value)
+{
+    auto *spec = g_object_class_find_property(G_OBJECT_GET_CLASS(element), name);
+    if (!spec || !G_IS_PARAM_SPEC_ENUM(spec)) {
+        return;
+    }
+    int current = 0;
+    g_object_get(element, name, &current, nullptr);
+    if (current == G_PARAM_SPEC_ENUM(spec)->default_value) {
+        gst_util_set_object_arg(G_OBJECT(element), name, value);
+    }
+}
+
+// Marks audio sinks and sources added by the application as voice communication.
+//
+// Sound servers use this for their call policies, e.g. PipeWire and PulseAudio switch Bluetooth
+// headsets to their headset profile (HFP) so that the headsets know about the call.
+void markAsVoiceCommunication(GstElement *element)
+{
+    auto *factory = gst_element_get_factory(element);
+    if (!factory || elementMedia(element) != ElementMedia::Audio) {
+        return;
+    }
+    const auto factoryName = QByteArrayView(gst_plugin_feature_get_name(GST_PLUGIN_FEATURE(factory)));
+
+    if (factoryName == "openslessink") {
+        setDefaultEnumProperty(element, "stream-type", "voice");
+        return;
+    }
+    if (factoryName == "openslessrc") {
+        setDefaultEnumProperty(element, "preset", "voice-communication");
+        return;
+    }
+
+    // pulsesink, pulsesrc, pipewiresink and pipewiresrc
+    if (!g_object_class_find_property(G_OBJECT_GET_CLASS(element), "stream-properties")) {
+        return;
+    }
+
+    GstStructure *properties = nullptr;
+    g_object_get(element, "stream-properties", &properties, nullptr);
+    if (properties && gst_structure_has_field(properties, "media.role")) {
+        // Set by the application
+        gst_structure_free(properties);
+        return;
+    }
+    if (!properties) {
+        properties = gst_structure_new_empty("properties");
+    }
+
+    // PipeWire uses "Communication", pipewire-pulse maps the PulseAudio role "phone" to it.
+    const auto *role = factoryName.startsWith("pipewire") ? "Communication" : "phone";
+    gst_structure_set(properties, "media.role", G_TYPE_STRING, role, nullptr);
+    g_object_set(element, "stream-properties", properties, nullptr);
+    gst_structure_free(properties);
+}
+
+}  // namespace
+
 QXmppCallPrivate::QXmppCallPrivate(const QString &jid, const QString &sid, QXmppCall::Direction direction, QPointer<QXmppCallManager> manager, QXmppCall::State state, QXmppError &&error, QXmppCall *qq)
     : direction(direction),
       jid(jid),
@@ -61,6 +149,13 @@ QXmppCallPrivate::QXmppCallPrivate(const QString &jid, const QString &sid, QXmpp
         initError("Failed to create GStreamer pipeline");
         return;
     }
+    // Also called for elements created later by autoaudiosink and autoaudiosrc, before they
+    // create their streams.
+    g_signal_connect(pipeline.get(), "deep-element-added",
+                     G_CALLBACK(+[](GstBin *, GstBin *, GstElement *element, gpointer) {
+                         markAsVoiceCommunication(element);
+                     }),
+                     nullptr);
     rtpBin = gst_element_factory_make("rtpbin", nullptr);
     if (!rtpBin) {
         initError("Failed to create rtpbin element: is the GStreamer 'good' plugins package installed?");
@@ -692,6 +787,13 @@ void QXmppCall::decline()
 
 /*!
     Returns the GStreamer pipeline.
+
+    Audio sinks and sources added to the pipeline are marked as voice communication, so that
+    the sound server can apply its call policies, e.g. switch Bluetooth headsets to their headset
+    profile. QXmpp sets the stream property \c media.role of \c pulsesink, \c pulsesrc,
+    \c pipewiresink and \c pipewiresrc, also inside \c autoaudiosink and \c autoaudiosrc, and
+    \c stream-type of \c openslessink and \c preset of \c openslessrc. Values set by the
+    application are kept.
 
     \since QXmpp 1.3
 */

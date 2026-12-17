@@ -1519,6 +1519,7 @@ private:
     Q_SLOT void invalidSid();
     Q_SLOT void senderImpersonation();
     Q_SLOT void testCall();
+    Q_SLOT void audioMediaRole();
 };
 
 void tst_QXmppCallManager::initTestCase()
@@ -1731,6 +1732,57 @@ void tst_QXmppCallManager::testCall()
 
     QCOMPARE(receiverCall->direction(), QXmppCall::IncomingDirection);
     QCOMPARE(receiverCall->state(), QXmppCall::FinishedState);
+}
+
+void tst_QXmppCallManager::audioMediaRole()
+{
+    if (auto *factory = gst_element_factory_find("pulsesink")) {
+        gst_object_unref(factory);
+    } else {
+        QSKIP("GStreamer pulseaudio plugin not available");
+    }
+    auto *sink = gst_element_factory_make("pulsesink", nullptr);
+    auto *source = gst_element_factory_make("pulsesrc", nullptr);
+    auto *customSink = gst_element_factory_make("pulsesink", nullptr);
+
+    TestClient client;
+    client.addNewExtension<QXmppDiscoveryManager>();
+    auto *manager = client.addNewExtension<QXmppCallManager>();
+    auto call = manager->call("test@localhost/r1");
+    auto *pipeline = GST_BIN(call->pipeline());
+
+    auto role = [](GstElement *element) {
+        GstStructure *properties = nullptr;
+        g_object_get(element, "stream-properties", &properties, nullptr);
+        if (!properties) {
+            return QString();
+        }
+        auto value = QString::fromUtf8(gst_structure_get_string(properties, "media.role"));
+        gst_structure_free(properties);
+        return value;
+    };
+
+    // directly in the pipeline
+    QVERIFY(gst_bin_add(pipeline, sink));
+    QCOMPARE(role(sink), u"phone");
+
+    // nested in a bin
+    auto *bin = gst_bin_new(nullptr);
+    QVERIFY(gst_bin_add(GST_BIN(bin), source));
+    QVERIFY(gst_bin_add(pipeline, bin));
+    QCOMPARE(role(source), u"phone");
+
+    // role set by the application is kept
+    auto *properties = gst_structure_new("properties", "media.role", G_TYPE_STRING, "music", nullptr);
+    g_object_set(customSink, "stream-properties", properties, nullptr);
+    gst_structure_free(properties);
+    QVERIFY(gst_bin_add(pipeline, customSink));
+    QCOMPARE(role(customSink), u"music");
+
+    // The elements cannot change their state without a sound server.
+    QVERIFY(gst_bin_remove(pipeline, sink));
+    QVERIFY(gst_bin_remove(pipeline, bin));
+    QVERIFY(gst_bin_remove(pipeline, customSink));
 }
 
 #endif  // WITH_GSTREAMER
