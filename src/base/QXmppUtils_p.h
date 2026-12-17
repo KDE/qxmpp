@@ -180,6 +180,9 @@ struct DomChildElements {
     EndIterator end() const { return {}; }
 };
 
+// Writes a DOM element with its attributes, namespaces and mixed content.
+QXMPP_EXPORT void writeDomElement(QXmlStreamWriter *writer, const QDomElement &el);
+
 inline DomChildElements iterChildElements(const QDomElement &el, QStringView tagName = {}, QStringView namespaceUri = {}) { return DomChildElements { el, tagName, namespaceUri }; }
 
 template<typename T>

@@ -12,6 +12,7 @@
 #include "QXmppDataForm.h"
 #include "QXmppDiscoveryManager.h"
 #include "QXmppJid_p.h"
+#include "QXmppPep_p.h"
 #include "QXmppPromise.h"
 #include "QXmppPubSubAffiliation.h"
 #include "QXmppPubSubBaseItem.h"
@@ -23,7 +24,6 @@
 #include "QXmppStanzaHandling_p.h"
 #include "QXmppUtils.h"
 #include "QXmppUtils_p.h"
-#include "QXmppXmlElement.h"
 
 #include "Algorithms.h"
 #include "Async.h"
@@ -146,11 +146,14 @@ using namespace QXmpp::Private;
     publishes its own ones on login. Nodes that cannot be exported are reported via
     QXmppAccountMigrationManager::errorOccurred().
 
-    On import, the nodes are created with their configuration, existing nodes are configured.
-    The affiliations and subscriptions of the old and the new account are not imported. If a node
-    can neither be created nor exists, its items are not published, which could create the node
-    with the default configuration. Errors are reported via
-    QXmppAccountMigrationManager::errorOccurred() and do not abort the import.
+    On import, the nodes are created with their configuration, existing nodes are configured. If
+    the service rejects the configuration, only the access model and the maximum number of items
+    are set. The affiliations and subscriptions of the old and the new account are not imported.
+    Nodes without a valid configuration and nodes that can neither be created nor configured are
+    skipped, publishing their items could create them with the default configuration. The OMEMO
+    and moved nodes are skipped as well, e.g. in data from other implementations. The avatar
+    metadata of \xep{0084}{User Avatar} is published after the avatar data. Errors are reported
+    via QXmppAccountMigrationManager::errorOccurred() and do not abort the import.
 
     \include hook-usage.qdocinc QXmppPubSubManager
 
@@ -265,17 +268,17 @@ namespace QXmpp::Private {
 
 // Item with an arbitrary payload, used to export and import the items of all PEP nodes.
 struct PepExportItem : QXmppPubSubBaseItem {
-    std::optional<Xml::Element> payload;
+    // Kept as DOM element to preserve namespaced attributes and mixed content.
+    QDomElement payload;
 
     void parsePayload(const QDomElement &el) override
     {
-        payload = Xml::Element::fromDom(el);
+        payload = el;
     }
     void serializePayload(QXmlStreamWriter *writer) const override
     {
-        if (payload) {
-            XmlWriter w(writer);
-            payload->toXml(w);
+        if (!payload.isNull()) {
+            writeDomElement(writer, payload);
         }
     }
 };
@@ -317,11 +320,9 @@ struct PepNodesData {
             if (child.tagName() == u"configure") {
                 QXmppDataForm form;
                 form.parse(firstChildElement(child, u"x", ns_data));
-                if (auto config = QXmppPubSubNodeConfig::fromDataForm(form)) {
-                    data.node(nodeName).config = std::move(*config);
-                } else {
-                    return QXmppError { u"Invalid configuration of PEP node '%1'."_s.arg(nodeName), {} };
-                }
+                // A node with an invalid configuration is not imported, the other nodes are.
+                auto &node = data.node(nodeName);
+                node.config = QXmppPubSubNodeConfig::fromDataForm(form);
             } else if (child.tagName() == u"affiliations") {
                 auto &node = data.node(nodeName);
                 for (const auto &affiliationEl : iterChildElements(child, u"affiliation", ns_pubsub_owner)) {
@@ -630,27 +631,68 @@ static QXmppTask<Result<PepNodesData>> exportPepData(QXmppPubSubManager *manager
     co_return std::move(data.nodes);
 }
 
+// The options that must not get lost if the service rejects the full configuration, e.g. because of
+// an unsupported option.
+static QXmppPubSubNodeConfig minimalNodeConfig(const QXmppPubSubNodeConfig &config)
+{
+    QXmppPubSubNodeConfig minimal;
+    minimal.setAccessModel(config.accessModel());
+    minimal.setMaxItems(config.maxItems());
+    return minimal;
+}
+
+static bool isConflict(const QXmppError &error)
+{
+    auto stanzaError = error.value<QXmppStanza::Error>();
+    return stanzaError && stanzaError->condition() == QXmppStanza::Error::Conflict;
+}
+
+// Creates or configures the node. Returns false if the node can't be used without the risk of a
+// more open access model.
+static QXmppTask<bool> setUpPepNode(QXmppPubSubManager *manager, AccountMigration::ImportContext context, PepNodesData::Node node)
+{
+    if (!node.config) {
+        // Publishing would create the node with the default configuration.
+        context.reportError(QXmppError { u"Could not import PEP node '%1': Missing or invalid configuration."_s.arg(node.name), {} });
+        co_return false;
+    }
+
+    auto created = co_await manager->createOwnPepNode(node.name, *node.config);
+    if (hasValue(created)) {
+        co_return true;
+    }
+    auto error = getError(std::move(created));
+
+    if (!isConflict(error)) {
+        auto minimalCreated = co_await manager->createOwnPepNode(node.name, minimalNodeConfig(*node.config));
+        if (hasError(minimalCreated)) {
+            context.reportError(pepNodeError(u"import", node.name, std::move(error)));
+            co_return false;
+        }
+        context.reportError(pepNodeError(u"import the configuration of", node.name, std::move(error)));
+        co_return true;
+    }
+
+    // The node exists already, e.g. created by another extension after connecting.
+    auto configured = co_await manager->configureOwnPepNode(node.name, *node.config);
+    if (hasValue(configured)) {
+        co_return true;
+    }
+    error = getError(std::move(configured));
+
+    auto minimalConfigured = co_await manager->configureOwnPepNode(node.name, minimalNodeConfig(*node.config));
+    if (hasError(minimalConfigured)) {
+        context.reportError(pepNodeError(u"import", node.name, std::move(error)));
+        co_return false;
+    }
+    context.reportError(pepNodeError(u"import the configuration of", node.name, std::move(error)));
+    co_return true;
+}
+
 static QXmppTask<Result<>> importPepNode(QXmppPubSubManager *manager, QXmppClient *client, AccountMigration::ImportContext context, PepNodesData::Node node, QList<PepExportItem> items)
 {
-    auto created = co_await (node.config ? manager->createOwnPepNode(node.name, *node.config)
-                                         : manager->createOwnPepNode(node.name));
-    if (hasError(created)) {
-        auto error = getError(std::move(created));
-        auto stanzaError = error.value<QXmppStanza::Error>();
-        if (!stanzaError || stanzaError->condition() != QXmppStanza::Error::Conflict) {
-            // Without the node, publishing would create it with the default configuration, e.g.
-            // with a more open access model.
-            context.reportError(pepNodeError(u"import", node.name, std::move(error)));
-            co_return Success();
-        }
-
-        // The node exists already, e.g. created by another extension after connecting.
-        if (node.config) {
-            auto configured = co_await manager->configureOwnPepNode(node.name, *node.config);
-            if (hasError(configured)) {
-                context.reportError(pepNodeError(u"import the configuration of", node.name, getError(std::move(configured))));
-            }
-        }
+    if (!co_await setUpPepNode(manager, context, node)) {
+        co_return Success();
     }
 
     // The affiliations and subscriptions of the old account are replaced by the ones of the new
@@ -688,6 +730,14 @@ static QXmppTask<Result<>> importPepNode(QXmppPubSubManager *manager, QXmppClien
     co_return Success();
 }
 
+static QXmppTask<Result<>> importPepNodesInOrder(QXmppPubSubManager *manager, QXmppClient *client, AccountMigration::ImportContext context,
+                                                 PepNodesData::Node first, QList<PepExportItem> firstItems,
+                                                 PepNodesData::Node second, QList<PepExportItem> secondItems)
+{
+    co_await importPepNode(manager, client, context, std::move(first), std::move(firstItems));
+    co_return co_await importPepNode(manager, client, context, std::move(second), std::move(secondItems));
+}
+
 static void importPepData(QXmppPubSubManager *manager, QXmppClient *client, AccountMigration::ImportContext &context)
 {
     auto nodesData = context.data().extension<PepNodesData>().value_or(PepNodesData());
@@ -698,15 +748,55 @@ static void importPepData(QXmppPubSubManager *manager, QXmppClient *client, Acco
         nodesData.node(itemsNode.name);
     }
 
+    // The data may come from another implementation.
+    std::erase_if(nodesData.nodes, [](const auto &node) { return !isMigratedPepNode(node.name); });
+
+    struct NodeImport {
+        PepNodesData::Node node;
+        QList<PepExportItem> items;
+    };
+    std::vector<NodeImport> imports;
+    std::optional<NodeImport> avatarData, avatarMetadata;
     for (auto &node : nodesData.nodes) {
         auto itemsNode = std::ranges::find(itemsData.nodes, node.name, &PepItemsData::Node::name);
         auto items = itemsNode != itemsData.nodes.end() ? std::move(itemsNode->items) : QList<PepExportItem>();
-        // The nodes are imported in parallel.
-        context.addTask(importPepNode(manager, client, context, std::move(node), std::move(items)));
+        if (node.name == ns_user_avatar_data) {
+            avatarData = NodeImport { std::move(node), std::move(items) };
+        } else if (node.name == ns_user_avatar_metadata) {
+            avatarMetadata = NodeImport { std::move(node), std::move(items) };
+        } else {
+            imports.push_back({ std::move(node), std::move(items) });
+        }
+    }
+
+    // The avatar metadata must not be published before the data (XEP-0084, section 3).
+    if (avatarData && avatarMetadata) {
+        context.addTask(importPepNodesInOrder(manager, client, context,
+                                              std::move(avatarData->node), std::move(avatarData->items),
+                                              std::move(avatarMetadata->node), std::move(avatarMetadata->items)));
+    } else if (avatarData) {
+        imports.push_back(std::move(*avatarData));
+    } else if (avatarMetadata) {
+        imports.push_back(std::move(*avatarMetadata));
+    }
+
+    // The other nodes are imported in parallel.
+    for (auto &import : imports) {
+        context.addTask(importPepNode(manager, client, context, std::move(import.node), std::move(import.items)));
     }
 }
 
 }  // namespace QXmpp::Private
+
+bool QXmpp::Private::Pep::hasExportedItems(const QXmppExportData &data, QStringView node)
+{
+    if (auto items = data.extension<PepItemsData>()) {
+        return std::ranges::any_of(items->nodes, [&](const auto &itemsNode) {
+            return itemsNode.name == node && !itemsNode.items.isEmpty();
+        });
+    }
+    return false;
+}
 
 /*! Default constructor. */
 QXmppPubSubManager::QXmppPubSubManager()

@@ -11,17 +11,18 @@
 #include "QXmppIq.h"
 #include "QXmppIqStanza.h"
 #include "QXmppJid_p.h"
+#include "QXmppPep_p.h"
 #include "QXmppStanzaHandling_p.h"
 #include "QXmppTask.h"
 #include "QXmppUtils.h"
 #include "QXmppUtils_p.h"
-#include "QXmppXmlElement.h"
 
 #include "Algorithms.h"
 #include "Async.h"
 #include "StringLiterals.h"
 #include "XmlWriter.h"
 
+#include <QDomDocument>
 #include <QDomElement>
 
 using namespace QXmpp;
@@ -73,19 +74,27 @@ namespace QXmpp::Private {
 
 // Private XML storage (XEP-0049) with elements of any namespace. Used as IQ payload and for the
 // account migration, stored as <query xmlns='jabber:iq:private'/> (XEP-0227, section 4.3).
+// The elements are kept as DOM elements to preserve namespaced attributes and mixed content.
 struct PrivateStorage {
-    std::vector<Xml::Element> elements;
+    std::vector<QDomElement> elements;
 
     static constexpr std::tuple XmlTag = { u"query", ns_private };
     static std::optional<PrivateStorage> fromDom(const QDomElement &el)
     {
         return PrivateStorage {
-            transform<std::vector<Xml::Element>>(iterChildElements(el), &Xml::Element::fromDom),
+            transform<std::vector<QDomElement>>(iterChildElements(el), [](const QDomElement &child) { return child; }),
         };
     }
     void toXml(XmlWriter &w) const
     {
-        w.write(Element { XmlTag, elements });
+        w.write(Element {
+            XmlTag,
+            [&] {
+                for (const auto &element : elements) {
+                    writeDomElement(w.writer(), element);
+                }
+            },
+        });
     }
 };
 
@@ -106,9 +115,9 @@ static void serializePrivateStorage(const PrivateStorage &data, QXmlStreamWriter
 
 // An empty element is the same as no element. Setting it could remove the XEP-0402 bookmarks on
 // servers synchronizing them with the private XML storage.
-static bool isEmpty(const Xml::Element &element)
+static bool isEmpty(const QDomElement &element)
 {
-    return element.children().empty() && element.text().isEmpty();
+    return !element.hasChildNodes();
 }
 
 // Whether the server does not support the private XML storage.
@@ -125,7 +134,7 @@ static bool isUnsupported(const QXmppError &error)
 static QXmppTask<Result<PrivateStorage>> exportBookmarks(QXmppClient *client)
 {
     auto result = co_await client->sendIq(Iq::Get<PrivateStorage> {
-        .payload = PrivateStorage { { Xml::Element(u"storage"_s, ns_bookmarks.toString()) } },
+        .payload = PrivateStorage { { QDomDocument().createElementNS(ns_bookmarks.toString(), u"storage"_s) } },
     });
     if (hasError(result)) {
         auto error = getError(std::move(result));
@@ -136,7 +145,7 @@ static QXmppTask<Result<PrivateStorage>> exportBookmarks(QXmppClient *client)
     }
     auto storage = getValue(std::move(result));
     std::erase_if(storage.elements, [](const auto &element) {
-        return element.tag() != u"storage" || element.xmlns() != ns_bookmarks || isEmpty(element);
+        return element.tagName() != u"storage" || element.namespaceURI() != ns_bookmarks || isEmpty(element);
     });
     co_return storage;
 }
@@ -147,6 +156,12 @@ static void importPrivateStorage(QXmppClient *client, AccountMigration::ImportCo
     if (!data) {
         return;
     }
+    // The PEP bookmarks (XEP-0402) replace these. Servers synchronizing both may replace the PEP
+    // bookmarks by the ones from the private XML storage (XEP-0402, section 5.3).
+    if (Pep::hasExportedItems(context.data(), ns_bookmarks2)) {
+        return;
+    }
+
     // One request per element, a request may only contain elements of one namespace.
     for (const auto &element : data->elements) {
         if (!isEmpty(element)) {

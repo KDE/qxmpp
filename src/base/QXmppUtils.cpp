@@ -18,6 +18,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QDomElement>
+#include <QDomNamedNodeMap>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QStringList>
@@ -426,6 +427,43 @@ QDomElement QXmpp::Private::nextSiblingElement(const QDomElement &el, QStringVie
         }
     }
     return {};
+}
+
+static void writeDomElement(QXmlStreamWriter *writer, const QDomElement &el, const QString &parentXmlns)
+{
+    writer->writeStartElement(el.tagName());
+    if (const auto xmlns = el.namespaceURI(); xmlns != parentXmlns) {
+        writer->writeDefaultNamespace(xmlns);
+    }
+
+    const auto attributes = el.attributes();
+    for (int i = 0; i < attributes.size(); i++) {
+        const auto attribute = attributes.item(i).toAttr();
+        if (attribute.namespaceURI().isEmpty()) {
+            if (attribute.name() != u"xmlns" && !attribute.name().startsWith(u"xmlns:")) {
+                writer->writeAttribute(attribute.name(), attribute.value());
+            }
+        } else if (attribute.namespaceURI() != u"http://www.w3.org/2000/xmlns/") {
+            // e.g. xml:lang, the writer declares the prefix if needed
+            writer->writeAttribute(attribute.namespaceURI(), attribute.localName(), attribute.value());
+        }
+    }
+
+    for (auto child = el.firstChild(); !child.isNull(); child = child.nextSibling()) {
+        if (child.isElement()) {
+            writeDomElement(writer, child.toElement(), el.namespaceURI());
+        } else if (child.isText()) {
+            // also CDATA sections
+            writer->writeCharacters(child.toText().data());
+        }
+    }
+    writer->writeEndElement();
+}
+
+void QXmpp::Private::writeDomElement(QXmlStreamWriter *writer, const QDomElement &el)
+{
+    // The namespace of the parent is unknown, the namespace of the element is always written.
+    ::writeDomElement(writer, el, {});
 }
 
 QByteArray QXmpp::Private::serializeXmlWriter(std::function<void(XmlWriter &)> toXml)
