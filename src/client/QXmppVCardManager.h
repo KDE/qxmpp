@@ -94,10 +94,6 @@ public:
     */
     Q_SIGNAL void clientVCardReceived();
 
-protected:
-    void onRegistered(QXmppClient *client) override;
-    void onUnregistered(QXmppClient *client) override;
-
 private:
     bool handleIncomingStanza(const QDomElement &stanza);
     const std::unique_ptr<QXmppVCardManagerPrivate> d;

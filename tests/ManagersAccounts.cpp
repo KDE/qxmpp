@@ -732,6 +732,8 @@ class tst_QXmppAccountMigrationManager : public QObject
 
 private:
     Q_SLOT void testImportExport();
+    Q_SLOT void testNonFatalErrors();
+    Q_SLOT void testDeprecatedRegistration();
     Q_SLOT void testRealImportExport();
     Q_SLOT void testSerialization();
     Q_SLOT void testSerializationXep0227();
@@ -763,44 +765,121 @@ void tst_QXmppAccountMigrationManager::testImportExport()
     Q_ASSERT(manager);
     std::optional<DataExtension> currentState;
 
-    manager->registerExportData<DataExtension>(
-        [&](const DataExtension &data) -> QXmppTask<Manager::Result<>> {
-            currentState = data;
-            co_return Success();
-        },
-        [&]() -> QXmppTask<Manager::Result<DataExtension>> {
-            if (currentState) {
-                co_return *currentState;
-            }
-            co_return QXmppError { "No data.", {} };
-        });
+    auto owner = std::make_unique<QObject>();
+    client->hooks(owner.get()).add<AccountMigration::Import>([&](AccountMigration::ImportContext &context) {
+        if (auto data = context.data().extension<DataExtension>()) {
+            currentState = *data;
+            context.addTask(makeReadyTask<Result<>>(Success()));
+        }
+    });
+    client->hooks(owner.get()).add<AccountMigration::Export>([&](AccountMigration::ExportContext &context) {
+        if (currentState) {
+            context.addTask(makeReadyTask<Result<DataExtension>>(*currentState));
+        } else {
+            context.addTask(makeReadyTask<Result<DataExtension>>(QXmppError { u"No data."_s, {} }));
+        }
+    });
 
     auto importTask = manager->importData(QXmppExportData {});
     expectFutureVariant<Success>(importTask);
+    QVERIFY(!currentState);
 
     // currently no data in 'currentState': expect error
     auto exportTask = manager->exportData();
     expectFutureVariant<QXmppError>(exportTask);
 
     // set data and expect export to work
-    currentState = { "Hello this is a test." };
+    currentState = { u"Hello this is a test."_s };
     exportTask = manager->exportData();
     auto exportData = expectFutureVariant<QXmppExportData>(exportTask);
+    QCOMPARE(exportData.accountJid(), u"pasnox@xmpp.example"_s);
 
     // reset state and import data again
     currentState.reset();
     importTask = manager->importData(exportData);
+    expectFutureVariant<Success>(importTask);
     QVERIFY(currentState);
-    QCOMPARE(currentState->data, "Hello this is a test.");
+    QCOMPARE(currentState->data, u"Hello this is a test."_s);
 
-    manager->unregisterExportData<DataExtension>();
+    // the handlers are removed with their owner
+    owner.reset();
 
     // exporting/importing works without extensions
     // and import data with unknown extensions works
     exportTask = manager->exportData();
     importTask = manager->importData(exportData);
-    expectFutureVariant<QXmppExportData>(exportTask);
+    QVERIFY(!expectFutureVariant<QXmppExportData>(exportTask).extension<DataExtension>());
     expectFutureVariant<Success>(importTask);
+}
+
+void tst_QXmppAccountMigrationManager::testNonFatalErrors()
+{
+    QXmppExportData::registerExtension<DataExtension, parseDataExtension, serializeDataExtension>(u"extension", u"org.qxmpp.tests");
+
+    auto client = newClient(false);
+    auto *manager = client->findExtension<QXmppAccountMigrationManager>();
+    QList<QXmppError> errors;
+    connect(manager, &QXmppAccountMigrationManager::errorOccurred, this, [&](const QXmppError &error) {
+        errors << error;
+    });
+
+    // the tasks run in parallel and may report errors after the handler returned
+    QXmppPromise<Result<DataExtension>> promise;
+    client->hooks(this).add<AccountMigration::Export>([&](AccountMigration::ExportContext &context) {
+        context.addTask([](QXmppTask<Result<DataExtension>> task, AccountMigration::ExportContext context) -> QXmppTask<Result<DataExtension>> {
+            auto result = co_await task;
+            context.reportError(QXmppError { u"Partial failure."_s, {} });
+            co_return result;
+        }(promise.task(), context));
+    });
+
+    auto exportTask = manager->exportData();
+    QVERIFY(!exportTask.isFinished());
+    QVERIFY(errors.isEmpty());
+
+    promise.finish(DataExtension { u"data"_s });
+    auto exportData = expectFutureVariant<QXmppExportData>(exportTask);
+    QCOMPARE(exportData.extension<DataExtension>()->data, u"data"_s);
+    QCOMPARE(errors.size(), 1);
+    QCOMPARE(errors.at(0).description, u"Partial failure."_s);
+}
+
+void tst_QXmppAccountMigrationManager::testDeprecatedRegistration()
+{
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
+
+    QXmppExportData::registerExtension<DataExtension, parseDataExtension, serializeDataExtension>(u"extension", u"org.qxmpp.tests");
+
+    auto client = newClient(false);
+    auto *manager = client->findExtension<QXmppAccountMigrationManager>();
+    std::optional<DataExtension> currentState { DataExtension { u"legacy"_s } };
+
+    manager->registerExportData<DataExtension>(
+        [&](const DataExtension &data) -> QXmppTask<Manager::Result<>> {
+            currentState = data;
+            co_return Success();
+        },
+        [&]() -> QXmppTask<Manager::Result<DataExtension>> {
+            co_return *currentState;
+        });
+
+    auto exportTask = manager->exportData();
+    auto exportData = expectFutureVariant<QXmppExportData>(exportTask);
+    QCOMPARE(exportData.extension<DataExtension>()->data, u"legacy"_s);
+
+    currentState.reset();
+    auto importTask = manager->importData(exportData);
+    expectFutureVariant<Success>(importTask);
+    QVERIFY(currentState);
+    QCOMPARE(currentState->data, u"legacy"_s);
+
+    manager->unregisterExportData<DataExtension>();
+    exportTask = manager->exportData();
+    exportData = expectFutureVariant<QXmppExportData>(exportTask);
+    QVERIFY(!exportData.extension<DataExtension>());
+
+    QT_WARNING_POP
 }
 
 void tst_QXmppAccountMigrationManager::testRealImportExport()
@@ -949,20 +1028,16 @@ void tst_QXmppAccountMigrationManager::testSerialization()
     auto exportTask = manager->exportData();
     QVERIFY(!exportTask.isFinished());
 
-    client->expect(u"<iq id='qx2' from='pasnox@xmpp.example' type='get'>"
-                   "<query xmlns='jabber:iq:roster'>"
-                   "<annotate xmlns='urn:xmpp:mix:roster:0'/>"
-                   "</query>"
-                   "</iq>"_s);
-    client->inject(packetToXml(newRoster(client.get(), 1, "qx2", QXmppIq::Result)));
-
-    auto rosterPacketId = client->expectPacketRandomOrder(
-        u"<iq from='pasnox@xmpp.example' type='get'>"
-        "<query xmlns='jabber:iq:roster'>"
-        "<annotate xmlns='urn:xmpp:mix:roster:0'/>"
-        "</query>"
-        "</iq>"_s);
-    client->inject(packetToXml(newRoster(client.get(), 1, rosterPacketId, QXmppIq::Result)));
+    // the roster is requested for the roster and for the MIX channels
+    for (int i = 0; i < 2; i++) {
+        auto rosterPacketId = client->expectPacketRandomOrder(
+            u"<iq from='pasnox@xmpp.example' type='get'>"
+            "<query xmlns='jabber:iq:roster'>"
+            "<annotate xmlns='urn:xmpp:mix:roster:0'/>"
+            "</query>"
+            "</iq>"_s);
+        client->inject(packetToXml(newRoster(client.get(), 1, rosterPacketId, QXmppIq::Result)));
+    }
 
     auto vcardPacketId = client->expectPacketRandomOrder(
         u"<iq to='pasnox@xmpp.example' type='get'>"

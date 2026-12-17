@@ -12,10 +12,17 @@
 #include "QXmppTask.h"
 
 #include <any>
+#include <memory>
 #include <typeindex>
 #include <unordered_map>
 
+class QXmppAccountMigrationManager;
+struct QXmppAccountMigrationManagerPrivate;
 struct QXmppExportDataPrivate;
+
+namespace QXmpp::AccountMigration {
+class ExportContext;
+}
 
 class QXMPP_EXPORT QXmppExportData
 {
@@ -93,6 +100,7 @@ public:
 
 private:
     friend class QXmppAccountMigrationManager;
+    friend class QXmpp::AccountMigration::ExportContext;
     friend class tst_QXmppAccountMigrationManager;
 
     const std::unordered_map<std::type_index, std::any> &extensions() const;
@@ -104,7 +112,74 @@ private:
     QSharedDataPointer<QXmppExportDataPrivate> d;
 };
 
-struct QXmppAccountMigrationManagerPrivate;
+namespace QXmpp::AccountMigration {
+
+namespace Private {
+struct ContextData;
+}
+
+class QXMPP_EXPORT ExportContext
+{
+public:
+    template<typename T>
+    void addTask(QXmppTask<QXmpp::Result<T>> task)
+    {
+        Q_ASSERT(QXmppExportData::isExtensionRegistered<T>());
+        addTaskInternal(storeExtension(std::move(task), *this));
+    }
+
+    void reportError(QXmppError error);
+
+private:
+    friend class ::QXmppAccountMigrationManager;
+    friend struct ::QXmppAccountMigrationManagerPrivate;
+
+    explicit ExportContext(std::shared_ptr<Private::ContextData> d);
+
+    template<typename T>
+    static QXmppTask<QXmpp::Result<>> storeExtension(QXmppTask<QXmpp::Result<T>> task, ExportContext context)
+    {
+        auto result = co_await task;
+        if (QXmpp::hasError(result)) {
+            co_return QXmpp::getError(std::move(result));
+        }
+        context.setExtension(std::any(QXmpp::getValue(std::move(result))));
+        co_return QXmpp::Success();
+    }
+
+    void addTaskInternal(QXmppTask<QXmpp::Result<>> task);
+    void setExtension(std::any value);
+
+    std::shared_ptr<Private::ContextData> d;
+};
+
+class QXMPP_EXPORT ImportContext
+{
+public:
+    const QXmppExportData &data() const;
+
+    void addTask(QXmppTask<QXmpp::Result<>> task);
+    void reportError(QXmppError error);
+
+private:
+    friend class ::QXmppAccountMigrationManager;
+
+    explicit ImportContext(std::shared_ptr<Private::ContextData> d);
+
+    std::shared_ptr<Private::ContextData> d;
+};
+
+struct Export {
+    static constexpr QStringView Name = u"org.qxmpp.account-migration.export";
+    using Signature = void(ExportContext &context);
+};
+
+struct Import {
+    static constexpr QStringView Name = u"org.qxmpp.account-migration.import";
+    using Signature = void(ImportContext &context);
+};
+
+}  // namespace QXmpp::AccountMigration
 
 class QXMPP_EXPORT QXmppAccountMigrationManager : public QXmppClientExtension
 {
@@ -122,11 +197,15 @@ public:
     QXmppTask<Result<>> importData(const QXmppExportData &account);
     QXmppTask<Result<QXmppExportData>> exportData();
 
+#if QXMPP_DEPRECATED_SINCE(1, 18)
     template<typename DataType, typename ImportFunc, typename ExportFunc>
+    [[deprecated("Use the hooks QXmpp::AccountMigration::Import and Export")]]
     void registerExportData(ImportFunc importFunc, ExportFunc exportFunc);
 
     template<typename DataType>
+    [[deprecated("Use the hooks QXmpp::AccountMigration::Import and Export")]]
     void unregisterExportData();
+#endif
 
     Q_SIGNAL void errorOccurred(const QXmppError &error);
 
@@ -137,6 +216,7 @@ private:
     std::unique_ptr<QXmppAccountMigrationManagerPrivate> d;
 };
 
+#if QXMPP_DEPRECATED_SINCE(1, 18)
 template<typename DataType, typename ImportFunc, typename ExportFunc>
 void QXmppAccountMigrationManager::registerExportData(ImportFunc importFunc, ExportFunc exportFunc)
 {
@@ -170,5 +250,6 @@ void QXmppAccountMigrationManager::unregisterExportData()
 {
     unregisterMigrationDataInternal(std::type_index(typeid(DataType)));
 }
+#endif
 
 #endif

@@ -124,6 +124,47 @@ static void serializeRosterDataPie(const RosterData &d, QXmlStreamWriter &writer
     d.toXmlPie(w);
 }
 
+static QXmppTask<Result<>> importRosterData(QXmppClient *client, RosterData data)
+{
+    auto tasks = transform<std::vector<QXmppTask<QXmppClient::EmptyResult>>>(data.items, [client](const auto &item) {
+        Q_ASSERT(!item.isMixChannel());
+        QXmppRosterIq iq;
+        iq.addItem(item);
+        iq.setType(QXmppIq::Set);
+        return client->sendGenericIq(std::move(iq));
+    });
+
+    for (auto &task : tasks) {
+        auto result = co_await task;
+
+        if (hasError(result)) {
+            co_return getError(std::move(result));
+        }
+    }
+    co_return Success();
+}
+
+static QXmppTask<Result<RosterData>> exportRosterData(QXmppTask<Result<QXmppRosterIq>> rosterTask)
+{
+    co_return mapSuccess(co_await rosterTask, [](const QXmppRosterIq &iq) -> RosterData {
+        return {
+            transformFilter<RosterData::Items>(iq.items(), [](const auto &item) -> std::optional<QXmppRosterIq::Item> {
+                if (item.isMixChannel()) {
+                    return {};
+                }
+
+                auto fixed = item;
+
+                // We don't want this to be sent while importing.
+                // See https://datatracker.ietf.org/doc/html/rfc6121#section-2.1.2.2
+                fixed.setSubscriptionStatus({});
+
+                return fixed;
+            })
+        };
+    });
+}
+
 }  // namespace QXmpp::Private
 
 // Out-of-line virtual destructor anchors the vtable in this translation unit.
@@ -277,6 +318,16 @@ QXmppRosterManager::QXmppRosterManager(QXmppClient *client)
     });
     QXmppExportData::registerExtension<RosterData, RosterData::fromDom, serializeRosterData>(u"roster", ns_qxmpp_export);
     QXmppExportData::registerExtension<RosterData, RosterData::fromDomPie, serializeRosterDataPie>(QXmppExportData::Format::Xep0227, u"query", ns_roster);
+
+    // data import/export
+    hooks().add<AccountMigration::Import>([this](AccountMigration::ImportContext &context) {
+        if (auto data = context.data().extension<RosterData>()) {
+            context.addTask(importRosterData(this->client(), std::move(*data)));
+        }
+    });
+    hooks().add<AccountMigration::Export>([this](AccountMigration::ExportContext &context) {
+        context.addTask(exportRosterData(requestRoster()));
+    });
 
     // The cache must survive the end of a session, that is the whole point of roster
     // versioning: the next session re-syncs via initRosterFromCacheAndSync(). On stream
@@ -794,58 +845,8 @@ bool QXmppRosterManager::unsubscribe(const QString &bareJid, const QString &reas
     return client()->sendLegacy(packet);
 }
 
-void QXmppRosterManager::onRegistered(QXmppClient *client)
+void QXmppRosterManager::onUnregistered(QXmppClient *)
 {
-    // data import/export
-    if (auto manager = client->findExtension<QXmppAccountMigrationManager>()) {
-        using ImportResult = std::variant<Success, QXmppError>;
-        auto importData = [this, client, manager](const RosterData &data) -> QXmppTask<ImportResult> {
-            auto tasks = transform<std::vector<QXmppTask<QXmppClient::EmptyResult>>>(data.items, [client](const auto &item) {
-                Q_ASSERT(!item.isMixChannel());
-                QXmppRosterIq iq;
-                iq.addItem(item);
-                iq.setType(QXmppIq::Set);
-                return client->sendGenericIq(std::move(iq));
-            });
-
-            for (auto &task : tasks) {
-                auto result = co_await task;
-
-                if (hasError(result)) {
-                    co_return getError(std::move(result));
-                }
-            }
-            co_return Success();
-        };
-        auto exportData = [this]() -> QXmppTask<std::variant<RosterData, QXmppError>> {
-            co_return mapSuccess(co_await requestRoster(), [](const QXmppRosterIq &iq) -> RosterData {
-                return {
-                    transformFilter<RosterData::Items>(iq.items(), [](const auto &item) -> std::optional<QXmppRosterIq::Item> {
-                        if (item.isMixChannel()) {
-                            return {};
-                        }
-
-                        auto fixed = item;
-
-                        // We don't want this to be sent while importing.
-                        // See https://datatracker.ietf.org/doc/html/rfc6121#section-2.1.2.2
-                        fixed.setSubscriptionStatus({});
-
-                        return fixed;
-                    })
-                };
-            });
-        };
-
-        manager->registerExportData<RosterData>(importData, exportData);
-    }
-}
-
-void QXmppRosterManager::onUnregistered(QXmppClient *client)
-{
-    if (auto manager = client->findExtension<QXmppAccountMigrationManager>()) {
-        manager->unregisterExportData<RosterData>();
-    }
     d->finishSyncWaiters();
 }
 

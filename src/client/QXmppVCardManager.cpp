@@ -78,6 +78,13 @@ void serializeVCardDataPie(const VCardData &data, QXmlStreamWriter &writer)
     data.toXmlPie(&writer);
 }
 
+static QXmppTask<Result<VCardData>> exportVCardData(QXmppVCardManager *manager, QString ownJid)
+{
+    co_return mapSuccess(
+        co_await manager->fetchVCard(ownJid),
+        [](const QXmppVCardIq &iq) { return VCardData { iq }; });
+}
+
 }  // namespace QXmpp::Private
 
 class QXmppVCardManagerPrivate
@@ -98,6 +105,16 @@ QXmppVCardManager::QXmppVCardManager()
 
     QXmppExportData::registerExtension<VCardData, VCardData::fromDom, serializeVCardData>(u"vcard", ns_qxmpp_export);
     QXmppExportData::registerExtension<VCardData, VCardData::fromDomPie, serializeVCardDataPie>(QXmppExportData::Format::Xep0227, u"vCard", ns_vcard);
+
+    // data import/export
+    hooks().add<AccountMigration::Import>([this](AccountMigration::ImportContext &context) {
+        if (auto data = context.data().extension<VCardData>()) {
+            context.addTask(setVCard(data->vCard));
+        }
+    });
+    hooks().add<AccountMigration::Export>([this](AccountMigration::ExportContext &context) {
+        context.addTask(exportVCardData(this, client()->configuration().jidBare()));
+    });
 }
 
 QXmppVCardManager::~QXmppVCardManager() = default;
@@ -211,30 +228,4 @@ bool QXmppVCardManager::handleIncomingStanza(const QDomElement &element)
     }
 
     return false;
-}
-
-void QXmppVCardManager::onRegistered(QXmppClient *client)
-{
-    if (auto manager = client->findExtension<QXmppAccountMigrationManager>()) {
-        using DataResult = std::variant<VCardData, QXmppError>;
-
-        auto importData = [this](const VCardData &data) {
-            return setVCard(data.vCard);
-        };
-
-        auto exportData = [this]() -> QXmppTask<DataResult> {
-            co_return mapSuccess(
-                co_await fetchVCard(this->client()->configuration().jidBare()),
-                [](const QXmppVCardIq &iq) { return VCardData { iq }; });
-        };
-
-        manager->registerExportData<VCardData>(importData, exportData);
-    }
-}
-
-void QXmppVCardManager::onUnregistered(QXmppClient *client)
-{
-    if (auto manager = client->findExtension<QXmppAccountMigrationManager>()) {
-        manager->unregisterExportData<VCardData>();
-    }
 }

@@ -13,12 +13,14 @@
 #include "QXmppUtils.h"
 #include "QXmppUtils_p.h"
 
+#include "Async.h"
 #include "StringLiterals.h"
 #include "XmlWriter.h"
 
 #include <array>
 
 #include <QDomElement>
+#include <QPointer>
 
 using namespace QXmpp;
 using namespace QXmpp::Private;
@@ -428,16 +430,201 @@ bool QXmppExportData::isExtensionRegistered(std::type_index type)
         accountDataSerializers(Format::Xep0227).contains(type);
 }
 
-struct QXmppAccountMigrationManagerPrivate {
-    template<typename T = Success>
-    using Result = std::variant<T, QXmppError>;
+namespace QXmpp::AccountMigration::Private {
 
+struct ContextData {
+    QXmppExportData data;
+    std::vector<QXmppTask<Result<>>> tasks;
+    QPointer<QXmppAccountMigrationManager> manager;
+    // tasks can only be added by the handlers
+    bool started = false;
+};
+
+}  // namespace QXmpp::AccountMigration::Private
+
+/*!
+    \namespace QXmpp::AccountMigration
+    \inmodule QXmpp
+    \inheaderfile QXmppAccountMigrationManager.h
+
+    Contains the hooks of QXmppAccountMigrationManager and their contexts.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \class QXmpp::AccountMigration::ExportContext
+    \inmodule QXmpp
+    \inheaderfile QXmppAccountMigrationManager.h
+
+    \brief Context of an export via QXmppAccountMigrationManager::exportData(), passed to the
+    handlers of QXmpp::AccountMigration::Export.
+
+    Copies of a context refer to the same export, so a running task can keep a copy for
+    reportError().
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \fn template <typename T> void QXmpp::AccountMigration::ExportContext::addTask(QXmppTask<QXmpp::Result<T>> task)
+
+    Adds \a task generating the data of type \c T to the export.
+
+    On success, the data is added as extension to the exported QXmppExportData, the type \c T
+    needs to be registered via QXmppExportData::registerExtension(). On error, the export fails.
+
+    The tasks of all handlers run in parallel, the export finishes after all of them. Tasks can
+    only be added while the handler is run.
+*/
+
+namespace QXmpp::AccountMigration {
+
+ExportContext::ExportContext(std::shared_ptr<Private::ContextData> d)
+    : d(std::move(d))
+{
+}
+
+/*!
+    Reports a non-fatal \a error via QXmppAccountMigrationManager::errorOccurred().
+
+    The export continues, e.g. with the other MIX channels if one of them could not be exported.
+*/
+void ExportContext::reportError(QXmppError error)
+{
+    if (d->manager) {
+        Q_EMIT d->manager->errorOccurred(error);
+    }
+}
+
+void ExportContext::addTaskInternal(QXmppTask<Result<>> task)
+{
+    Q_ASSERT_X(!d->started, "ExportContext::addTask", "Tasks must be added by the handler");
+    d->tasks.push_back(std::move(task));
+}
+
+void ExportContext::setExtension(std::any value)
+{
+    d->data.setExtension(std::move(value));
+}
+
+/*!
+    \class QXmpp::AccountMigration::ImportContext
+    \inmodule QXmpp
+    \inheaderfile QXmppAccountMigrationManager.h
+
+    \brief Context of an import via QXmppAccountMigrationManager::importData(), passed to the
+    handlers of QXmpp::AccountMigration::Import.
+
+    Copies of a context refer to the same import, so a running task can keep a copy for
+    reportError().
+
+    \since QXmpp 1.18
+*/
+
+ImportContext::ImportContext(std::shared_ptr<Private::ContextData> d)
+    : d(std::move(d))
+{
+}
+
+/*!
+    Returns the imported data.
+
+    A handler imports the extensions it knows, see QXmppExportData::extension().
+*/
+const QXmppExportData &ImportContext::data() const
+{
+    return d->data;
+}
+
+/*!
+    Adds \a task importing data. On error, the import fails.
+
+    The tasks of all handlers run in parallel, the import finishes after all of them. Tasks can
+    only be added while the handler is run.
+*/
+void ImportContext::addTask(QXmppTask<Result<>> task)
+{
+    Q_ASSERT_X(!d->started, "ImportContext::addTask", "Tasks must be added by the handler");
+    d->tasks.push_back(std::move(task));
+}
+
+/*!
+    Reports a non-fatal \a error via QXmppAccountMigrationManager::errorOccurred().
+
+    The import continues, e.g. with the other MIX channels if joining one of them failed.
+*/
+void ImportContext::reportError(QXmppError error)
+{
+    if (d->manager) {
+        Q_EMIT d->manager->errorOccurred(error);
+    }
+}
+
+}  // namespace QXmpp::AccountMigration
+
+/*!
+    \struct QXmpp::AccountMigration::Export
+    \inmodule QXmpp
+    \inheaderfile QXmppAccountMigrationManager.h
+    \ingroup qxmpp-hook-list
+
+    Hook for adding data to an export via QXmppAccountMigrationManager::exportData().
+
+    Handlers add a task per data type via ExportContext::addTask(), the data type needs to be
+    registered via QXmppExportData::registerExtension().
+
+    \include hook-usage.qdocinc QXmpp::AccountMigration::Export
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \struct QXmpp::AccountMigration::Import
+    \inmodule QXmpp
+    \inheaderfile QXmppAccountMigrationManager.h
+    \ingroup qxmpp-hook-list
+
+    Hook for importing data via QXmppAccountMigrationManager::importData().
+
+    Handlers look up their data via ImportContext::data() and add a task importing it via
+    ImportContext::addTask().
+
+    \include hook-usage.qdocinc QXmpp::AccountMigration::Import
+
+    \since QXmpp 1.18
+*/
+
+struct QXmppAccountMigrationManagerPrivate {
     struct ExtensionData {
         std::function<QXmppTask<Result<>>(std::any)> importFunction;
         std::function<QXmppTask<Result<std::any>>()> exportFunction;
     };
 
+    // Data types registered via the deprecated registerExportData().
     std::unordered_map<std::type_index, ExtensionData> extensions;
+
+    static QXmppTask<Result<>> storeExtension(QXmppTask<Result<std::any>> task, AccountMigration::ExportContext context)
+    {
+        auto result = co_await task;
+        if (hasError(result)) {
+            co_return getError(std::move(result));
+        }
+        context.setExtension(getValue(std::move(result)));
+        co_return Success();
+    }
+
+    // Awaits all tasks, the first error makes the import or export fail.
+    static QXmppTask<Result<>> awaitTasks(QXmppAccountMigrationManager *manager, std::shared_ptr<AccountMigration::Private::ContextData> data)
+    {
+        data->started = true;
+        for (auto &result : co_await joinTasks(manager, std::exchange(data->tasks, {}))) {
+            if (hasError(result)) {
+                co_return getError(std::move(result));
+            }
+        }
+        co_return Success();
+    }
 };
 
 /*!
@@ -452,8 +639,11 @@ struct QXmppAccountMigrationManagerPrivate {
     You can use exportData() to start a data export. Afterwards you can use the exported data to
     start a data import on another account using importData().
 
-    The data that is exported (or imported) is determined by the other registered client extensions.
-    They can register callbacks for export and import using QXmppExportData::registerExtension().
+    The data that is exported (or imported) is determined by the other client extensions via the
+    hooks QXmpp::AccountMigration::Export and QXmpp::AccountMigration::Import. Their data types
+    are serialized via QXmppExportData::registerExtension().
+
+    \include hook-usage.qdocinc QXmppAccountMigrationManager
 
     \ingroup qxmpp-managers
     \since QXmpp 1.8
@@ -487,108 +677,79 @@ struct QXmppAccountMigrationManagerPrivate {
 
     The data type MUST also be registered via QXmppExportData::registerExtension() so it can be
     serialized.
+
+    \deprecated [1.18] Use the hooks QXmpp::AccountMigration::Import and
+    QXmpp::AccountMigration::Export.
 */
 
 /*!
     \fn template <typename DataType> void QXmppAccountMigrationManager::unregisterExportData()
 
     Unregisters a data type.
+
+    \deprecated [1.18] Use the hooks QXmpp::AccountMigration::Import and
+    QXmpp::AccountMigration::Export, their handlers are removed with their owner.
 */
 
 /*!
     Constructs an account migration manager.
 
-    \note You would need the \c {QXmppClient(QXmppClient::NoExtensions, this)} approach to use this manager
-    because it needs to be instantiated before others using it.
 */
 QXmppAccountMigrationManager::QXmppAccountMigrationManager()
     : d(std::make_unique<QXmppAccountMigrationManagerPrivate>())
 {
+    hooks().add<AccountMigration::Import>([this](AccountMigration::ImportContext &context) {
+        for (const auto &[typeIndex, value] : context.data().extensions()) {
+            if (auto it = d->extensions.find(typeIndex); it != d->extensions.end()) {
+                context.addTask(it->second.importFunction(value));
+            }
+        }
+    });
+    hooks().add<AccountMigration::Export>([this](AccountMigration::ExportContext &context) {
+        for (const auto &[_, extension] : d->extensions) {
+            context.addTaskInternal(QXmppAccountMigrationManagerPrivate::storeExtension(extension.exportFunction(), context));
+        }
+    });
 }
 
 QXmppAccountMigrationManager::~QXmppAccountMigrationManager() = default;
 
-/*! Imports QXmppExportData to the currently connected \a account. */
+/*!
+    Imports QXmppExportData to the currently connected \a account.
+
+    The data is imported by the handlers of QXmpp::AccountMigration::Import.
+*/
 QXmppTask<QXmppAccountMigrationManager::Result<>> QXmppAccountMigrationManager::importData(const QXmppExportData &account)
 {
-    if (account.extensions().empty()) {
-        return makeReadyTask<Result<>>({});
-    }
+    auto data = std::make_shared<AccountMigration::Private::ContextData>();
+    data->data = account;
+    data->manager = this;
 
-    auto promise = std::make_shared<QXmppPromise<Result<>>>();
-    auto task = promise->task();
+    AccountMigration::ImportContext context(data);
+    hooks().run<AccountMigration::Import>(context);
 
-    auto counter = std::make_shared<int>(account.extensions().size());
-
-    for (const auto &[typeIndex, value] : account.extensions()) {
-        auto extensionType = d->extensions.find(typeIndex);
-
-        // There is no registered extension to import this data type
-        if (extensionType == d->extensions.cend()) {
-            if (--(*counter) == 0) {
-                promise->finish(Success());
-            }
-            continue;
-        }
-
-        auto &[_, extension] = *extensionType;
-        extension.importFunction(value).then(this, [promise, counter](auto &&result) mutable {
-            if (promise->task().isFinished()) {
-                return;
-            }
-
-            if (hasError(result)) {
-                return promise->finish(getError(std::move(result)));
-            }
-
-            if ((--(*counter)) == 0) {
-                promise->finish(Success());
-            }
-        });
-    }
-
-    return task;
+    return QXmppAccountMigrationManagerPrivate::awaitTasks(this, std::move(data));
 }
 
-/*! Creates a data export of the current account. */
+/*!
+    Creates a data export of the current account.
+
+    The data is generated by the handlers of QXmpp::AccountMigration::Export.
+*/
 QXmppTask<QXmppAccountMigrationManager::Result<QXmppExportData>> QXmppAccountMigrationManager::exportData()
 {
-    struct State {
-        QXmppPromise<Result<QXmppExportData>> p;
-        QXmppExportData data;
-        size_t counter = 0;
-    };
+    auto data = std::make_shared<AccountMigration::Private::ContextData>();
+    data->data.setAccountJid(client()->configuration().jidBare());
+    data->manager = this;
 
-    auto state = std::make_shared<State>();
-    state->data.setAccountJid(client()->configuration().jidBare());
-    state->counter = d->extensions.size();
+    AccountMigration::ExportContext context(data);
+    hooks().run<AccountMigration::Export>(context);
 
-    // early exit
-    if (d->extensions.empty()) {
-        return makeReadyTask<Result<QXmppExportData>>(std::move(state->data));
+    auto result = co_await QXmppAccountMigrationManagerPrivate::awaitTasks(this, data);
+    if (hasError(result)) {
+        co_return getError(std::move(result));
     }
-
-    for (const auto &[dataTypeIndex, extension] : std::as_const(d->extensions)) {
-        extension.exportFunction().then(this, [state](auto &&result) mutable {
-            auto &[p, data, counter] = *state;
-
-            if (p.task().isFinished()) {
-                return;
-            }
-
-            if (hasError(result)) {
-                return p.finish(getError(std::move(result)));
-            }
-
-            data.setExtension(getValue(std::move(result)));
-
-            if (--counter == 0) {
-                p.finish(std::move(data));
-            }
-        });
-    }
-
-    return state->p.task();
+    co_return std::move(data->data);
 }
 
 void QXmppAccountMigrationManager::registerMigrationDataInternal(

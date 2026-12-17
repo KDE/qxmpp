@@ -175,6 +175,59 @@ static void serializeMixData(const MixData &d, QXmlStreamWriter &writer)
     XmlWriter(&writer).write(d);
 }
 
+// Errors of single channels do not make the import fail, they are only reported.
+static QXmppTask<Result<>> importMixData(QXmppMixManager *manager, MixData data, QString defaultNick, AccountMigration::ImportContext context)
+{
+    auto tasks = transform<std::vector<QXmppTask<QXmppMixManager::JoiningResult>>>(data.items, [&](const auto &item) {
+        return manager->joinChannel(item.jid, item.nick.isEmpty() ? defaultNick : item.nick);
+    });
+    for (auto &task : tasks) {
+        if (auto result = co_await task; hasError(result)) {
+            context.reportError(getError(std::move(result)));
+        }
+    }
+    co_return Success();
+}
+
+// Errors of single channels do not make the export fail, they are only reported.
+static QXmppTask<Result<MixData>> exportMixData(QXmppMixManager *manager, QXmppTask<Result<QXmppRosterIq>> rosterTask, AccountMigration::ExportContext context)
+{
+    auto rosterResult = co_await rosterTask.withContext(manager);
+
+    if (hasError(rosterResult)) {
+        co_return getError(std::move(rosterResult));
+    }
+
+    const auto iq = getValue(std::move(rosterResult));
+    auto mixItems = iq.items();
+    removeIf(mixItems, [](const auto &item) { return !item.isMixChannel(); });
+
+    // TODO: Directly request pubsub item with id=item.mixParticipantId() instead of requesting all participants
+
+    auto tasks = transform<std::vector<std::tuple<QXmppTask<QXmppMixManager::ParticipantResult>, QXmppRosterIq::Item>>>(
+        std::move(mixItems), [&](auto &&item) {
+            return std::tuple { manager->requestParticipants(item.bareJid()), std::move(item) };
+        });
+
+    MixData result;
+    result.items.reserve(tasks.size());
+
+    for (auto &[task, item] : tasks) {
+        auto participantsResult = co_await task;
+
+        if (hasError(participantsResult)) {
+            context.reportError(getError(std::move(participantsResult)));
+        } else {
+            const auto participants = getValue(std::move(participantsResult));
+
+            if (auto participant = find(participants, item.mixParticipantId(), &QXmppMixParticipantItem::id)) {
+                result.items.push_back(MixData::Item { item.bareJid(), participant->nick() });
+            }
+        }
+    }
+    co_return result;
+}
+
 }  // namespace QXmpp::Private
 
 /*!
@@ -536,6 +589,20 @@ QXmppMixManager::QXmppMixManager()
     });
 
     QXmppExportData::registerExtension<MixData, MixData::fromDom, serializeMixData>(u"mix", ns_qxmpp_export);
+
+    // data import/export
+    hooks().add<AccountMigration::Import>([this](AccountMigration::ImportContext &context) {
+        if (auto data = context.data().extension<MixData>()) {
+            context.addTask(importMixData(this, std::move(*data), this->client()->configuration().user(), context));
+        }
+    });
+    hooks().add<AccountMigration::Export>([this](AccountMigration::ExportContext &context) {
+        // the joined channels are stored in the roster
+        if (auto rosterManager = this->client()->findExtension<QXmppRosterManager>()) {
+            context.addTask(exportMixData(this, rosterManager->requestRoster(), context));
+        }
+    });
+
     for (auto node : { ns_mix_node_allowed, ns_mix_node_banned, ns_mix_node_config, ns_mix_node_info, ns_mix_node_participants }) {
         hooks().add<PubSub::EventReceived>(node, this, &QXmppMixManager::handlePubSubEvent);
     }
@@ -1244,68 +1311,6 @@ void QXmppMixManager::onRegistered(QXmppClient *client)
 
     d->pubSubManager = client->findExtension<QXmppPubSubManager>();
     Q_ASSERT_X(d->pubSubManager, "QXmppMixManager", "QXmppPubSubManager is missing");
-
-    // data import/export
-    if (auto manager = client->findExtension<QXmppAccountMigrationManager>()) {
-        auto rosterManager = client->findExtension<QXmppRosterManager>();
-        Q_ASSERT_X(rosterManager, "QXmppMixManager", "QXmppRosterManager is missing");
-
-        auto importData = [this, client, manager](const MixData &data) -> QXmppTask<std::variant<Success, QXmppError>> {
-            auto tasks = transform<std::vector<QXmppTask<JoiningResult>>>(data.items, [&](const auto &item) {
-                return joinChannel(item.jid, item.nick.isEmpty() ? client->configuration().user() : item.nick);
-            });
-            for (auto &task : tasks) {
-                auto result = co_await task;
-
-                // We do not break import/export on mix errors, we only notify about it
-                if (hasError(result)) {
-                    Q_EMIT manager->errorOccurred(getError(result));
-                }
-            }
-            co_return Success();
-        };
-
-        using ExportResult = std::variant<MixData, QXmppError>;
-        auto exportData = [this, client, manager, rosterManager]() -> QXmppTask<ExportResult> {
-            auto rosterResult = co_await rosterManager->requestRoster().withContext(this);
-
-            if (hasError(rosterResult)) {
-                co_return getError(std::move(rosterResult));
-            }
-
-            const auto iq = getValue(std::move(rosterResult));
-            auto mixItems = iq.items();
-            removeIf(mixItems, [](const auto &item) { return !item.isMixChannel(); });
-
-            // TODO: Directly request pubsub item with id=item.mixParticipantId() instead of requesting all participants
-
-            auto tasks = transform<std::vector<std::tuple<QXmppTask<ParticipantResult>, QXmppRosterIq::Item>>>(
-                std::move(mixItems), [&](auto &&item) {
-                    return std::tuple { requestParticipants(item.bareJid()), std::move(item) };
-                });
-
-            MixData result;
-            result.items.reserve(tasks.size());
-
-            for (auto &[task, item] : tasks) {
-                auto participantsResult = co_await task;
-
-                // We do not break import/export on mix errors, we only notify about it
-                if (auto *error = std::get_if<QXmppError>(&participantsResult)) {
-                    Q_EMIT manager->errorOccurred(*error);
-                } else {
-                    auto &participants = std::get<QList<QXmppMixParticipantItem>>(participantsResult);
-
-                    if (auto participant = find(participants, item.mixParticipantId(), &QXmppMixParticipantItem::id)) {
-                        result.items.push_back(MixData::Item { item.bareJid(), participant->nick() });
-                    }
-                }
-            }
-            co_return result;
-        };
-
-        manager->registerExportData<MixData>(importData, exportData);
-    }
 }
 
 void QXmppMixManager::onUnregistered(QXmppClient *client)
@@ -1326,10 +1331,6 @@ void QXmppMixManager::onUnregistered(QXmppClient *client)
     d->messageArchivingSupportNotifier = {};
     d->participantSupportWatch = {};
     d->messageArchivingSupportWatch = {};
-
-    if (auto manager = client->findExtension<QXmppAccountMigrationManager>()) {
-        manager->unregisterExportData<MixData>();
-    }
 }
 
 HookResult QXmppMixManager::handlePubSubEvent(const QDomElement &element, const QXmpp::Jid &pubSubService, const QString &nodeName)

@@ -185,7 +185,6 @@ public:
     Q_SIGNAL void itemRemoved(const QString &bareJid);
 
 protected:
-    void onRegistered(QXmppClient *client) override;
     void onUnregistered(QXmppClient *client) override;
 
 private:

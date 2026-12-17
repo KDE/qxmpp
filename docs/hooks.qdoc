@@ -19,6 +19,18 @@
         \li Handlers run
         \li Asynchronous
     \row
+        \li QXmpp::AccountMigration::Export
+        \li \c {org.qxmpp.account-migration.export}
+        \li -
+        \li all
+        \li no
+    \row
+        \li QXmpp::AccountMigration::Import
+        \li \c {org.qxmpp.account-migration.import}
+        \li -
+        \li all
+        \li no
+    \row
         \li QXmpp::Connection::SessionEnded
         \li \c {org.qxmpp.connection.session-ended}
         \li -
@@ -113,6 +125,40 @@
     Handlers run: \e all handlers are run; \e {until \c Stop} handlers are run until one
     returns QXmpp::HookResult::Stop; with a \e {single responder} only the first handler
     is run and its result is used.
+*/
+
+/*!
+    \variable QXmpp::AccountMigration::Export::Name
+
+    Name of the hook: \c {org.qxmpp.account-migration.export}.
+*/
+
+/*!
+    \typealias QXmpp::AccountMigration::Export::Signature
+
+    Signature of the handlers:
+    \code
+    void handler(ExportContext &context)
+    \endcode
+
+    All handlers are run. The hook is synchronous.
+*/
+
+/*!
+    \variable QXmpp::AccountMigration::Import::Name
+
+    Name of the hook: \c {org.qxmpp.account-migration.import}.
+*/
+
+/*!
+    \typealias QXmpp::AccountMigration::Import::Signature
+
+    Signature of the handlers:
+    \code
+    void handler(ImportContext &context)
+    \endcode
+
+    All handlers are run. The hook is synchronous.
 */
 
 /*!
