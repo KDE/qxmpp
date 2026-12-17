@@ -1999,18 +1999,15 @@ void QXmppMessage::toXml(QXmlStreamWriter *writer, QXmpp::SceMode sceMode) const
 // to decide which child elements of the message to parse.
 void QXmppMessage::parseExtensions(const QDomElement &element, const QXmpp::SceMode sceMode)
 {
-    QXmppElementList unknownExtensions;
     for (const auto &childElement : iterChildElements(element)) {
         if (!checkElement(childElement, u"addresses", ns_extended_addressing) &&
             childElement.tagName() != u"error") {
-            // Try to parse the element and add it as an unknown extension if it
-            // fails.
+            // elements rejected by a subclass are kept as unknown elements
             if (!parseExtension(childElement, sceMode)) {
-                unknownExtensions << QXmppElement(childElement);
+                d->extensions.tryParseAndAdd(Xml::Scope::Message, childElement, sceMode, d->publicExtensions);
             }
         }
     }
-    setExtensions(unknownExtensions);
 }
 
 /*!

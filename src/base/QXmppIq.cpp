@@ -93,7 +93,11 @@ void QXmppIq::parseElementFromChild(const QDomElement &element)
     for (const auto &itemElement : iterChildElements(element)) {
         extensions.append(QXmppElement(itemElement));
     }
+    // generic IQs keep their payload in the deprecated extensions
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
     setExtensions(extensions);
+    QT_WARNING_POP
 }
 
 void QXmppIq::toXml(QXmlStreamWriter *w) const
@@ -111,5 +115,8 @@ void QXmppIq::toXml(QXmlStreamWriter *w) const
 
 void QXmppIq::toXmlElementFromChild(QXmlStreamWriter *w) const
 {
+    QT_WARNING_PUSH
+    QT_WARNING_DISABLE_DEPRECATED
     XmlWriter(w).write(extensions());
+    QT_WARNING_POP
 }

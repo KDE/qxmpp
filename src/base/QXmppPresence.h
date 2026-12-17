@@ -184,7 +184,7 @@ public:
 #endif
 
 private:
-    void parseExtension(const QDomElement &element, QXmppElementList &unknownElements);
+    void parseExtension(const QDomElement &element);
 
     QSharedDataPointer<QXmppPresencePrivate> d;
 };

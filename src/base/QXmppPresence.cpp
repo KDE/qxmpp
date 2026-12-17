@@ -648,7 +648,6 @@ void QXmppPresence::parse(const QDomElement &element)
     // attributes
     d->type = Enums::fromString<Type>(element.attribute(u"type"_s)).value_or(Available);
 
-    QXmppElementList unknownElements;
     for (const auto &childElement : iterChildElements(element)) {
         if (childElement.tagName() == u"show") {
             d->availableStatusType = Enums::fromString<AvailableStatusType>(childElement.text()).value_or(Online);
@@ -660,14 +659,12 @@ void QXmppPresence::parse(const QDomElement &element)
             // XEP-0033: Extended Stanza Addressing and errors are parsed by QXmppStanza
         } else if (!(childElement.tagName() == u"addresses" && childElement.namespaceURI() == ns_extended_addressing) &&
                    childElement.tagName() != u"error") {
-            parseExtension(childElement, unknownElements);
+            parseExtension(childElement);
         }
     }
-
-    setExtensions(unknownElements);
 }
 
-void QXmppPresence::parseExtension(const QDomElement &element, QXmppElementList &unknownElements)
+void QXmppPresence::parseExtension(const QDomElement &element)
 {
     // XEP-0045: Multi-User Chat
     if (element.tagName() == u"x" && element.namespaceURI() == ns_muc) {

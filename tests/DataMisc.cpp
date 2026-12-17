@@ -186,10 +186,7 @@ void tst_QXmppPresence::testPresenceWithCapability()
     presence2.setCapabilityNode(u"https://github.com/qxmpp-project/qxmpp"_s);
     presence2.setCapabilityVer(QByteArray::fromBase64("QgayPKawpkPSDYmwT/WM94uAlu0="));
 
-    QXmppElement unknownExtension;
-    unknownExtension.setTagName(u"x"_s);
-    unknownExtension.setAttribute(u"xmlns"_s, u"urn:other:namespace"_s);
-    presence2.setExtensions(QXmppElementList() << unknownExtension);
+    presence2.extensions().add(QXmpp::Xml::Element(u"x"_s, u"urn:other:namespace"_s));
 
     serializePacket(presence2, xml);
 }

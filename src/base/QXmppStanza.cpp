@@ -889,6 +889,10 @@ void QXmppStanza::setError(const std::optional<Error> &error)
     Returns the stanza's "extensions".
 
     Extensions are XML elements which are not handled internally by QXmpp.
+
+    \deprecated since QXmpp 1.18, use QXmppMessage::extensions() or QXmppPresence::extensions()
+    and an own payload type for IQs (QXmpp::Iq::Stanza). These elements are never end-to-end
+    encrypted.
 */
 QXmppElementList QXmppStanza::extensions() const
 {
@@ -897,6 +901,10 @@ QXmppElementList QXmppStanza::extensions() const
 
 /*!
     Sets the stanza's \a extensions.
+
+    \deprecated since QXmpp 1.18, use QXmppMessage::extensions() or QXmppPresence::extensions()
+    and an own payload type for IQs (QXmpp::Iq::Stanza). These elements are never end-to-end
+    encrypted, they are sent in the public part of encrypted messages.
 */
 void QXmppStanza::setExtensions(const QXmppElementList &extensions)
 {

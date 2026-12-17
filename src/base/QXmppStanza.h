@@ -282,8 +282,12 @@ public:
     void setError(const QXmppStanza::Error &error);
     void setError(const std::optional<Error> &error);
 
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use QXmppMessage::extensions(), QXmppPresence::extensions() or an IQ payload type")]]
     QXmppElementList extensions() const;
+    [[deprecated("Use QXmppMessage::extensions(), QXmppPresence::extensions() or an IQ payload type")]]
     void setExtensions(const QXmppElementList &elements);
+#endif
 
     QList<QXmppExtendedAddress> extendedAddresses() const;
     void setExtendedAddresses(const QList<QXmppExtendedAddress> &extendedAddresses);
