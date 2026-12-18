@@ -2420,6 +2420,17 @@ QXmppTask<HookResult> QXmppMucManagerV2Private::resolveSender(Messages::Context 
         co_return Continue;
     }
 
+    // Any archive could return messages claiming to be from the room: only the archives of the
+    // room and of the own account are trusted.
+    if (context.origin() == Messages::Origin::Mam) {
+        const auto *archive = context.attachment<Messages::ArchiveInfo>();
+        const auto ownJid = jidOrNull(q->client()->configuration().jidBare());
+        if (!archive ||
+            !(archive->archiveJid() == jidOrNull(roomJid) || archive->archiveJid().isNull() || archive->archiveJid() == ownJid)) {
+            co_return Continue;
+        }
+    }
+
     // confirms the delivery of a sent message, see confirmDelivery()
     auto *data = roomItr->second.get();
     auto pendingItr = message.originId().isEmpty() ? data->pendingMessages.end() : data->pendingMessages.find(message.originId());
