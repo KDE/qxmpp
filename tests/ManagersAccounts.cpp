@@ -742,8 +742,10 @@ private:
     Q_SLOT void testPepPayloadPreserved();
     Q_SLOT void testPepImportSkippedNodes();
     Q_SLOT void testPepImportConfigFallback();
+    Q_SLOT void testPepImportExistingNodeConfigFallback();
     Q_SLOT void testPepImportAvatarOrder();
     Q_SLOT void testPrivateStorageWithPepBookmarks();
+    Q_SLOT void testPrivateStorageOtherNamespaces();
     Q_SLOT void testPrivateStorageImportExport();
 };
 
@@ -1402,6 +1404,81 @@ void tst_QXmppAccountMigrationManager::testPepImportConfigFallback()
     }));
 }
 
+void tst_QXmppAccountMigrationManager::testPepImportExistingNodeConfigFallback()
+{
+    auto client = newClient(false, false);
+    client->addNewExtension<QXmppDiscoveryManager>();
+    client->addNewExtension<QXmppPubSubManager>();
+    auto *manager = client->findExtension<QXmppAccountMigrationManager>();
+
+    QList<QXmppError> errors;
+    connect(manager, &QXmppAccountMigrationManager::errorOccurred, this, [&](const QXmppError &error) {
+        errors << error;
+    });
+
+    const auto fullConfig = u"<x xmlns='jabber:x:data' type='submit'>"
+                            "<field type='hidden' var='FORM_TYPE'><value>http://jabber.org/protocol/pubsub#node_config</value></field>"
+                            "<field type='list-single' var='pubsub#access_model'><value>whitelist</value></field>"
+                            "<field type='text-single' var='pubsub#title'><value>Test</value></field>"
+                            "</x>"_s;
+    const auto data = pepExportData(
+        u"<configure node='urn:xmpp:test'>"_s + fullConfig + u"</configure>"_s +
+            u"<configure node='urn:xmpp:other'>"_s + fullConfig + u"</configure>"_s,
+        u"<items node='urn:xmpp:test'><item id='current'><test xmlns='urn:xmpp:test'/></item></items>"
+        "<items node='urn:xmpp:other'><item id='current'><test xmlns='urn:xmpp:other'/></item></items>"_s);
+
+    const auto conflict = u"<iq id='%1' from='pasnox@xmpp.example' type='error'>"
+                          "<error type='cancel'><conflict xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
+                          "</iq>"_s;
+    const auto notAcceptable = u"<iq id='%1' from='pasnox@xmpp.example' type='error'>"
+                               "<error type='modify'><not-acceptable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
+                               "</iq>"_s;
+    const auto configure = [](const QString &node, const QString &form) {
+        return u"<iq to='pasnox@xmpp.example' type='set'>"
+               "<pubsub xmlns='http://jabber.org/protocol/pubsub#owner'>"
+               "<configure node='%1'>%2</configure>"
+               "</pubsub>"
+               "</iq>"_s.arg(node, form);
+    };
+    const auto create = [](const QString &node, const QString &form) {
+        return u"<iq to='pasnox@xmpp.example' type='set'>"
+               "<pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+               "<create node='%1'/><configure>%2</configure>"
+               "</pubsub>"
+               "</iq>"_s.arg(node, form);
+    };
+
+    auto importTask = manager->importData(data);
+
+    // The nodes exist already and the full configuration is rejected. The access model is set.
+    auto id = client->expectPacketRandomOrder(create(u"urn:xmpp:test"_s, fullConfig));
+    client->inject(conflict.arg(id));
+    id = client->expectPacketRandomOrder(configure(u"urn:xmpp:test"_s, fullConfig));
+    client->inject(notAcceptable.arg(id));
+    id = client->expectPacketRandomOrder(configure(u"urn:xmpp:test"_s, NodeConfigForm.arg(u"whitelist"_s)));
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'/>"_s.arg(id));
+    id = client->expectPacketRandomOrder(pepPublish(u"urn:xmpp:test"_s, u"<item id='current'><test xmlns='urn:xmpp:test'/></item>"_s));
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'/>"_s.arg(id));
+
+    // Without the access model, the items are not published to the existing node.
+    id = client->expectPacketRandomOrder(create(u"urn:xmpp:other"_s, fullConfig));
+    client->inject(conflict.arg(id));
+    id = client->expectPacketRandomOrder(configure(u"urn:xmpp:other"_s, fullConfig));
+    client->inject(notAcceptable.arg(id));
+    id = client->expectPacketRandomOrder(configure(u"urn:xmpp:other"_s, NodeConfigForm.arg(u"whitelist"_s)));
+    client->inject(notAcceptable.arg(id));
+
+    client->expectNoPacket();
+    expectFutureVariant<Success>(importTask);
+    QCOMPARE(errors.size(), 2);
+    QVERIFY(std::ranges::any_of(errors, [](const auto &error) {
+        return error.description.contains(u"configuration of PEP node 'urn:xmpp:test'"_s);
+    }));
+    QVERIFY(std::ranges::any_of(errors, [](const auto &error) {
+        return error.description.contains(u"import PEP node 'urn:xmpp:other'"_s);
+    }));
+}
+
 void tst_QXmppAccountMigrationManager::testPepImportAvatarOrder()
 {
     auto client = newClient(false, false);
@@ -1455,6 +1532,50 @@ void tst_QXmppAccountMigrationManager::testPrivateStorageWithPepBookmarks()
     client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'/>"_s.arg(id));
     id = client->expectPacketRandomOrder(pepPublish(u"urn:xmpp:bookmarks:1"_s, pepItem));
     client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'/>"_s.arg(id));
+
+    client->expectNoPacket();
+    expectFutureVariant<Success>(importTask);
+}
+
+void tst_QXmppAccountMigrationManager::testPrivateStorageOtherNamespaces()
+{
+    auto client = newClient(false, false);
+    client->addNewExtension<QXmppDiscoveryManager>();
+    client->addNewExtension<QXmppPubSubManager>();
+    client->addNewExtension<QXmppBookmarkManager>();
+    auto *manager = client->findExtension<QXmppAccountMigrationManager>();
+
+    // e.g. from the export of a server: elements of other namespaces with mixed content and a
+    // namespaced attribute, an empty PEP bookmarks node does not replace the legacy bookmarks
+    const auto data = pepExportData(
+        pepConfigure(u"urn:xmpp:bookmarks:1"_s, u"whitelist"_s),
+        u"<items node='urn:xmpp:bookmarks:1'/>"_s,
+        u"<query xmlns='jabber:iq:private'>"
+        "<storage xmlns='storage:bookmarks'><conference jid='orchard@chat.example'/></storage>"
+        "<note xmlns='urn:xmpp:test' xml:lang='de'>Hallo <b>Welt</b>!</note>"
+        "<empty xmlns='urn:xmpp:empty'/>"
+        "</query>"_s);
+
+    auto importTask = manager->importData(data);
+
+    auto id = client->expectPacketRandomOrder(pepCreate(u"urn:xmpp:bookmarks:1"_s, u"whitelist"_s));
+    client->inject(u"<iq id='%1' from='pasnox@xmpp.example' type='result'/>"_s.arg(id));
+
+    // one request per namespace (XEP-0049), empty elements are not stored
+    id = client->expectPacketRandomOrder(
+        u"<iq type='set'>"
+        "<query xmlns='jabber:iq:private'>"
+        "<storage xmlns='storage:bookmarks'><conference jid='orchard@chat.example'/></storage>"
+        "</query>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' type='result'/>"_s.arg(id));
+    id = client->expectPacketRandomOrder(
+        u"<iq type='set'>"
+        "<query xmlns='jabber:iq:private'>"
+        "<note xmlns='urn:xmpp:test' xml:lang='de'>Hallo <b>Welt</b>!</note>"
+        "</query>"
+        "</iq>"_s);
+    client->inject(u"<iq id='%1' type='result'/>"_s.arg(id));
 
     client->expectNoPacket();
     expectFutureVariant<Success>(importTask);
