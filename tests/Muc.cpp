@@ -151,6 +151,7 @@ private:
     Q_SLOT void roomInfoProperties();
     Q_SLOT void roomInfoStatus104();
     Q_SLOT void roomElementsFromOccupants();
+    Q_SLOT void readOnlyBindables();
     Q_SLOT void roomInfoWatchTracked();
     Q_SLOT void roomInfoWatchDestroyed();
     Q_SLOT void roomInfoWatchCreated();
@@ -3961,6 +3962,28 @@ void tst_QXmppMuc::roomElementsFromOccupants()
         QVERIFY(!handleMessage(muc, message, encrypted));
         test.expectNoPacket();
     }
+}
+
+void tst_QXmppMuc::readOnlyBindables()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinedRoom(test, muc);
+
+    // writing would remove the bindings of the room state
+    QVERIFY(room.canSendMessages().isReadOnly());
+    QVERIFY(room.subject().isReadOnly());
+    QVERIFY(room.joined().isReadOnly());
+    QVERIFY(muc->mucServicesLoaded().isReadOnly());
+    const auto self = room.selfParticipant();
+    QVERIFY(self);
+    QVERIFY(self->role().isReadOnly());
+    QVERIFY(self->nickname().isReadOnly());
+
+    room.subject().setValue(u"Other"_s);
+    QCOMPARE(room.subject().value(), u"Test"_s);
 }
 
 static QString roomInfoRequest(const QString &roomJid)

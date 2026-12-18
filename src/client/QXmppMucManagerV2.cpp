@@ -722,7 +722,8 @@ static QDateTime sentTime(const QXmppMessage &message)
 
     The capability QBindables (QXmppMucRoomV2::canSendMessages(), QXmppMucRoomV2::canSetRoles(),
     QXmppMucRoomV2::canConfigureRoom(), …) update automatically whenever the MUC service changes
-    your permissions. Observer lifetime and the other pitfalls of bindable state are covered in
+    your permissions. All QBindables of the manager, the rooms and the participants are read-only.
+    Observer lifetime and the other pitfalls of bindable state are covered in
     \l{Reactive Properties}.
 
     The \c muc_bot and \c muc_create programs in the \c examples directory show the manager in
@@ -809,7 +810,7 @@ QXmppDiscoServicesWatch QXmppMucManagerV2::watchServices() const
 */
 QBindable<QStringList> QXmppMucManagerV2::mucServices() const
 {
-    return &d->mucServices;
+    return &std::as_const(d->mucServices);
 }
 
 /*!
@@ -821,7 +822,7 @@ QBindable<QStringList> QXmppMucManagerV2::mucServices() const
 */
 QBindable<QList<QXmppDiscoService>> QXmppMucManagerV2::mucServiceInfos() const
 {
-    return &d->mucServiceInfos;
+    return &std::as_const(d->mucServiceInfos);
 }
 
 /*!
@@ -832,7 +833,7 @@ QBindable<QList<QXmppDiscoService>> QXmppMucManagerV2::mucServiceInfos() const
 */
 QBindable<bool> QXmppMucManagerV2::mucServicesLoaded() const
 {
-    return &d->mucServicesLoaded;
+    return &std::as_const(d->mucServicesLoaded);
 }
 
 /*!
@@ -2870,7 +2871,7 @@ QXmppMucManagerV2 *QXmppMucRoomV2::manager() const
 */
 QBindable<QString> QXmppMucRoomV2::subject() const
 {
-    return &m_data->subject;
+    return &std::as_const(m_data->subject);
 }
 
 /*!
@@ -2882,7 +2883,7 @@ QBindable<QString> QXmppMucRoomV2::subject() const
 */
 QBindable<QString> QXmppMucRoomV2::nickname() const
 {
-    return &m_data->nickname;
+    return &std::as_const(m_data->nickname);
 }
 
 /*!
@@ -2895,7 +2896,7 @@ QBindable<QString> QXmppMucRoomV2::nickname() const
 */
 QBindable<bool> QXmppMucRoomV2::joined() const
 {
-    return &m_data->joined;
+    return &std::as_const(m_data->joined);
 }
 
 /*!
@@ -2910,7 +2911,7 @@ QBindable<bool> QXmppMucRoomV2::joined() const
 */
 QBindable<bool> QXmppMucRoomV2::joining() const
 {
-    return &m_data->joining;
+    return &std::as_const(m_data->joining);
 }
 
 /*!
@@ -2956,7 +2957,7 @@ std::optional<QXmppMucParticipant> QXmppMucRoomV2::selfParticipant() const
 */
 QBindable<bool> QXmppMucRoomV2::canSendMessages() const
 {
-    return &m_data->canSendMessages;
+    return &std::as_const(m_data->canSendMessages);
 }
 
 /*!
@@ -2967,7 +2968,7 @@ QBindable<bool> QXmppMucRoomV2::canSendMessages() const
 */
 QBindable<bool> QXmppMucRoomV2::canChangeSubject() const
 {
-    return &m_data->canChangeSubject;
+    return &std::as_const(m_data->canChangeSubject);
 }
 
 /*!
@@ -2978,7 +2979,7 @@ QBindable<bool> QXmppMucRoomV2::canChangeSubject() const
 */
 QBindable<bool> QXmppMucRoomV2::canSetRoles() const
 {
-    return &m_data->canSetRoles;
+    return &std::as_const(m_data->canSetRoles);
 }
 
 /*!
@@ -2989,7 +2990,7 @@ QBindable<bool> QXmppMucRoomV2::canSetRoles() const
 */
 QBindable<bool> QXmppMucRoomV2::canSetAffiliations() const
 {
-    return &m_data->canSetAffiliations;
+    return &std::as_const(m_data->canSetAffiliations);
 }
 
 /*!
@@ -3009,7 +3010,7 @@ QBindable<bool> QXmppMucRoomV2::canSetAffiliations() const
 */
 QBindable<bool> QXmppMucRoomV2::canInvite() const
 {
-    return &m_data->canInvite;
+    return &std::as_const(m_data->canInvite);
 }
 
 /*!
@@ -3019,7 +3020,7 @@ QBindable<bool> QXmppMucRoomV2::canInvite() const
 */
 QBindable<bool> QXmppMucRoomV2::canConfigureRoom() const
 {
-    return &m_data->canConfigureRoom;
+    return &std::as_const(m_data->canConfigureRoom);
 }
 
 /*!
@@ -3031,7 +3032,7 @@ QBindable<bool> QXmppMucRoomV2::canConfigureRoom() const
 */
 QBindable<bool> QXmppMucRoomV2::canModerateMessages() const
 {
-    return &m_data->canModerateMessages;
+    return &std::as_const(m_data->canModerateMessages);
 }
 
 /*!
@@ -3051,7 +3052,7 @@ QBindable<bool> QXmppMucRoomV2::canModerateMessages() const
 */
 QBindable<bool> QXmppMucRoomV2::isNonAnonymous() const
 {
-    return &m_data->isNonAnonymous;
+    return &std::as_const(m_data->isNonAnonymous);
 }
 
 /*!
@@ -3070,7 +3071,7 @@ QBindable<bool> QXmppMucRoomV2::isNonAnonymous() const
 */
 QBindable<bool> QXmppMucRoomV2::isPublic() const
 {
-    return &m_data->isPublic;
+    return &std::as_const(m_data->isPublic);
 }
 
 /*!
@@ -3089,7 +3090,7 @@ QBindable<bool> QXmppMucRoomV2::isPublic() const
 */
 QBindable<bool> QXmppMucRoomV2::isMembersOnly() const
 {
-    return &m_data->isMembersOnly;
+    return &std::as_const(m_data->isMembersOnly);
 }
 
 /*!
@@ -3108,7 +3109,7 @@ QBindable<bool> QXmppMucRoomV2::isMembersOnly() const
 */
 QBindable<bool> QXmppMucRoomV2::isModerated() const
 {
-    return &m_data->isModerated;
+    return &std::as_const(m_data->isModerated);
 }
 
 /*!
@@ -3127,7 +3128,7 @@ QBindable<bool> QXmppMucRoomV2::isModerated() const
 */
 QBindable<bool> QXmppMucRoomV2::isPersistent() const
 {
-    return &m_data->isPersistent;
+    return &std::as_const(m_data->isPersistent);
 }
 
 /*!
@@ -3146,7 +3147,7 @@ QBindable<bool> QXmppMucRoomV2::isPersistent() const
 */
 QBindable<bool> QXmppMucRoomV2::hasArchive() const
 {
-    return &m_data->hasArchive;
+    return &std::as_const(m_data->hasArchive);
 }
 
 /*!
@@ -3165,7 +3166,7 @@ QBindable<bool> QXmppMucRoomV2::hasArchive() const
 */
 QBindable<bool> QXmppMucRoomV2::isPasswordProtected() const
 {
-    return &m_data->isPasswordProtected;
+    return &std::as_const(m_data->isPasswordProtected);
 }
 
 /*!
@@ -3185,7 +3186,7 @@ QBindable<bool> QXmppMucRoomV2::isPasswordProtected() const
 */
 QBindable<std::optional<QXmppMucRoomInfo>> QXmppMucRoomV2::roomInfo() const
 {
-    return &m_data->roomInfo;
+    return &std::as_const(m_data->roomInfo);
 }
 
 /*!
@@ -3203,7 +3204,7 @@ QBindable<std::optional<QXmppMucRoomInfo>> QXmppMucRoomV2::roomInfo() const
 */
 QBindable<std::optional<QXmppMucRoomConfig>> QXmppMucRoomV2::roomConfig() const
 {
-    return &m_data->roomConfig;
+    return &std::as_const(m_data->roomConfig);
 }
 
 /*!
@@ -3258,7 +3259,7 @@ bool QXmppMucRoomV2::isWatchingRoomConfig() const
 */
 QBindable<QStringList> QXmppMucRoomV2::avatarHashes() const
 {
-    return &m_data->avatarHashes;
+    return &std::as_const(m_data->avatarHashes);
 }
 
 /*!
@@ -3277,7 +3278,7 @@ QBindable<QStringList> QXmppMucRoomV2::avatarHashes() const
 */
 QBindable<std::optional<QXmpp::Muc::Avatar>> QXmppMucRoomV2::avatar() const
 {
-    return &m_data->avatar;
+    return &std::as_const(m_data->avatar);
 }
 
 /*!
@@ -3353,7 +3354,7 @@ QXmppTask<QXmpp::Result<>> QXmppMucRoomV2::setAvatar(std::optional<QXmpp::Muc::A
 */
 QBindable<QString> QXmppMucRoomV2::name() const
 {
-    return &m_data->name;
+    return &std::as_const(m_data->name);
 }
 
 /*!
@@ -3368,7 +3369,7 @@ QBindable<QString> QXmppMucRoomV2::name() const
 */
 QBindable<QString> QXmppMucRoomV2::description() const
 {
-    return &m_data->description;
+    return &std::as_const(m_data->description);
 }
 
 /*!
@@ -3385,7 +3386,7 @@ QBindable<QString> QXmppMucRoomV2::description() const
 */
 QBindable<QString> QXmppMucRoomV2::language() const
 {
-    return &m_data->language;
+    return &std::as_const(m_data->language);
 }
 
 /*!
@@ -3404,7 +3405,7 @@ QBindable<QString> QXmppMucRoomV2::language() const
 */
 QBindable<QStringList> QXmppMucRoomV2::contactJids() const
 {
-    return &m_data->contactJids;
+    return &std::as_const(m_data->contactJids);
 }
 
 /*!
@@ -4143,22 +4144,22 @@ QXmppTask<Result<>> QXmppMucRoomV2::destroyRoom(const QString &reason, const QSt
 
 QBindable<QString> QXmppMucParticipant::nickname() const
 {
-    return &m_data->nickname;
+    return &std::as_const(m_data->nickname);
 }
 
 QBindable<QString> QXmppMucParticipant::jid() const
 {
-    return &m_data->jid;
+    return &std::as_const(m_data->jid);
 }
 
 QBindable<Muc::Role> QXmppMucParticipant::role() const
 {
-    return &m_data->role;
+    return &std::as_const(m_data->role);
 }
 
 QBindable<Muc::Affiliation> QXmppMucParticipant::affiliation() const
 {
-    return &m_data->affiliation;
+    return &std::as_const(m_data->affiliation);
 }
 
 QString QXmppMucParticipant::occupantId() const
