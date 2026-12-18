@@ -287,6 +287,29 @@ static void injectRoomInfo(TestClient &test, const QString &roomJid = u"coven@ch
                 features + u"</query></iq>");
 }
 
+static QXmppPresence occupantPresence(const QString &nickname, const QString &jid, const QString &role = u"participant"_s, bool self = false)
+{
+    QXmppPresence presence;
+    parsePacket(presence,
+                QStringLiteral("<presence from='coven@chat.shakespeare.lit/%1'>"
+                               "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                               "<item affiliation='member' role='%3' jid='%2'/>"
+                               "%4"
+                               "</x>"
+                               "</presence>")
+                    .arg(nickname, jid, role, self ? u"<status code='110'/>"_s : QString())
+                    .toUtf8());
+    return presence;
+}
+
+static void connectWithoutServices(TestClient &test)
+{
+    test.setStreamManagementState(QXmppClient::NewStream);
+    test.simulateConnected();
+    test.expect(u"<iq id='qx1' to='shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#items'/></iq>"_s);
+    test.inject(u"<iq id='qx1' from='shakespeare.lit' type='result'><query xmlns='http://jabber.org/protocol/disco#items'/></iq>"_s);
+}
+
 void tst_QXmppMuc::bookmarks2Updates()
 {
     TestClient test(true);
@@ -914,6 +937,8 @@ void tst_QXmppMuc::joinRoomTimeout()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
 
+    connectWithoutServices(test);
+
     // Set a short timeout for testing (100ms)
     muc->d->timeout = std::chrono::milliseconds(100);
 
@@ -927,6 +952,8 @@ void tst_QXmppMuc::joinRoomTimeout()
     // Task should fail with timeout error
     auto result = expectVariant<QXmppError>(task.result());
     QVERIFY(result.description.contains(u"timed out"_s));
+    // the service may have added us
+    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
 }
 
 void tst_QXmppMuc::joinRoomTimerStopped()
@@ -1315,29 +1342,6 @@ void tst_QXmppMuc::joinRoomNicknameModifiedWithoutStatus210()
     auto error = expectVariant<QXmppError>(task.result());
     QCOMPARE(error.description, u"MUC modified nickname without sending status 210."_s);
     QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
-}
-
-static QXmppPresence occupantPresence(const QString &nickname, const QString &jid, const QString &role = u"participant"_s, bool self = false)
-{
-    QXmppPresence presence;
-    parsePacket(presence,
-                QStringLiteral("<presence from='coven@chat.shakespeare.lit/%1'>"
-                               "<x xmlns='http://jabber.org/protocol/muc#user'>"
-                               "<item affiliation='member' role='%3' jid='%2'/>"
-                               "%4"
-                               "</x>"
-                               "</presence>")
-                    .arg(nickname, jid, role, self ? u"<status code='110'/>"_s : QString())
-                    .toUtf8());
-    return presence;
-}
-
-static void connectWithoutServices(TestClient &test)
-{
-    test.setStreamManagementState(QXmppClient::NewStream);
-    test.simulateConnected();
-    test.expect(u"<iq id='qx1' to='shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#items'/></iq>"_s);
-    test.inject(u"<iq id='qx1' from='shakespeare.lit' type='result'><query xmlns='http://jabber.org/protocol/disco#items'/></iq>"_s);
 }
 
 static QXmppMucRoomV2 joinedRoom(TestClient &test, QXmppMucManagerV2 *muc,
@@ -4524,6 +4528,7 @@ void tst_QXmppMuc::createRoomAlreadyExists()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    connectWithoutServices(test);
 
     auto task = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s, u"existing"_s);
     test.ignore();  // presence
@@ -4541,6 +4546,8 @@ void tst_QXmppMuc::createRoomAlreadyExists()
 
     QVERIFY(task.isFinished());
     expectFutureVariant<QXmppError>(task);
+    // we have entered the existing room
+    test.expect(u"<presence to='existing@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
 }
 
 void tst_QXmppMuc::createRoomNotAllowed()
