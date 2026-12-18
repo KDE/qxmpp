@@ -76,7 +76,7 @@ private:
     Q_SLOT void joinRoomPresenceError();
     Q_SLOT void joinRoomUnrelatedPresenceError();
     Q_SLOT void joinRoomDuplicateNickname();
-    Q_SLOT void joinRoomDuplicateOccupantId();
+    Q_SLOT void joinRoomSharedOccupantId();
     Q_SLOT void joinRoomNicknameModifiedByService();
     Q_SLOT void joinRoomNicknameModifiedWithoutStatus210();
 
@@ -1189,7 +1189,7 @@ void tst_QXmppMuc::joinRoomDuplicateNickname()
     QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
 }
 
-void tst_QXmppMuc::joinRoomDuplicateOccupantId()
+void tst_QXmppMuc::joinRoomSharedOccupantId()
 {
     TestClient test(true);
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
@@ -1219,7 +1219,7 @@ void tst_QXmppMuc::joinRoomDuplicateOccupantId()
     test.injectPresence(firstWitch);
     QVERIFY(!task.isFinished());
 
-    // Same occupant ID under a different nickname — the service is misbehaving.
+    // Same occupant ID under a different nickname: the same user with two nicknames (XEP-0421 §4.1)
     QXmppPresence secondWitch;
     parsePacket(secondWitch,
                 "<presence from='coven@chat.shakespeare.lit/secondwitch'>"
@@ -1229,11 +1229,27 @@ void tst_QXmppMuc::joinRoomDuplicateOccupantId()
                 "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='shared-occupant-id'/>"
                 "</presence>");
     test.injectPresence(secondWitch);
+    QVERIFY(!task.isFinished());
 
-    QVERIFY(task.isFinished());
-    auto error = expectVariant<QXmppError>(task.result());
-    QCOMPARE(error.description, u"MUC reported two presences for the same occupant ID"_s);
-    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
+    QXmppPresence selfPresence;
+    parsePacket(selfPresence,
+                "<presence from='coven@chat.shakespeare.lit/thirdwitch'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item affiliation='member' role='participant'/>"
+                "<status code='110'/>"
+                "</x>"
+                "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='own-occupant-id'/>"
+                "</presence>");
+    test.injectPresence(selfPresence);
+
+    QXmppMessage subject;
+    parsePacket(subject, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject/></message>");
+    handleMessage(muc, subject);
+
+    auto room = expectFutureVariant<QXmppMucRoomV2>(task);
+    const auto participants = room.participants();
+    QCOMPARE(participants.size(), 3);
+    QCOMPARE(std::ranges::count_if(participants, [](const auto &p) { return p.occupantId() == u"shared-occupant-id"_s; }), 2);
 }
 
 void tst_QXmppMuc::joinRoomNicknameModifiedByService()

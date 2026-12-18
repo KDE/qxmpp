@@ -1423,13 +1423,11 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
     case JoiningOccupantPresences:
         if (presence.type() == QXmppPresence::Available) {
             for (const auto &[pId, participant] : data.participants) {
+                // The occupant ID may be used twice: it identifies the user (XEP-0421 §4.1), who
+                // may be in the room with several nicknames.
                 if (participant->nickname.value() == nickname) {
                     // room sent two presences for the same nickname
                     throwRoomError(roomJid, QXmppError { u"MUC reported two presences for the same nickname"_s });
-                    return;
-                } else if (data.supportsOccupantIds && !participant->occupantId.isEmpty() && participant->occupantId == presence.mucOccupantId()) {
-                    // sent two presences with the same occupant ID
-                    throwRoomError(roomJid, QXmppError { u"MUC reported two presences for the same occupant ID"_s });
                     return;
                 }
             }
@@ -2403,10 +2401,14 @@ QXmppTask<HookResult> QXmppMucManagerV2Private::resolveSender(Messages::Context 
     if (!nickname.isEmpty()) {
         if (const auto occupantId = message.mucOccupantId(); !occupantId.isEmpty()) {
             // The occupant ID stays the same across nickname changes and is kept in the archive.
-            for (const auto &[_, candidate] : data->participants) {
+            // A user with several nicknames has the same occupant ID for all of them
+            // (XEP-0421 §4.1), the one with the nickname of the message is preferred.
+            for (const auto &[candidateNickname, candidate] : data->participants) {
                 if (candidate->occupantId == occupantId) {
                     byOccupantId = candidate;
-                    break;
+                    if (candidateNickname == nickname) {
+                        break;
+                    }
                 }
             }
         }
