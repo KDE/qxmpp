@@ -1130,7 +1130,9 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
         return false;
     }
 
-    auto &data = *itr->second;
+    // signal handlers may leave the room, which deactivates it
+    auto room = itr->second;
+    auto &data = *room;
 
     // Strip occupant ID if the room does not support XEP-0421 to prevent occupant ID injection.
     auto message = [&]() {
@@ -1350,7 +1352,9 @@ void QXmppMucManagerV2Private::handlePresence(const QXmppPresence &p)
 {
     auto bareFrom = jidBare(p.from());
     if (auto itr = activeRooms.find(bareFrom); itr != activeRooms.end()) {
-        handleRoomPresence(bareFrom, *itr->second, p);
+        // the room may be deactivated while handling the presence, e.g. when we left it
+        auto room = itr->second;
+        handleRoomPresence(bareFrom, *room, p);
     }
 }
 
@@ -1525,12 +1529,12 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
             }
         } else if (isSelfUnavailable(presence, data)) {
             handleSelfUnavailable(roomJid, data, presence);
+            return;
         } else if (presence.type() == QXmppPresence::Unavailable) {
             // Another participant left the room
             auto reason = leaveReasonFromPresence(presence);
-            if (auto pItr = data.participants.find(nickname); pItr != data.participants.end()) {
-                Q_EMIT q->participantLeft(roomJid, QXmppMucParticipant(pItr->second), reason);
-                data.participants.erase(pItr);
+            if (auto node = data.participants.extract(nickname); !node.empty()) {
+                Q_EMIT q->participantLeft(roomJid, QXmppMucParticipant(node.mapped()), reason);
             }
         } else if (presence.type() == QXmppPresence::Available) {
             if (auto pItr = data.participants.find(nickname); pItr != data.participants.end()) {
@@ -1822,7 +1826,9 @@ std::shared_ptr<MucRoomData> QXmppMucManagerV2Private::createOrReviveRoom(const 
         }
         inactiveRooms.erase(itr);
     }
-    auto data = std::make_shared<MucRoomData>();
+    // not make_shared(): the weak_ptr in inactiveRooms would keep the memory of destroyed rooms
+    // allocated, so that the address sanitizer couldn't detect uses after the destruction
+    auto data = std::shared_ptr<MucRoomData>(new MucRoomData());
     data->manager = q;
     data->roomJid = jid;
     activeRooms[jid] = data;
