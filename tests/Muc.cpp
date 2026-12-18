@@ -115,6 +115,8 @@ private:
     Q_SLOT void leaveRoomWhileJoining();
     Q_SLOT void removeExtensionWhileJoining();
     Q_SLOT void selfBanned();
+    Q_SLOT void selfBannedWithoutHandle();
+    Q_SLOT void leaveWithTemporaryHandle();
     Q_SLOT void roomDestroyed();
     Q_SLOT void roomDestroyedWithoutStatusCode();
     Q_SLOT void selfRemovedMembersOnly();
@@ -2692,6 +2694,66 @@ void tst_QXmppMuc::selfBanned()
     QCOMPARE(removedReason, Muc::LeaveReason::Banned);
     QVERIFY(roomStillJoinedDuringSignal);
     // After signal handlers, room is cleaned up
+}
+
+void tst_QXmppMuc::selfBannedWithoutHandle()
+{
+    // The room data is destroyed while the presence is handled. Detected by the address
+    // sanitizer if the data is used afterwards.
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+
+    joinedRoom(test, muc);
+
+    std::optional<Muc::LeaveReason> removedReason;
+    QObject::connect(muc, &QXmppMucManagerV2::removedFromRoom, muc,
+                     [&](const QString &, Muc::LeaveReason reason, const std::optional<Muc::Destroy> &) {
+                         removedReason = reason;
+                     });
+
+    // 172 would also change the anonymity of the room
+    QXmppPresence banPresence;
+    parsePacket(banPresence,
+                "<presence from='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item affiliation='outcast' role='none'/>"
+                "<status code='301'/>"
+                "<status code='110'/>"
+                "<status code='172'/>"
+                "</x>"
+                "</presence>");
+    test.injectPresence(banPresence);
+
+    QCOMPARE(removedReason, Muc::LeaveReason::Banned);
+    QVERIFY(!muc->findRoom(u"coven@chat.shakespeare.lit"_s));
+}
+
+void tst_QXmppMuc::leaveWithTemporaryHandle()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+
+    joinedRoom(test, muc);
+
+    auto task = muc->findRoom(u"coven@chat.shakespeare.lit"_s)->leave();
+    test.ignore();
+
+    QXmppPresence leavePresence;
+    parsePacket(leavePresence,
+                "<presence from='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item affiliation='none' role='none'/>"
+                "<status code='110'/>"
+                "</x>"
+                "</presence>");
+    test.injectPresence(leavePresence);
+
+    expectFutureVariant<Success>(task);
+    QVERIFY(!muc->findRoom(u"coven@chat.shakespeare.lit"_s));
 }
 
 void tst_QXmppMuc::roomDestroyed()
