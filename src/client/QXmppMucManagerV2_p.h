@@ -31,6 +31,8 @@ constexpr auto MucJoinTimeout = std::chrono::seconds(30);
 constexpr auto MucRejoinClockTolerance = std::chrono::minutes(2);
 constexpr auto MucSelfPingDefaultThreshold = std::chrono::minutes(5);
 constexpr int MucSelfPingMaxRetries = 4;
+// a self-ping without response is inconclusive after this time (XEP-0410 §3.2)
+constexpr auto MucSelfPingTimeout = std::chrono::seconds(60);
 // a joined room removing us because of a technical problem is only rejoined once in this interval
 constexpr auto MucTechnicalRemovalRejoinInterval = std::chrono::minutes(1);
 }  // namespace QXmpp::Private
@@ -50,6 +52,7 @@ struct QXmppMucManagerV2Private {
     // XEP-0410: MUC Self-Ping — manager-wide scheduler state
     QTimer selfPingTimer;
     std::chrono::milliseconds selfPingSilenceThreshold { QXmpp::Private::MucSelfPingDefaultThreshold };
+    std::chrono::milliseconds selfPingTimeout { QXmpp::Private::MucSelfPingTimeout };
 
     QXmppMucManagerV2Private(QXmppMucManagerV2 *manager);
 
