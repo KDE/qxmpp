@@ -177,6 +177,8 @@ struct MucRoomData {
     // XEP-0410: MUC Self-Ping
     std::chrono::steady_clock::time_point lastActivity;
     bool selfPingInFlight = false;
+    // identifies the last self-ping, so that a late result after its timeout is ignored
+    uint32_t selfPingGeneration = 0;
     int selfPingRetryCount = 0;
     // last rejoin after being removed because of a technical problem (status 333), not reset
     // with the session, so that a room removing us again right away is not rejoined endlessly
@@ -1668,45 +1670,18 @@ void QXmppMucManagerV2Private::runSelfPing(const QString &roomJid)
         return;
     }
     data.selfPingInFlight = true;
+    const auto generation = ++data.selfPingGeneration;
     const QString occupantJid = roomJid + u'/' + data.nickname.value();
 
-    q->client()->sendIq(Iq::Get<Ping> { .to = jidOrNull(occupantJid) }).then(q, [this, roomJid](Result<> &&result) {
+    // Handles the outcome of this self-ping, unless it has been handled already (timeout) or
+    // the room session has ended meanwhile.
+    auto finish = [this, roomJid, generation](SelfPingOutcome outcome) {
         auto it = activeRooms.find(roomJid);
-        if (it == activeRooms.end()) {
+        if (it == activeRooms.end() || !it->second->selfPingInFlight || it->second->selfPingGeneration != generation) {
             return;
         }
         auto &data = *it->second;
         data.selfPingInFlight = false;
-
-        using Cond = QXmppStanza::Error::Condition;
-        auto outcome = SelfPingOutcome::Inconclusive;
-        if (std::holds_alternative<Success>(result)) {
-            outcome = SelfPingOutcome::Joined;
-        } else {
-            auto &err = std::get<QXmppError>(result);
-            if (auto stanzaErr = err.value<QXmppStanza::Error>()) {
-                switch (stanzaErr->condition()) {
-                case Cond::ServiceUnavailable:
-                case Cond::FeatureNotImplemented:
-                case Cond::ItemNotFound:
-                    outcome = SelfPingOutcome::Joined;
-                    break;
-                case Cond::NotAcceptable:
-                case Cond::NotAllowed:
-                case Cond::BadRequest:
-                    outcome = SelfPingOutcome::NotJoined;
-                    break;
-                case Cond::RemoteServerNotFound:
-                case Cond::RemoteServerTimeout:
-                    outcome = SelfPingOutcome::Inconclusive;
-                    break;
-                default:
-                    outcome = SelfPingOutcome::NotJoined;
-                    break;
-                }
-            }
-            // else: transport-level error / task timeout → inconclusive (already default)
-        }
 
         using namespace std::chrono;
         switch (outcome) {
@@ -1737,6 +1712,43 @@ void QXmppMucManagerV2Private::runSelfPing(const QString &roomJid)
             rescheduleSelfPing();
             break;
         }
+    };
+
+    // XEP-0410 §3.2: no response, e.g. the room forwarded the ping to another client of the
+    // occupant that is gone
+    QTimer::singleShot(selfPingTimeout, q, [finish]() { finish(SelfPingOutcome::Inconclusive); });
+
+    q->client()->sendIq(Iq::Get<Ping> { .to = jidOrNull(occupantJid) }).then(q, [finish](Result<> &&result) {
+        using Cond = QXmppStanza::Error::Condition;
+        auto outcome = SelfPingOutcome::Inconclusive;
+        if (std::holds_alternative<Success>(result)) {
+            outcome = SelfPingOutcome::Joined;
+        } else {
+            auto &err = std::get<QXmppError>(result);
+            if (auto stanzaErr = err.value<QXmppStanza::Error>()) {
+                switch (stanzaErr->condition()) {
+                case Cond::ServiceUnavailable:
+                case Cond::FeatureNotImplemented:
+                case Cond::ItemNotFound:
+                    outcome = SelfPingOutcome::Joined;
+                    break;
+                case Cond::NotAcceptable:
+                case Cond::NotAllowed:
+                case Cond::BadRequest:
+                    outcome = SelfPingOutcome::NotJoined;
+                    break;
+                case Cond::RemoteServerNotFound:
+                case Cond::RemoteServerTimeout:
+                    outcome = SelfPingOutcome::Inconclusive;
+                    break;
+                default:
+                    outcome = SelfPingOutcome::NotJoined;
+                    break;
+                }
+            }
+            // else: transport-level error → inconclusive (already default)
+        }
+        finish(outcome);
     });
 }
 

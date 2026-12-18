@@ -214,6 +214,7 @@ private:
     Q_SLOT void selfPingStillJoinedItemNotFound();
     Q_SLOT void selfPingGhosted();
     Q_SLOT void selfPingInconclusiveRetry();
+    Q_SLOT void selfPingTimeout();
     Q_SLOT void selfPingInconclusiveRetriesExhausted();
     Q_SLOT void selfPingUnknownErrorCondition();
     Q_SLOT void selfPingSkippedDuringNickChange();
@@ -5105,6 +5106,47 @@ void tst_QXmppMuc::selfPingInconclusiveRetry()
     auto now = std::chrono::steady_clock::now();
     auto sinceActivity = std::chrono::duration_cast<std::chrono::milliseconds>(now - muc->d->testLastActivity(roomJid));
     QVERIFY(sinceActivity > std::chrono::seconds(0));
+}
+
+void tst_QXmppMuc::selfPingTimeout()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    muc->d->selfPingTimeout = std::chrono::milliseconds(50);
+
+    auto room = joinedRoom(test, muc);
+    auto roomJid = u"coven@chat.shakespeare.lit"_s;
+
+    muc->d->testForceDueForSelfPing(roomJid);
+    muc->d->onSelfPingTick();
+    auto firstId = test.expectPacketRandomOrder(u"<iq id='qx1' to='coven@chat.shakespeare.lit/thirdwitch' type='get'>"
+                                                "<ping xmlns='urn:xmpp:ping'/>"
+                                                "</iq>"_s);
+    QVERIFY(muc->d->testSelfPingInFlight(roomJid));
+
+    // XEP-0410 §3.2: no response, retried later
+    QTRY_VERIFY(!muc->d->testSelfPingInFlight(roomJid));
+    QCOMPARE(muc->d->testSelfPingRetryCount(roomJid), 1);
+
+    // the next ping is sent
+    muc->d->testForceDueForSelfPing(roomJid);
+    muc->d->onSelfPingTick();
+    auto secondId = test.expectPacketRandomOrder(u"<iq id='qx2' to='coven@chat.shakespeare.lit/thirdwitch' type='get'>"
+                                                 "<ping xmlns='urn:xmpp:ping'/>"
+                                                 "</iq>"_s);
+
+    // a late error of the first ping is ignored
+    test.inject(u"<iq id='"_s + firstId + u"' type='error' from='coven@chat.shakespeare.lit/thirdwitch'>"
+                                          "<error type='cancel'><not-acceptable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
+                                          "</iq>"_s);
+    QVERIFY(room.joined().value());
+    QVERIFY(muc->d->testSelfPingInFlight(roomJid));
+
+    test.inject(u"<iq id='"_s + secondId + u"' type='result' from='coven@chat.shakespeare.lit/thirdwitch'/>"_s);
+    QVERIFY(!muc->d->testSelfPingInFlight(roomJid));
+    QCOMPARE(muc->d->testSelfPingRetryCount(roomJid), 0);
 }
 
 void tst_QXmppMuc::selfPingInconclusiveRetriesExhausted()
