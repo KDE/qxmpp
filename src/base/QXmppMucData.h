@@ -135,7 +135,9 @@ enum class Role {
     \value MembersOnly The participant was removed because the room became members-only (status 322).
     \value RoomDestroyed The room was destroyed by its owner (§10.9).
     \value ServiceShutdown The participant was removed because the MUC service is being shut down (status 332).
-    \value Error The participant was removed because of an error (status 333).
+    \value Error The participant was removed because of a technical problem (status 333, also
+    together with status 307), or rejoining a room failed. A joined room is rejoined
+    automatically if the own participant is removed because of a technical problem.
     \value ConnectionLost The connection to the room was lost: the client disconnected from the
     server, or rejoining the room after a connection loss timed out.
 */

@@ -44,6 +44,10 @@ static Muc::LeaveReason leaveReasonFromPresence(const QXmppPresence &presence)
         return Muc::LeaveReason::RoomDestroyed;
     }
     const auto &codes = presence.mucStatusCodes();
+    // XEP-0045 §11.1: some services also include 307, which is to be ignored then
+    if (codes.contains(333)) {
+        return Muc::LeaveReason::Error;
+    }
     if (codes.contains(301)) {
         return Muc::LeaveReason::Banned;
     }
@@ -58,9 +62,6 @@ static Muc::LeaveReason leaveReasonFromPresence(const QXmppPresence &presence)
     }
     if (codes.contains(332)) {
         return Muc::LeaveReason::ServiceShutdown;
-    }
-    if (codes.contains(333)) {
-        return Muc::LeaveReason::Error;
     }
     return Muc::LeaveReason::Left;
 }
@@ -177,6 +178,9 @@ struct MucRoomData {
     std::chrono::steady_clock::time_point lastActivity;
     bool selfPingInFlight = false;
     int selfPingRetryCount = 0;
+    // last rejoin after being removed because of a technical problem (status 333), not reset
+    // with the session, so that a room removing us again right away is not rejoined endlessly
+    std::optional<std::chrono::steady_clock::time_point> technicalRemovalRejoin;
     // Room feature flags populated from disco#info after joining (re-fetched on status code 104).
     // isNonAnonymous is additionally updated on status codes 172/173.
     QProperty<bool> isNonAnonymous;
@@ -550,8 +554,9 @@ static QDateTime sentTime(const QXmppMessage &message)
     \section1 Rejoining rooms
 
     Joined rooms are rejoined automatically when the connection is lost and the stream is not
-    resumed (\xep{0198}{Stream Management}), and when \xep{0410}{MUC Self-Ping} detects that the
-    client has been removed from the room silently. The room handles stay valid:
+    resumed (\xep{0198}{Stream Management}), when \xep{0410}{MUC Self-Ping} detects that the
+    client has been removed from the room silently, and when the room removes the client because
+    of a technical problem (status code 333), unless that happens again right after rejoining. The room handles stay valid:
     QXmppMucRoomV2::joined() is \c false until the room has been rejoined. Afterwards, only the
     occupants that have joined or left meanwhile are reported via participantJoined() and
     participantLeft(). The discussion history is requested from the last message received
@@ -1369,6 +1374,20 @@ static bool isSelfUnavailable(const QXmppPresence &presence, const MucRoomData &
 
 void QXmppMucManagerV2Private::handleSelfUnavailable(const QString &roomJid, MucRoomData &data, const QXmppPresence &presence)
 {
+    // XEP-0045 §11.1: removed because of a technical problem, e.g. the service lost track of us
+    // and kicks us when we send a presence (§7.2.18). The client is expected to rejoin.
+    if (presence.mucStatusCodes().contains(333) && data.state == MucRoomState::Joined && !data.leavePromise &&
+        !presence.mucDestroy()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!data.technicalRemovalRejoin || now - *data.technicalRemovalRejoin > MucTechnicalRemovalRejoinInterval) {
+            data.technicalRemovalRejoin = now;
+            suspendRoom(data);
+            startRejoin(data);
+            rescheduleSelfPing();
+            return;
+        }
+    }
+
     auto reason = leaveReasonFromPresence(presence);
     auto promise = std::exchange(data.leavePromise, {});
 
