@@ -83,6 +83,7 @@ struct QXmppMucManagerV2Private {
     void handlePresence(const QXmppPresence &);
     void handleRoomPresence(const QString &roomJid, QXmpp::Private::MucRoomData &data, QXmppPresence);
     void handleSelfUnavailable(const QString &roomJid, QXmpp::Private::MucRoomData &data, const QXmppPresence &presence);
+    void sendLeavePresence(const QString &roomJid, const QString &nickname);
     void throwRoomError(const QString &roomJid, QXmppError &&error, std::optional<QXmpp::Muc::LeaveReason> rejoinReason = {});
     void handleJoinTimeout(const QString &roomJid);
     void handleLeaveTimeout(const QString &roomJid);

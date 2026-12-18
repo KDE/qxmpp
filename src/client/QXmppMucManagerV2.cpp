@@ -1448,6 +1448,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                 // may be in the room with several nicknames.
                 if (participant->nickname.value() == nickname) {
                     // room sent two presences for the same nickname
+                    sendLeavePresence(roomJid, data.nickname.value());
                     throwRoomError(roomJid, QXmppError { u"MUC reported two presences for the same nickname"_s });
                     return;
                 }
@@ -1466,6 +1467,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                         // service modified nickname
                         data.nickname = nickname;
                     } else {
+                        sendLeavePresence(roomJid, nickname);
                         throwRoomError(roomJid, QXmppError { u"MUC modified nickname without sending status 210."_s });
                         return;
                     }
@@ -1491,6 +1493,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                 } else {
                     if (data.createPromise) {
                         // createRoom() flow: the room already existed — fail.
+                        sendLeavePresence(roomJid, data.nickname.value());
                         throwRoomError(roomJid, QXmppError { u"Room already exists."_s });
                     } else {
                         data.state = JoiningRoomHistory;
@@ -1781,6 +1784,19 @@ std::chrono::steady_clock::time_point QXmppMucManagerV2Private::testLastActivity
 {
     auto it = activeRooms.find(roomJid);
     return it != activeRooms.end() ? it->second->lastActivity : std::chrono::steady_clock::time_point {};
+}
+
+// Leaves a room the service has added us to (or may have), although joining or creating it
+// failed, so that we don't stay an occupant until the end of the session.
+void QXmppMucManagerV2Private::sendLeavePresence(const QString &roomJid, const QString &nickname)
+{
+    if (nickname.isEmpty()) {
+        return;
+    }
+    QXmppPresence presence;
+    presence.setTo(roomJid + u'/' + nickname);
+    presence.setType(QXmppPresence::Unavailable);
+    q->client()->send(std::move(presence));
 }
 
 void QXmppMucManagerV2Private::throwRoomError(const QString &roomJid, QXmppError &&error, std::optional<Muc::LeaveReason> rejoinReason)
@@ -2274,6 +2290,8 @@ void QXmppMucManagerV2Private::fetchConfigForm(const QString &roomJid)
         auto &data = *itr->second;
 
         if (auto *error = std::get_if<QXmppError>(&result)) {
+            // the locked room is destroyed when its owner leaves (XEP-0045 §10.1.3)
+            sendLeavePresence(roomJid, data.nickname.value());
             throwRoomError(roomJid, std::move(*error));
             return;
         }
@@ -2336,6 +2354,11 @@ void QXmppMucManagerV2Private::fetchRoomConfigSubscribed(const QString &roomJid)
 
 void QXmppMucManagerV2Private::handleJoinTimeout(const QString &roomJid)
 {
+    // the service may have added us
+    if (auto itr = activeRooms.find(roomJid); itr != activeRooms.end()) {
+        sendLeavePresence(roomJid, itr->second->nickname.value());
+    }
+
     using namespace std::chrono;
     auto secs = duration_cast<seconds>(timeout).count();
     throwRoomError(roomJid, QXmppError { u"Joining room timed out after %1 seconds."_s.arg(secs) }, Muc::LeaveReason::ConnectionLost);
