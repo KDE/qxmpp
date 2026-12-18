@@ -1119,15 +1119,17 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
 
     // Handle invitations from users we haven't joined a room with.
     if (type == QXmppMessage::Normal) {
-        // XEP-0249: Direct MUC Invitations
-        if (auto inv = uncheckedMessage.mucDirectInvitation(); inv && !inv->jid().isEmpty()) {
-            Q_EMIT directInvitationReceived(*inv, uncheckedMessage.from(), uncheckedMessage);
-            return true;
-        }
-        // XEP-0045 §7.8.2: Mediated invitations, only from the room itself, not from occupants
+        // XEP-0045 §7.8.2: Mediated invitations, only from the room itself, not from occupants.
+        // Checked first: services may also include the jabber:x:conference element of direct
+        // invitations for compatibility (implementation note of §7.8.2).
         if (const auto &ue = uncheckedMessage.mucUserQuery(); ue && ue->invite() && !ue->invite()->from().isEmpty() &&
             jidResource(uncheckedMessage.from()).isEmpty()) {
             d->handleInvitation(uncheckedMessage);
+            return true;
+        }
+        // XEP-0249: Direct MUC Invitations
+        if (auto inv = uncheckedMessage.mucDirectInvitation(); inv && !inv->jid().isEmpty()) {
+            Q_EMIT directInvitationReceived(*inv, uncheckedMessage.from(), uncheckedMessage);
             return true;
         }
     }

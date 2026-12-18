@@ -5721,6 +5721,24 @@ void tst_QXmppMuc::invitationReceived()
     QCOMPARE(invite.reason(), u"Hey Hecate!");
     QCOMPARE(spy.at(0).at(2).toString(), u"cauldronburn");
 
+    // services may add the element of direct invitations (implementation note of XEP-0045 §7.8.2)
+    QSignalSpy directSpy(muc, &QXmppMucManagerV2::directInvitationReceived);
+    parsePacket(msg,
+                "<message from='coven@chat.shakespeare.lit' to='hecate@shakespeare.lit'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<invite from='crone1@shakespeare.lit/desktop'>"
+                "<reason>Hey Hecate!</reason>"
+                "</invite>"
+                "<password>cauldronburn</password>"
+                "</x>"
+                "<x xmlns='jabber:x:conference' jid='coven@chat.shakespeare.lit'>Hey Hecate!</x>"
+                "</message>");
+    tst_QXmppMuc::handleMessage(muc, msg);
+    QCOMPARE(directSpy.count(), 0);
+    QCOMPARE(spy.count(), 2);
+    QCOMPARE(spy.at(1).at(1).value<QXmpp::Muc::Invite>().from(), u"crone1@shakespeare.lit/desktop");
+    QCOMPARE(spy.at(1).at(2).toString(), u"cauldronburn");
+
     // occupants can not fake invitations of the room
     parsePacket(msg,
                 "<message from='coven@chat.shakespeare.lit/firstwitch' to='hecate@shakespeare.lit' type='normal'>"
@@ -5729,7 +5747,7 @@ void tst_QXmppMuc::invitationReceived()
                 "</x>"
                 "</message>");
     tst_QXmppMuc::handleMessage(muc, msg);
-    QCOMPARE(spy.count(), 1);
+    QCOMPARE(spy.count(), 2);
 }
 
 void tst_QXmppMuc::invitationReceivedUnknownRoom()
