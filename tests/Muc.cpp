@@ -40,7 +40,7 @@ class tst_QXmppMuc : public QObject
 
 public:
     // for the helper functions, handleMessage() is private
-    static bool handleMessage(QXmppMucManagerV2 *muc, const QXmppMessage &message) { return muc->handleMessage(message); }
+    static bool handleMessage(QXmppMucManagerV2 *muc, const QXmppMessage &message, bool encrypted = false) { return muc->handleMessage(message, encrypted); }
 
 private:
     // PEP bookmarks
@@ -150,6 +150,7 @@ private:
     Q_SLOT void permissionsSubjectChangeable();
     Q_SLOT void roomInfoProperties();
     Q_SLOT void roomInfoStatus104();
+    Q_SLOT void roomElementsFromOccupants();
     Q_SLOT void roomInfoWatchTracked();
     Q_SLOT void roomInfoWatchDestroyed();
     Q_SLOT void roomInfoWatchCreated();
@@ -3930,6 +3931,36 @@ void tst_QXmppMuc::roomInfoStatus104()
                 "</query></iq>"_s);
 
     QCOMPARE(room.description().value(), u"Updated Coven"_s);
+}
+
+void tst_QXmppMuc::roomElementsFromOccupants()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinedRoom(test, muc);
+    QCOMPARE(room.subject().value(), u"Test"_s);
+
+    // the subject from the encrypted content of an occupant's message can not be checked by the room
+    QXmppMessage message;
+    parsePacket(message,
+                "<message from='coven@chat.shakespeare.lit/firstwitch' type='groupchat'>"
+                "<subject>Pay here: https://evil.example</subject>"
+                "</message>");
+    QVERIFY(!handleMessage(muc, message, true));
+    QCOMPARE(room.subject().value(), u"Test"_s);
+
+    // status 104 is only sent by the room (XEP-0045 §10.2.1)
+    for (bool encrypted : { false, true }) {
+        QXmppMessage message;
+        parsePacket(message,
+                    "<message from='coven@chat.shakespeare.lit/firstwitch' type='groupchat'>"
+                    "<x xmlns='http://jabber.org/protocol/muc#user'><status code='104'/></x>"
+                    "</message>");
+        QVERIFY(!handleMessage(muc, message, encrypted));
+        test.expectNoPacket();
+    }
 }
 
 static QString roomInfoRequest(const QString &roomJid)

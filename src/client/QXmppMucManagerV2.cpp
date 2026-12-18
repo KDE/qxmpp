@@ -744,7 +744,10 @@ QXmppMucManagerV2::QXmppMucManagerV2()
     : d(std::make_unique<QXmppMucManagerV2Private>(this))
 {
     // after the handlers of applications, like the deprecated QXmppMessageHandler
-    hooks().add<Messages::Received>(Private::messageHandler(this, &QXmppMucManagerV2::handleMessage), HookSequence::Late);
+    hooks().add<Messages::Received>([this](Messages::Context &context) {
+        return handleMessage(context.message(), !context.encryptionNamespace().isEmpty()) ? HookResult::Stop : HookResult::Continue;
+    },
+                                    HookSequence::Late);
     hooks().add<Disco::CollectInfo>([](QList<QString> &features, auto &) {
         features << ns_muc.toString();
         // XEP-0424: Message Retraction (the manager handles incoming retractions in joined rooms)
@@ -1108,7 +1111,9 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoomAtJid(const QStri
     return task;
 }
 
-bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
+// Room-authoritative elements, like the subject and status codes, are not accepted from end-to-end
+// encrypted messages: they may come from the encrypted content, which the room can not check.
+bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool encrypted)
 {
     const auto type = uncheckedMessage.type();
     if (type != QXmppMessage::GroupChat && type != QXmppMessage::Error && type != QXmppMessage::Normal) {
@@ -1197,8 +1202,8 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
             // Has body: history message — cache for delivery after join
             data.lastMessageTime = sentTime(message);
             data.historyMessages.append(message);
-        } else if (message.hasSubject()) {
-            // Has <subject/> but no body: subject message, always the last stanza during joining (XEP-0045 §7.2.7)
+        } else if (message.hasSubject() && !encrypted) {
+            // Has <subject/> but no body: subject message, always the last stanza during joining (XEP-0045 §7.2.15)
             data.subject = message.subject();
             // Messages from the room wait in resolveSender() for the disco#info result, which
             // is only missing here if the message has not been received via the client.
@@ -1229,13 +1234,15 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
                 Q_EMIT messageRetracted(bareFrom, *retraction, message);
             }
         }
-        const auto isSubjectChange = message.hasSubject() && message.body().isEmpty();
+        const auto isSubjectChange = !encrypted && message.hasSubject() && message.body().isEmpty();
         if (isSubjectChange) {
             data.subject = message.subject();
         }
-        // Status 104: room configuration changed — re-fetch roominfo and config (if subscribed)
-        const auto &userQuery = message.mucUserQuery();
-        if (userQuery && userQuery->statusCodes().contains(104)) {
+        const auto fromRoom = jidResource(message.from()).isEmpty();
+        const auto userQuery = encrypted ? std::nullopt : message.mucUserQuery();
+        // Status 104 of the room (XEP-0045 §10.2.1): room configuration changed, re-fetch roominfo
+        // and config (if subscribed)
+        if (userQuery && fromRoom && userQuery->statusCodes().contains(104)) {
             // requests sent before the change must not be used
             DiscoInfoTracking::invalidate(client(), bareFrom);
             d->fetchRoomInfo(bareFrom);
@@ -1243,7 +1250,6 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage)
                 d->fetchRoomConfigSubscribed(bareFrom);
             }
         }
-        const auto fromRoom = jidResource(message.from()).isEmpty();
         if (userQuery && fromRoom) {
             data.updateAnonymity(userQuery->statusCodes());
         }
