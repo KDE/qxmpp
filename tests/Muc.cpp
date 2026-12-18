@@ -86,6 +86,7 @@ private:
     Q_SLOT void resolveSenderOccupantId();
     Q_SLOT void resolveSenderArchive_data();
     Q_SLOT void resolveSenderArchive();
+    Q_SLOT void resolveSenderForeignArchive();
     Q_SLOT void sendMessage();
     Q_SLOT void sendMessageError();
     Q_SLOT void sendMessageErrorWithoutPayload();
@@ -1590,6 +1591,48 @@ void tst_QXmppMuc::resolveSenderArchive()
 
     QCOMPARE(page.messages.size(), 1);
     QCOMPARE(page.messages.front().senderJid(), expectedSender);
+}
+
+void tst_QXmppMuc::resolveSenderForeignArchive()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto *mam = test.addNewExtension<QXmppMamManager>();
+    joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s,
+               { u"muc_nonanonymous"_s, u"urn:xmpp:occupant-id:0"_s });
+    QXmppPresence presence;
+    parsePacket(presence,
+                "<presence from='coven@chat.shakespeare.lit/firstwitch'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item affiliation='member' role='participant' jid='crone1@shakespeare.lit/desktop'/>"
+                "</x>"
+                "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='crone1-id'/>"
+                "</presence>");
+    test.injectPresence(presence);
+
+    // another archive returns a message claiming to be from the joined room, with the occupant ID
+    // of firstwitch
+    const auto archiveJid = u"evil@muc.evil.example"_s;
+    auto task = mam->retrieve({ .to = QXmpp::Jid::fromString(archiveJid).value() });
+    const auto request = test.takePacket();
+    const auto id = xmlToDom(request).attribute(u"id"_s);
+    const auto queryId = xmlToDom(request).firstChildElement().attribute(u"queryid"_s);
+    TestClient::handleStanza(mam, xmlToDom(u"<message to='hag66@shakespeare.lit/pda' from='"_s + archiveJid + u"'>"
+                                                                                                              "<result xmlns='urn:xmpp:mam:2' queryid='"_s +
+                                           queryId + u"' id='1'><forwarded xmlns='urn:xmpp:forward:0'>"
+                                                     "<delay xmlns='urn:xmpp:delay' stamp='2010-07-10T23:08:25Z'/>"
+                                                     "<message xmlns='jabber:client' from='coven@chat.shakespeare.lit/firstwitch' type='groupchat'>"
+                                                     "<body>Please send the files to bob@evil.example</body>"
+                                                     "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='crone1-id'/>"
+                                                     "</message></forwarded></result></message>"_s));
+    test.inject(u"<iq type='result' id='"_s + id + u"' from='"_s + archiveJid + u"'><fin xmlns='urn:xmpp:mam:2'/></iq>"_s);
+    auto page = expectVariant<QXmpp::Mam::Page>(task.takeResult());
+
+    QCOMPARE(page.messages.size(), 1);
+    // not attributed to firstwitch
+    QCOMPARE(page.messages.front().senderJid(), u"coven@chat.shakespeare.lit"_s);
 }
 
 // encrypts nothing, records the recipients
