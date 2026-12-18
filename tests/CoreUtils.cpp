@@ -33,6 +33,7 @@
 #endif
 #include "StringLiterals.h"
 #include "XmlWriter.h"
+#include "XmppSocket.h"
 #include "util.h"
 
 #include <atomic>
@@ -82,7 +83,43 @@ private:
     Q_SLOT void testCoalescedRuns();
     Q_SLOT void testCoalescedLater();
     Q_SLOT void testAwaitCancelled();
+    Q_SLOT void testWriteDomElement();
 };
+
+// parses an element like one received from the stream
+static QDomElement parseFromStream(const QString &xml)
+{
+    QXmlStreamReader reader(u"<stream xmlns='jabber:client'>"_s + xml);
+    while (reader.readNext() != QXmlStreamReader::StartElement || reader.name() == u"stream") {
+    }
+    DomReader domReader;
+    auto result = domReader.process(reader);
+    Q_ASSERT(std::holds_alternative<QDomElement>(result));
+    return std::get<QDomElement>(result).firstChildElement();
+}
+
+void tst_QXmppUtils::testWriteDomElement()
+{
+    // namespaced and prefixed attributes, prefixed elements and mixed content
+    const auto xml = u"<iq><text xmlns='urn:t' xmlns:p='urn:p' p:a='1' xml:lang='de'>Hallo <b>Welt</b><p:c/>!</text></iq>"_s;
+
+    // from the stream, the namespace declarations are attributes
+    for (const auto &el : { parseFromStream(xml), xmlToDom(xml).firstChildElement() }) {
+        const auto written = serializeQXmlStream([&](auto *writer) { writeDomElement(writer, el); });
+        // the attributes may be written in any order
+        const auto reparsed = xmlToDom(written);
+        QVERIFY2(written.contains("xmlns:p=\"urn:p\""), written.constData());
+        QVERIFY2(written.contains("p:a=\"1\""), written.constData());
+        QVERIFY2(written.contains(">Hallo <b>Welt</b><c xmlns=\"urn:p\"/>!</text>"), written.constData());
+        QCOMPARE(reparsed.namespaceURI(), u"urn:t"_s);
+        QCOMPARE(reparsed.attributeNS(u"urn:p"_s, u"a"_s), u"1"_s);
+        QCOMPARE(reparsed.attributeNS(u"http://www.w3.org/XML/1998/namespace"_s, u"lang"_s), u"de"_s);
+        QCOMPARE(reparsed.firstChild().toText().data(), u"Hallo "_s);
+        QCOMPARE(reparsed.lastChild().toText().data(), u"!"_s);
+        QCOMPARE(firstChildElement(reparsed, u"b", u"urn:t").text(), u"Welt"_s);
+        QVERIFY(!firstChildElement(reparsed, u"c", u"urn:p").isNull());
+    }
+}
 
 void tst_QXmppUtils::testJoinTasks()
 {

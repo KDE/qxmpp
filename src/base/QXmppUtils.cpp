@@ -440,11 +440,19 @@ static void writeDomElement(QXmlStreamWriter *writer, const QDomElement &el, con
     for (int i = 0; i < attributes.size(); i++) {
         const auto attribute = attributes.item(i).toAttr();
         if (attribute.namespaceURI().isEmpty()) {
-            if (attribute.name() != u"xmlns" && !attribute.name().startsWith(u"xmlns:")) {
-                writer->writeAttribute(attribute.name(), attribute.value());
+            const auto name = attribute.name();
+            if (name.startsWith(u"xmlns:")) {
+                // prefix declarations are attributes when the element was parsed from the stream,
+                // needed for prefixed attributes
+                writer->writeNamespace(attribute.value(), name.mid(6));
+            } else if (name != u"xmlns") {
+                writer->writeAttribute(name, attribute.value());
             }
         } else if (attribute.namespaceURI() != u"http://www.w3.org/2000/xmlns/") {
-            // e.g. xml:lang, the writer declares the prefix if needed
+            // e.g. xml:lang, keeps the original prefix
+            if (const auto prefix = attribute.prefix(); !prefix.isEmpty() && prefix != u"xml") {
+                writer->writeNamespace(attribute.namespaceURI(), prefix);
+            }
             writer->writeAttribute(attribute.namespaceURI(), attribute.localName(), attribute.value());
         }
     }
