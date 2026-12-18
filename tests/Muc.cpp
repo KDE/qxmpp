@@ -122,6 +122,7 @@ private:
     Q_SLOT void selfRemovedMembersOnly();
     Q_SLOT void selfRemovedServiceShutdown();
     Q_SLOT void selfRemovedError();
+    Q_SLOT void otherOccupantRemovedError();
     Q_SLOT void changePresence();
     Q_SLOT void leaveRoom();
     Q_SLOT void leaveRoomTimeout();
@@ -1313,6 +1314,21 @@ void tst_QXmppMuc::joinRoomNicknameModifiedWithoutStatus210()
     auto error = expectVariant<QXmppError>(task.result());
     QCOMPARE(error.description, u"MUC modified nickname without sending status 210."_s);
     QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
+}
+
+static QXmppPresence occupantPresence(const QString &nickname, const QString &jid, const QString &role = u"participant"_s, bool self = false)
+{
+    QXmppPresence presence;
+    parsePacket(presence,
+                QStringLiteral("<presence from='coven@chat.shakespeare.lit/%1'>"
+                               "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                               "<item affiliation='member' role='%3' jid='%2'/>"
+                               "%4"
+                               "</x>"
+                               "</presence>")
+                    .arg(nickname, jid, role, self ? u"<status code='110'/>"_s : QString())
+                    .toUtf8());
+    return presence;
 }
 
 static void connectWithoutServices(TestClient &test)
@@ -2927,31 +2943,78 @@ void tst_QXmppMuc::selfRemovedError()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    connectWithoutServices(test);
 
     auto room = joinedRoom(test, muc);
 
-    Muc::LeaveReason removedReason = Muc::LeaveReason::Left;
-    bool removedSignalReceived = false;
+    std::optional<Muc::LeaveReason> removedReason;
     QObject::connect(muc, &QXmppMucManagerV2::removedFromRoom, muc,
                      [&](const QString &, Muc::LeaveReason reason, const std::optional<Muc::Destroy> &) {
-                         removedSignalReceived = true;
                          removedReason = reason;
                      });
 
-    // Removed because of an error (status 333 + 110)
+    // Removed because of a technical problem (XEP-0045 §7.2.18: 110, 307 and 333): rejoined
+    const auto removal =
+        "<presence from='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'>"
+        "<x xmlns='http://jabber.org/protocol/muc#user'>"
+        "<item affiliation='none' role='none'/>"
+        "<status code='307'/>"
+        "<status code='333'/>"
+        "<status code='110'/>"
+        "</x>"
+        "</presence>";
+    QXmppPresence presence;
+    parsePacket(presence, removal);
+    test.injectPresence(presence);
+
+    QVERIFY(!removedReason);
+    QVERIFY(!room.joined().value());
+    QVERIFY(room.joining().value());
+    test.expectPacketRandomOrder(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    auto infoId = test.expectPacketRandomOrder(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
+
+    test.injectPresence(occupantPresence(u"thirdwitch"_s, u"hag66@shakespeare.lit/pda"_s, u"moderator"_s, true));
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>"_s);
+    test.inject(u"<iq id='"_s + infoId + u"' from='coven@chat.shakespeare.lit' type='result'>"
+                                         "<query xmlns='http://jabber.org/protocol/disco#info'>"
+                                         "<identity category='conference' type='text'/>"
+                                         "<feature var='http://jabber.org/protocol/muc'/>"
+                                         "</query></iq>");
+    QVERIFY(room.joined().value());
+
+    // removed again right away: not rejoined endlessly
+    test.injectPresence(presence);
+    QCOMPARE(removedReason, Muc::LeaveReason::Error);
+    QVERIFY(!room.joined().value());
+    QVERIFY(!room.joining().value());
+}
+
+void tst_QXmppMuc::otherOccupantRemovedError()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+
+    auto room = joinedRoom(test, muc);
+    test.injectPresence(occupantPresence(u"firstwitch"_s, u"crone1@shakespeare.lit/desktop"_s));
+
+    // XEP-0045 §11.1: 307 is ignored together with 333
+    std::optional<Muc::LeaveReason> leftReason;
+    QObject::connect(muc, &QXmppMucManagerV2::participantLeft, muc, [&](const QString &, const QXmppMucParticipant &, Muc::LeaveReason reason) {
+        leftReason = reason;
+    });
     QXmppPresence presence;
     parsePacket(presence,
-                "<presence from='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'>"
+                "<presence from='coven@chat.shakespeare.lit/firstwitch' type='unavailable'>"
                 "<x xmlns='http://jabber.org/protocol/muc#user'>"
                 "<item affiliation='none' role='none'/>"
+                "<status code='307'/>"
                 "<status code='333'/>"
-                "<status code='110'/>"
                 "</x>"
                 "</presence>");
     test.injectPresence(presence);
-
-    QVERIFY(removedSignalReceived);
-    QCOMPARE(removedReason, Muc::LeaveReason::Error);
+    QCOMPARE(leftReason, Muc::LeaveReason::Error);
 }
 
 void tst_QXmppMuc::changePresence()
@@ -3251,21 +3314,6 @@ void tst_QXmppMuc::disconnectNewStream()
     QVERIFY(!room.joined().value());
     QVERIFY(removed.isEmpty());
     test.expectPacketRandomOrder(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
-}
-
-static QXmppPresence occupantPresence(const QString &nickname, const QString &jid, const QString &role = u"participant"_s, bool self = false)
-{
-    QXmppPresence presence;
-    parsePacket(presence,
-                QStringLiteral("<presence from='coven@chat.shakespeare.lit/%1'>"
-                               "<x xmlns='http://jabber.org/protocol/muc#user'>"
-                               "<item affiliation='member' role='%3' jid='%2'/>"
-                               "%4"
-                               "</x>"
-                               "</presence>")
-                    .arg(nickname, jid, role, self ? u"<status code='110'/>"_s : QString())
-                    .toUtf8());
-    return presence;
 }
 
 void tst_QXmppMuc::rejoinAfterConnectionLoss()
