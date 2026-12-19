@@ -3311,6 +3311,8 @@ void tst_QXmppFileSharingManager::downloadFileName_data()
     QTest::newRow("shortcut") << u"photo.LNK"_s << QString() << u"photo.LNK.download"_s;
     QTest::newRow("shortcut-type") << u"photo"_s << u"application/x-ms-shortcut"_s << u"photo.lnk.download"_s;
     QTest::newRow("desktop-entry") << u"a.desktop"_s << QString() << u"a.desktop.download"_s;
+    QTest::newRow("windows-theme") << u"a.theme"_s << QString() << u"a.theme.download"_s;
+    QTest::newRow("macos-command") << u"a.command"_s << QString() << u"a.command.download"_s;
     QTest::newRow("clsid") << u"a.{645FF040-5081-101B-9F08-00AA002F954E}"_s << QString() << u"a.{645FF040-5081-101B-9F08-00AA002F954E}.download"_s;
     QTest::newRow("desktop-ini") << u"Desktop.ini"_s << QString() << u"Desktop.ini.download"_s;
     QTest::newRow("trailing-dots") << u"a.txt. . "_s << QString() << u"a.txt"_s;

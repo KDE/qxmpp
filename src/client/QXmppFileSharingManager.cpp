@@ -1336,11 +1336,11 @@ static bool isShellIntegrated(const QString &fileName)
     static constexpr std::array extensions = {
         // Windows
         u"lnk", u"local", u"url", u"scf", u"library-ms", u"search-ms", u"searchconnector-ms",
-        u"settingcontent-ms", u"appref-ms",
+        u"settingcontent-ms", u"appref-ms", u"website", u"theme", u"themepack", u"deskthemepack",
         // Linux
         u"desktop",
         // macOS
-        u"fileloc", u"webloc", u"inetloc", u"terminal"
+        u"fileloc", u"webloc", u"inetloc", u"terminal", u"command", u"tool"
     };
     // configure the directory on Windows
     static constexpr std::array names = { u"desktop.ini", u"autorun.inf" };
