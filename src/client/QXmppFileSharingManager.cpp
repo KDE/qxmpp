@@ -2985,7 +2985,8 @@ void QXmpp::Private::FileSharingManagerImpl::downloadNextSource(QXmppFileSharing
 
     Files of an earlier upload that have been uploaded without encryption are not sent in an
     end-to-end encrypted message. Encrypted files can be sent in unencrypted messages, but only
-    clients supporting \xep{0448}{Encryption for stateless file sharing} can download them then.
+    clients supporting \xep{0448}{Encryption for stateless file sharing} can download them then
+    and their keys are visible to the servers.
 
     \since QXmpp 1.18
 */
@@ -3005,7 +3006,8 @@ FileSharing::Sending QXmppFileSharingManager::sendFiles(QXmppMessage message, QL
     Attaching}). The IDs of the files
     (QXmpp::FileSharing::FileToSend::id) must be the ones in \a message. \a params should force
     the encryption of \a message (QXmppSendStanzaParams::setForcedEncryption()), otherwise it is
-    selected again via QXmpp::Messages::SelectEncryption.
+    selected again via QXmpp::Messages::SelectEncryption. Without an encryption, files already
+    uploaded with encryption are attached with their keys unencrypted.
 
     \since QXmpp 1.18
 */
