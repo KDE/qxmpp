@@ -145,7 +145,7 @@ static QString createUploadFileName(const QXmppFileMetadata &metadata, FileShari
     using enum FileSharing::UploadFileName;
 
     const auto originalName = metadata.filename().value_or(QString());
-    const auto randomName = QXmppUtils::generateStanzaHash(10);
+    const auto randomName = generateSecureRandomName(10);
     switch (uploadFileName) {
     case Random:
         return randomName;
@@ -2798,7 +2798,7 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
         data.finish(transferError(u"The directory for the file could not be created"_s, FileSharing::TransferError::Type::FileError));
         return download;
     }
-    data.partialFilePath = data.directory.absoluteFilePath(u'.' + QXmppUtils::generateStanzaHash(16) + u".part"_s);
+    data.partialFilePath = data.directory.absoluteFilePath(u'.' + generateSecureRandomName(16) + u".part"_s);
 
     QList<std::any> sources;
     fileShare.visitSources([&](const std::any &source) {

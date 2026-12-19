@@ -402,6 +402,18 @@ QString QXmpp::Private::serializeBoolean(bool value)
     return value ? QStringLiteral("true") : QStringLiteral("false");
 }
 
+QString QXmpp::Private::generateSecureRandomName(int length)
+{
+    static constexpr QStringView chars = u"1234567890abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    auto *generator = QRandomGenerator::system();
+    QString name;
+    name.reserve(length);
+    for (int i = 0; i < length; i++) {
+        name += chars[generator->bounded(int(chars.size()))];
+    }
+    return name;
+}
+
 QDomElement QXmpp::Private::firstChildElement(const QDomElement &el, QStringView tagName, QStringView xmlNs)
 {
     for (auto child = el.firstChild(); !child.isNull(); child = child.nextSibling()) {

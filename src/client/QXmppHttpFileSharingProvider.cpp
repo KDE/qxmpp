@@ -9,7 +9,7 @@
 #include "QXmppFileMetadata.h"
 #include "QXmppHttpTransfers_p.h"
 #include "QXmppHttpUploadManager.h"
-#include "QXmppUtils.h"
+#include "QXmppUtils_p.h"
 
 #include "Algorithms.h"
 #include "Async.h"
@@ -356,7 +356,7 @@ auto QXmppHttpFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> data,
     auto state = std::make_shared<State>();
     state->upload = d->manager->uploadFile(
         std::move(data),
-        info.filename().value_or(QXmppUtils::generateStanzaHash(10)),
+        info.filename().value_or(generateSecureRandomName(10)),
         info.mediaType().value_or(QMimeDatabase().mimeTypeForName(u"application/octet-stream"_s)),
         info.size() ? info.size().value() : -1);
     auto finished = [state, reportFinished = std::move(reportFinished)](const QXmppHttpUpload::Result &result) mutable {

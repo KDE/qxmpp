@@ -9,7 +9,7 @@
 #include "QXmppFileEncryption.h"
 #include "QXmppFileMetadata.h"
 #include "QXmppFileSharingManager.h"
-#include "QXmppUtils.h"
+#include "QXmppUtils_p.h"
 
 #include "Algorithms.h"
 #include "Async.h"
@@ -102,7 +102,7 @@ auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> da
 
     QXmppFileMetadata metadata;
     // chosen by QXmppFileSharingManager::setUploadFileName()
-    metadata.setFilename(originalMetadata.filename().value_or(QXmppUtils::generateStanzaHash(10)));
+    metadata.setFilename(originalMetadata.filename().value_or(generateSecureRandomName(10)));
     metadata.setMediaType(QMimeDatabase().mimeTypeForName(u"application/octet-stream"_s));
     metadata.setSize(encryptedSize);
 

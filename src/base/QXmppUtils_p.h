@@ -121,6 +121,10 @@ std::optional<float> parseFloat(QStringView str);
 std::optional<bool> parseBoolean(const QString &str);
 QString serializeBoolean(bool);
 
+// Random alphanumeric string from the cryptographically secure generator of the system, e.g. for
+// names that must not be guessed.
+QString generateSecureRandomName(int length);
+
 //
 // DOM
 //
