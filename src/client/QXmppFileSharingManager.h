@@ -447,6 +447,7 @@ public:
                                                     std::unique_ptr<QIODevice> output);
 #endif
     QXmpp::FileSharing::Download downloadFile(const QXmppFileShare &fileShare, const QString &directory);
+    QXmppTask<std::variant<quint64, QXmpp::FileSharing::TransferError>> fetchSize(const QXmppFileShare &fileShare);
 
     QXmpp::FileSharing::Sending sendFiles(QXmppMessage message, QList<QXmpp::FileSharing::FileToSend> files, QXmpp::FileSharing::SendMode mode = QXmpp::FileSharing::SendMode::UploadFirst, QXmppSendStanzaParams params = {});
     QXmpp::FileSharing::Sending attachFiles(const QXmppMessage &message, QList<QXmpp::FileSharing::FileToSend> files, QXmppSendStanzaParams params = {});

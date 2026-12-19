@@ -14,6 +14,10 @@ class QNetworkAccessManager;
 
 class QXmppHttpFileSharingProviderPrivate;
 
+namespace QXmpp::Private {
+struct FileSharingManagerImpl;
+}
+
 class QXMPP_EXPORT QXmppHttpFileSharingProvider : public QXmppFileSharingProvider
 {
 public:
@@ -32,6 +36,9 @@ public:
                     std::function<void(UploadResult)> reportFinished) -> std::shared_ptr<Upload> override;
 
 private:
+    friend struct QXmpp::Private::FileSharingManagerImpl;
+    void fetchSize(const QUrl &url, std::function<void(std::variant<quint64, QXmppError>)> reportFinished);
+
     std::unique_ptr<QXmppHttpFileSharingProviderPrivate> d;
 };
 

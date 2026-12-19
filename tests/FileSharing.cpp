@@ -17,6 +17,7 @@
 #include "QXmppDiscoveryManager.h"
 #include "QXmppE2eeMetadata.h"
 #include "QXmppE2eeProvider.h"
+#include "QXmppEncryptedFileSharingProvider.h"
 #include "QXmppEncryptedFileSource.h"
 #include "QXmppFallback.h"
 #include "QXmppFileMetadata.h"
@@ -1507,7 +1508,9 @@ private:
         }
         response += "Content-Length: " + QByteArray::number(body.size()) + "\r\nETag: " + etag + "\r\nConnection: close\r\n\r\n";
         const auto sent = index < dropAfter.size() ? std::min(dropAfter.at(index), body.size()) : body.size();
-        response += body.first(sent);
+        if (!head.startsWith("HEAD ")) {
+            response += body.first(sent);
+        }
         socket->write(response);
         socket->disconnectFromHost();
     }
@@ -1966,6 +1969,7 @@ private:
     Q_SLOT void downloadFileName();
     Q_SLOT void downloadDanglingSymlink();
     Q_SLOT void downloadRemovesStalePartialFiles();
+    Q_SLOT void fetchSize();
     Q_SLOT void downloadMarked();
     Q_SLOT void downloadSources();
     Q_SLOT void downloadCancel();
@@ -3389,6 +3393,45 @@ void tst_QXmppFileSharingManager::downloadRemovesStalePartialFiles()
     auto files = QDir(directory.path()).entryList(QDir::Files | QDir::Hidden);
     files.sort();
     QCOMPARE(files, (QStringList { u".ABCDEFGHIJ012345.part"_s, u".other.part"_s, u"a.txt"_s, u"abcdefghij012345.part"_s }));
+}
+
+// The size of files is fetched via HEAD requests, also for encrypted files.
+void tst_QXmppFileSharingManager::fetchSize()
+{
+    using HttpFileSharingProvider::TestHttpServer;
+
+    // only HTTP sources with the HTTP provider
+    auto task = manager->fetchSize(downloadableFile(u"a.txt"_s));
+    QVERIFY(task.isFinished());
+    QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::NoSupportedSource);
+
+    TestHttpServer server;
+    server.data = QByteArray(12345, 'a');
+    QNetworkAccessManager netManager;
+    manager->registerProvider(std::make_shared<QXmppHttpFileSharingProvider>(nullptr, &netManager));
+    manager->registerProvider(std::make_shared<QXmppEncryptedFileSharingProvider>(manager, nullptr));
+
+    QXmppFileShare fileShare;
+    fileShare.setHttpSources({ QXmppHttpFileSource(server.url()) });
+    task = manager->fetchSize(fileShare);
+    QTRY_VERIFY(task.isFinished());
+    QCOMPARE(expectFutureVariant<quint64>(task), 12345);
+    QCOMPARE(server.requests.size(), 1);
+    QVERIFY(server.requests.constFirst().startsWith("HEAD "));
+
+    QXmppEncryptedFileSource encryptedSource;
+    encryptedSource.setHttpSources({ QXmppHttpFileSource(server.url()) });
+    QXmppFileShare encryptedFileShare;
+    encryptedFileShare.setEncryptedSourecs({ encryptedSource });
+    task = manager->fetchSize(encryptedFileShare);
+    QTRY_VERIFY(task.isFinished());
+    QCOMPARE(expectFutureVariant<quint64>(task), 12345);
+
+    QXmppFileShare notFound;
+    notFound.setHttpSources({ QXmppHttpFileSource(QUrl(u"http://127.0.0.1:1/file"_s)) });
+    task = manager->fetchSize(notFound);
+    QTRY_VERIFY(task.isFinished());
+    QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::ConnectionFailed);
 }
 
 // Downloaded files are marked as coming from the internet, also while they are incomplete.

@@ -299,6 +299,39 @@ void QXmpp::Private::setHttpRetryDelay(std::chrono::milliseconds delay)
     retryDelay = delay;
 }
 
+// Fetches the size of the file at url via a HEAD request.
+void QXmppHttpFileSharingProvider::fetchSize(const QUrl &url, std::function<void(std::variant<quint64, QXmppError>)> reportFinished)
+{
+    // other schemes (e.g. file:, qrc:, data:) must not be accessed
+    if (url.scheme() != u"https" && url.scheme() != u"http") {
+        later(d->netManager, [scheme = url.scheme(), reportFinished = std::move(reportFinished)] {
+            reportFinished(QXmppError { u"Unsupported URL scheme for HTTP file download: '%1'"_s.arg(scheme), QNetworkReply::ProtocolUnknownError });
+        });
+        return;
+    }
+
+    QNetworkRequest request(url);
+    setHttpTransferTimeout(*d->netManager, request, HttpDownloadTimeout);
+    // the size of the file, not of a compressed response
+    request.setRawHeader("Accept-Encoding", "identity");
+    auto *reply = d->netManager->head(request);
+    abortOnNetworkChange(reply);
+    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, reportFinished = std::move(reportFinished)] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            reportFinished(QXmppError::fromNetworkReply(*reply));
+            return;
+        }
+        bool ok = false;
+        const auto size = reply->header(QNetworkRequest::ContentLengthHeader).toULongLong(&ok);
+        if (!ok) {
+            reportFinished(QXmppError { u"The server did not report the size of the file"_s, QNetworkReply::ProtocolFailure });
+            return;
+        }
+        reportFinished(size);
+    });
+}
+
 auto QXmppHttpFileSharingProvider::downloadFile(const std::any &source,
                                                 std::unique_ptr<QIODevice> target,
                                                 std::function<void(quint64, quint64)> reportProgress,

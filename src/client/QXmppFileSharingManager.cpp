@@ -17,6 +17,7 @@
 #include "QXmppFileShare.h"
 #include "QXmppFileSharingManager_p.h"
 #include "QXmppHashing_p.h"
+#include "QXmppHttpFileSharingProvider.h"
 #include "QXmppHttpFileSource.h"
 #include "QXmppJid.h"
 #include "QXmppJid_p.h"
@@ -2092,6 +2093,10 @@ struct QXmpp::Private::FileSharingManagerImpl {
     static std::shared_ptr<QXmppFileUpload> startUpload(QXmppFileSharingManager *manager, std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description, const std::optional<QString> &fileName = {});
     static std::shared_ptr<QXmppFileDownload> startDownload(QXmppFileSharingManager *manager, const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output);
     static void downloadNextSource(QXmppFileSharingManager *manager, std::shared_ptr<FileSharing::Download::Data> data, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error);
+    static void fetchSize(QXmppHttpFileSharingProvider &provider, const QUrl &url, std::function<void(std::variant<quint64, QXmppError>)> reportFinished)
+    {
+        provider.fetchSize(url, std::move(reportFinished));
+    }
     static Sending startSending(QXmppFileSharingManager *manager, QXmppMessage &&message, QList<FileSharing::FileToSend> &&files, QXmppSendStanzaParams &&params, FileSharing::SendMode mode, bool messageSent);
     static QXmppTask<void> sendFilesTask(QXmppFileSharingManager *manager, std::shared_ptr<Sending::Data> sending, QXmppMessage message, QXmppSendStanzaParams params, FileSharing::SendMode mode, bool messageSent);
 
@@ -2843,6 +2848,58 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
     });
     QXmpp::Private::FileSharingManagerImpl::downloadNextSource(this, download.d, fileShare, std::move(sources), transferError(u"The file has no source that can be downloaded"_s, FileSharing::TransferError::Type::NoSupportedSource));
     return download;
+}
+
+/*!
+    Fetches the size of the file of \a fileShare from the server, e.g. for files without a size in
+    their metadata like those received via \xep{0066}{Out of Band Data} or \xep{0454}{OMEMO Media
+    Sharing}. The first source that can be downloaded via HTTP is used.
+
+    The size can be set in the metadata of \a fileShare (QXmppFileMetadata::setSize()) before
+    downloading it with downloadFile(). Then the download fails if the server sends more data, see
+    downloadFile(). That allows applications to decide about downloading large files, e.g. to ask
+    the user.
+
+    For encrypted files, it is the size of the encrypted data, which may be slightly larger than
+    the file, e.g. because of an authentication tag or a padding.
+
+    \since QXmpp 1.18
+*/
+QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingManager::fetchSize(const QXmppFileShare &fileShare)
+{
+    using Result = std::variant<quint64, FileSharing::TransferError>;
+
+    // the first source with a URL that the registered HTTP provider can download
+    std::shared_ptr<QXmppHttpFileSharingProvider> httpProvider;
+    QUrl url;
+    fileShare.visitSources([&](const std::any &source) {
+        if (!providerForSource(source)) {
+            return false;
+        }
+        if (const auto *httpSource = std::any_cast<QXmppHttpFileSource>(&source)) {
+            url = httpSource->url();
+        } else if (const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&source); encryptedSource && !encryptedSource->httpSources().isEmpty()) {
+            url = encryptedSource->httpSources().constFirst().url();
+        } else {
+            return false;
+        }
+        httpProvider = std::dynamic_pointer_cast<QXmppHttpFileSharingProvider>(providerForSource(QXmppHttpFileSource(url)));
+        return bool(httpProvider);
+    });
+    if (!httpProvider) {
+        return makeReadyTask<Result>(toTransferError(transferError(u"The file has no source whose size can be fetched"_s, FileSharing::TransferError::Type::NoSupportedSource)));
+    }
+
+    QXmppPromise<Result> promise;
+    auto task = promise.task();
+    QXmpp::Private::FileSharingManagerImpl::fetchSize(*httpProvider, url, [promise = std::move(promise)](std::variant<quint64, QXmppError> result) mutable {
+        if (auto *size = std::get_if<quint64>(&result)) {
+            promise.finish(*size);
+        } else {
+            promise.finish(toTransferError(std::get<QXmppError>(std::move(result))));
+        }
+    });
+    return task;
 }
 
 // Downloads a file into output, verifying its hash.
