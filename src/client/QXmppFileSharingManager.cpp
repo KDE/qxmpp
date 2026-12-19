@@ -1481,6 +1481,11 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
     constexpr int MaxAttempts = 10000;
     for (int i = 0; i < MaxAttempts; i++) {
         const auto target = directory.absoluteFilePath(i == 0 ? fileName : baseName + u" ("_s + QString::number(i) + u')' + extension);
+        // QFile::rename() copies the file if renaming fails, which can write to the target of a
+        // dangling symbolic link
+        if (QFileInfo(target).isSymLink()) {
+            continue;
+        }
         // does not replace a file
         if (QFile::rename(filePath, target)) {
             return target;

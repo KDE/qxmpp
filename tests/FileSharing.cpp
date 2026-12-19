@@ -1964,6 +1964,7 @@ private:
     Q_SLOT void download();
     Q_SLOT void downloadFileName_data();
     Q_SLOT void downloadFileName();
+    Q_SLOT void downloadDanglingSymlink();
     Q_SLOT void downloadMarked();
     Q_SLOT void downloadSources();
     Q_SLOT void downloadCancel();
@@ -3341,6 +3342,25 @@ void tst_QXmppFileSharingManager::downloadFileName()
     QTRY_VERIFY(task.isFinished());
     expectFutureVariant<Downloaded>(task);
     QCOMPARE(allFiles(directory.path()), QStringList { expected });
+}
+
+// A symbolic link with the name of the file is not followed, even if its target does not exist.
+void tst_QXmppFileSharingManager::downloadDanglingSymlink()
+{
+#ifdef Q_OS_WIN
+    QSKIP("Symbolic links need privileges on Windows");
+#else
+    QTemporaryDir directory;
+    QTemporaryDir other;
+    const auto target = other.filePath(u"target.txt"_s);
+    QVERIFY(QFile::link(target, directory.filePath(u"a.txt"_s)));
+
+    auto task = manager->downloadFile(downloadableFile(u"a.txt"_s), directory.path()).result();
+    httpProvider->finishDownload(0, Success(), "data"_ba);
+    QTRY_VERIFY(task.isFinished());
+    QCOMPARE(expectFutureVariant<Downloaded>(task).filePath, directory.filePath(u"a (1).txt"_s));
+    QVERIFY(!QFileInfo::exists(target));
+#endif
 }
 
 // Downloaded files are marked as coming from the internet, also while they are incomplete.
