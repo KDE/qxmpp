@@ -600,6 +600,23 @@ static QDateTime sentTime(const QXmppMessage &message)
     received while joining is delivered via roomHistoryReceived(). Subject changes are only
     reported via QXmppMucRoomV2::subject().
 
+    \section2 Retractions
+
+    Retractions (\xep{0424}{Message Retraction}) and moderations (\xep{0425}{Moderated Message
+    Retraction}) are delivered like other messages, see QXmppMessage::retraction(). They refer to
+    the retracted message by the \xep{0359}{stanza ID} assigned by the room, which has the room
+    JID as \c by attribute. Messages referenced by another stanza ID must not be retracted.
+
+    \list
+    \li Moderations are only accepted from the room itself, the manager discards moderations
+        sent by occupants of joined rooms, also in archive results.
+    \li Retractions that are not moderated must only be applied if they are sent by the author of
+        the retracted message: by the same occupant ID (\xep{0421}{Anonymous unique occupant
+        identifiers for MUCs}, see QXmppMessage::mucOccupantId()), or else by the same occupant
+        JID in non-anonymous rooms. The manager can not check this, it does not know the retracted
+        message.
+    \endlist
+
     \section1 Sending messages
 
     Messages to joined rooms are sent via QXmppClient::sendMessage() like all other messages, with
@@ -778,7 +795,8 @@ QXmppMucManagerV2::QXmppMucManagerV2()
                                     HookSequence::Late);
     hooks().add<Disco::CollectInfo>([](QList<QString> &features, auto &) {
         features << ns_muc.toString();
-        // XEP-0424: Message Retraction (the manager handles incoming retractions in joined rooms)
+        // XEP-0424: Message Retraction (delivered via QXmppMessage::retraction(), moderations
+        // only from the room)
         features << ns_message_retract.toString();
     });
     hooks().add<Messages::ResolveSender>(d.get(), &QXmppMucManagerV2Private::resolveSender);
@@ -1248,20 +1266,7 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
         if (!message.body().isEmpty()) {
             data.lastMessageTime = sentTime(message);
         }
-        // Reflections of sent messages are handled by resolveSender().
-        // XEP-0424: Message Retraction / XEP-0425: Moderated Message Retraction.
-        // The retraction is signalled separately via messageRetracted(), but the message is
-        // intentionally not consumed here: it is still delivered via
-        // QXmppClient::messageReceived(), so that clients which want the raw stanza (e.g. for
-        // archiving) keep receiving it.
-        if (const auto &retraction = message.retraction()) {
-            // XEP-0425 security rule: moderated retractions are only legitimate when sent by the
-            // room/service itself, i.e. from the bare room JID without an occupant resource.
-            // Spoofed moderated retractions are not signalled via messageRetracted().
-            if (!retraction->moderation() || jidResource(message.from()).isEmpty()) {
-                Q_EMIT messageRetracted(bareFrom, *retraction, message);
-            }
-        }
+        // Reflections of sent messages and moderations are handled by resolveSender().
         const auto isSubjectChange = !encrypted && message.hasSubject() && message.body().isEmpty();
         if (isSubjectChange) {
             data.subject = message.subject();
@@ -2474,6 +2479,12 @@ QXmppTask<HookResult> QXmppMucManagerV2Private::resolveSender(Messages::Context 
             !(archive->archiveJid() == jidOrNull(roomJid) || archive->archiveJid().isNull() || archive->archiveJid() == ownJid)) {
             co_return Continue;
         }
+    }
+
+    // XEP-0425 §6: "In MUCs, only moderation messages [...] received from the MUC service itself
+    // are legitimate, all other such messages MUST be discarded."
+    if (const auto retraction = message.retraction(); retraction && retraction->moderation() && !jidResource(message.from()).isEmpty()) {
+        co_return Stop;
     }
 
     // confirms the delivery of a sent message, see confirmDelivery()

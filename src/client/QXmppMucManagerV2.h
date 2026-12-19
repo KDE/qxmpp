@@ -125,23 +125,6 @@ public:
     */
     Q_SIGNAL void roomHistoryReceived(const QString &roomJid, const QList<QXmppMessage> &messages);
     /*!
-        Emitted when a message in the joined room at \a roomJid is retracted via
-        \xep{0424}{Message Retraction} or \xep{0425}{Moderated Message Retraction}.
-
-        The retracted message is identified by \c {retraction.retractedId()} of \a retraction
-        (the message's \xep{0359}{stanza id}). For moderated retractions,
-        \c {retraction.moderation()} carries the moderator and reason. Spoofed moderated
-        retractions (claiming moderation but not sent by the room itself) never trigger this
-        signal.
-
-        The retraction \a message is also delivered via QXmppClient::messageReceived(). For
-        retractions that are not moderated, its sender must be checked to be the sender of the
-        retracted message, e.g. via QXmppMessage::mucOccupantId().
-
-        \since QXmpp 1.17
-    */
-    Q_SIGNAL void messageRetracted(const QString &roomJid, const QXmppMessageRetraction &retraction, const QXmppMessage &message);
-    /*!
         Emitted when a voice \a request is received in the joined moderated room at \a roomJid.
 
         This signal is only emitted for moderators. The moderator can approve or

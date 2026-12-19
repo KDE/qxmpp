@@ -102,8 +102,9 @@ private:
     Q_SLOT void sendMessageEncryptedAnonymous();
     Q_SLOT void sendPrivateMessage();
     Q_SLOT void moderateMessage();
-    Q_SLOT void messageRetractedReceived();
-    Q_SLOT void messageRetractedSpoofed();
+    Q_SLOT void retractionReceived();
+    Q_SLOT void moderationSpoofed();
+    Q_SLOT void moderationSpoofedInArchive();
     Q_SLOT void canModerateMessages();
     Q_SLOT void setSubject();
     Q_SLOT void changeNickname();
@@ -2003,7 +2004,7 @@ void tst_QXmppMuc::moderateMessage()
     expectVariant<QXmpp::Success>(task.result());
 }
 
-void tst_QXmppMuc::messageRetractedReceived()
+void tst_QXmppMuc::retractionReceived()
 {
     TestClient test(true);
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
@@ -2011,43 +2012,37 @@ void tst_QXmppMuc::messageRetractedReceived()
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
     joinedRoom(test, muc);
 
-    std::optional<QXmppMessageRetraction> retracted;
-    QString sender;
-    QObject::connect(muc, &QXmppMucManagerV2::messageRetracted, muc, [&](const QString &roomJid, const QXmppMessageRetraction &retraction, const QXmppMessage &message) {
-        QCOMPARE(roomJid, u"coven@chat.shakespeare.lit"_s);
-        retracted = retraction;
-        sender = message.from();
-    });
-    // The retraction must also be delivered via QXmppClient::messageReceived().
-    bool gotMessage = false;
-    QObject::connect(&test, &QXmppClient::messageReceived, muc, [&](const QXmppMessage &msg) {
-        gotMessage = msg.retraction().has_value();
+    QList<QXmppMessage> received;
+    QObject::connect(&test, &QXmppClient::messageReceived, muc, [&](const QXmppMessage &message) {
+        received << message;
     });
 
+    // a moderation of the room
     test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'>"
                        "<retract xmlns='urn:xmpp:message-retract:1' id='stanza-id-1'>"
                        "<moderated xmlns='urn:xmpp:message-moderate:1' by='coven@chat.shakespeare.lit/secondwitch'/>"
                        "<reason>Spam</reason>"
                        "</retract>"
                        "</message>"_s);
-
-    QVERIFY(retracted.has_value());
-    QCOMPARE(retracted->retractedId(), u"stanza-id-1"_s);
-    QVERIFY(retracted->moderation());
-    QCOMPARE(retracted->moderation()->moderatorJid(), u"coven@chat.shakespeare.lit/secondwitch"_s);
-    QCOMPARE(retracted->reason(), u"Spam"_s);
-    QVERIFY(gotMessage);
-
-    // the sender of retractions that are not moderated is passed for checking it
+    // a retraction of an occupant, checked by the application
     test.injectMessage(u"<message from='coven@chat.shakespeare.lit/secondwitch' type='groupchat'>"
                        u"<retract xmlns='urn:xmpp:message-retract:1' id='stanza-id-2'/>"
                        u"</message>"_s);
-    QCOMPARE(retracted->retractedId(), u"stanza-id-2"_s);
-    QVERIFY(!retracted->moderation());
-    QCOMPARE(sender, u"coven@chat.shakespeare.lit/secondwitch"_s);
+
+    QCOMPARE(received.size(), 2);
+    const auto moderation = received[0].retraction();
+    QVERIFY(moderation);
+    QCOMPARE(moderation->retractedId(), u"stanza-id-1"_s);
+    QVERIFY(moderation->moderation());
+    QCOMPARE(moderation->moderation()->moderatorJid(), u"coven@chat.shakespeare.lit/secondwitch"_s);
+    QCOMPARE(moderation->reason(), u"Spam"_s);
+    const auto retraction = received[1].retraction();
+    QVERIFY(retraction);
+    QCOMPARE(retraction->retractedId(), u"stanza-id-2"_s);
+    QVERIFY(!retraction->moderation());
 }
 
-void tst_QXmppMuc::messageRetractedSpoofed()
+void tst_QXmppMuc::moderationSpoofed()
 {
     TestClient test(true);
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
@@ -2055,26 +2050,54 @@ void tst_QXmppMuc::messageRetractedSpoofed()
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
     joinedRoom(test, muc);
 
-    bool retractedEmitted = false;
-    QObject::connect(muc, &QXmppMucManagerV2::messageRetracted, muc, [&](const QString &, const QXmppMessageRetraction &) {
-        retractedEmitted = true;
-    });
-    bool gotMessage = false;
+    bool received = false;
     QObject::connect(&test, &QXmppClient::messageReceived, muc, [&](const QXmppMessage &) {
-        gotMessage = true;
+        received = true;
     });
 
-    // A moderated retraction claiming to be from the service but actually sent by an occupant
-    // (full JID with resource) must not trigger messageRetracted().
+    // XEP-0425 §6: a moderation of an occupant is discarded
     test.injectMessage(u"<message from='coven@chat.shakespeare.lit/secondwitch' type='groupchat'>"
                        "<retract xmlns='urn:xmpp:message-retract:1' id='stanza-id-1'>"
                        "<moderated xmlns='urn:xmpp:message-moderate:1' by='coven@chat.shakespeare.lit/secondwitch'/>"
                        "</retract>"
                        "</message>"_s);
+    QVERIFY(!received);
+}
 
-    QVERIFY(!retractedEmitted);
-    // The message is still delivered as a normal groupchat message.
-    QVERIFY(gotMessage);
+void tst_QXmppMuc::moderationSpoofedInArchive()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto *mam = test.addNewExtension<QXmppMamManager>();
+    joinedRoom(test, muc);
+
+    const auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    auto task = mam->retrieve({ .to = QXmpp::Jid::fromString(roomJid).value() });
+    const auto request = test.takePacket();
+    const auto id = xmlToDom(request).attribute(u"id"_s);
+    const auto queryId = xmlToDom(request).firstChildElement().attribute(u"queryid"_s);
+    auto result = [&](const QString &resultId, const QString &from) {
+        TestClient::handleStanza(mam, xmlToDom(u"<message to='hag66@shakespeare.lit/pda' from='"_s + roomJid + u"'>"
+                                                                                                               u"<result xmlns='urn:xmpp:mam:2' queryid='"_s +
+                                               queryId + u"' id='"_s + resultId + u"'><forwarded xmlns='urn:xmpp:forward:0'>"
+                                                                                  u"<delay xmlns='urn:xmpp:delay' stamp='2010-07-10T23:08:25Z'/>"
+                                                                                  u"<message xmlns='jabber:client' from='"_s +
+                                               from + u"' type='groupchat'>"
+                                                      u"<retract xmlns='urn:xmpp:message-retract:1' id='stanza-id-1'>"
+                                                      u"<moderated xmlns='urn:xmpp:message-moderate:1'/>"
+                                                      u"</retract>"
+                                                      u"</message></forwarded></result></message>"_s));
+    };
+    result(u"1"_s, roomJid + u"/secondwitch"_s);
+    result(u"2"_s, roomJid);
+    test.inject(u"<iq type='result' id='"_s + id + u"' from='"_s + roomJid + u"'><fin xmlns='urn:xmpp:mam:2'/></iq>"_s);
+    auto page = expectVariant<QXmpp::Mam::Page>(task.takeResult());
+
+    // only the moderation of the room
+    QCOMPARE(page.messages.size(), 1);
+    QCOMPARE(page.messages.front().message().from(), roomJid);
 }
 
 void tst_QXmppMuc::canModerateMessages()
