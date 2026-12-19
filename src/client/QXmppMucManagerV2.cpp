@@ -2494,6 +2494,12 @@ QXmppTask<HookResult> QXmppMucManagerV2Private::resolveSender(Messages::Context 
             data->pendingMessages.erase(pendingItr);
             const auto error = message.error();
             promise.finish(QXmppError { error.text(), error });
+            // XEP-0045 §7.4: the room rejects messages of non-occupants with <not-acceptable/>,
+            // the own occupant may have been removed without notice, which a self-ping (XEP-0410)
+            // checks.
+            if (error.condition() == QXmppStanza::Error::NotAcceptable) {
+                runSelfPing(roomJid);
+            }
             // the error is reported to the sender
             co_return Stop;
         }

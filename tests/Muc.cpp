@@ -91,6 +91,7 @@ private:
     Q_SLOT void sendMessageError();
     Q_SLOT void sendMessageErrorWithoutPayload();
     Q_SLOT void sendMessageErrorFromOccupant();
+    Q_SLOT void sendMessageNotAcceptable();
     Q_SLOT void sendMessageForgedReflection();
     Q_SLOT void sendMessageConsumedReflection();
     Q_SLOT void sendMessageArchiveId();
@@ -2219,6 +2220,36 @@ void tst_QXmppMuc::sendMessageErrorFromOccupant()
                        "</message>"_s);
     QVERIFY(!task.isFinished());
     test.expectNoPacket();
+}
+
+void tst_QXmppMuc::sendMessageNotAcceptable()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinedRoom(test, muc);
+
+    QXmppMessage message;
+    message.setBody(u"Hello!"_s);
+    auto task = sendToRoom(test, room, std::move(message));
+    const auto originId = sentOriginId(test);
+
+    // not an occupant anymore (XEP-0045 §7.4), e.g. after a restart of the service
+    test.injectMessage(u"<message id='"_s + originId +
+                       u"' from='coven@chat.shakespeare.lit' type='error'>"
+                       "<error type='modify'><not-acceptable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
+                       "</message>"_s);
+    expectFutureVariant<QXmppError>(task);
+
+    // checked by a self-ping, the room is rejoined if it fails
+    const auto pingId = test.expectPacketRandomOrder(u"<iq to='coven@chat.shakespeare.lit/thirdwitch' type='get'><ping xmlns='urn:xmpp:ping'/></iq>"_s);
+    test.inject(u"<iq id='"_s + pingId +
+                u"' type='error' from='coven@chat.shakespeare.lit/thirdwitch'>"
+                "<error type='cancel'><not-acceptable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
+                "</iq>"_s);
+    QVERIFY(!room.joined().value());
+    test.expectPacketRandomOrder(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 }
 
 void tst_QXmppMuc::sendMessageErrorWithoutPayload()
