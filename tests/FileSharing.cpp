@@ -1934,6 +1934,7 @@ private:
     Q_SLOT void downloadVerifyHash();
     Q_SLOT void downloadRestoreFile();
     Q_SLOT void downloadSizeExceeded();
+    Q_SLOT void downloadTruncated();
     Q_SLOT void downloadCbcWithoutHash();
     Q_SLOT void download();
     Q_SLOT void downloadFileName_data();
@@ -3177,6 +3178,18 @@ void tst_QXmppFileSharingManager::downloadSizeExceeded()
     httpProvider->finishDownload(0, QXmppError { u"Write error"_s, {} });
     const auto error = std::get<QXmppError>(download->result());
     QCOMPARE(error.description, u"The file is larger than its specified size."_s);
+    QCOMPARE(error.value<TransferError>()->type, TransferError::Type::IntegrityError);
+}
+
+// Unencrypted files smaller than specified are not accepted, also without a hash.
+void tst_QXmppFileSharingManager::downloadTruncated()
+{
+    auto output = std::make_unique<QBuffer>();
+    QVERIFY(output->open(QIODevice::WriteOnly));
+    auto download = manager->downloadFile(downloadableFile(u"a.txt"_s), std::move(output));
+    httpProvider->finishDownload(0, Success(), "dat"_ba);
+    const auto error = std::get<QXmppError>(download->result());
+    QCOMPARE(error.description, u"The file is smaller than its specified size."_s);
     QCOMPARE(error.value<TransferError>()->type, TransferError::Type::IntegrityError);
 }
 

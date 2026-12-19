@@ -2755,8 +2755,8 @@ std::shared_ptr<QXmppFileUpload> QXmpp::Private::FileSharingManagerImpl::startUp
 
     The strong hash of the file is verified while downloading (QXmppFileDownload::HashVerified).
     Files encrypted with QXmpp::Aes256CbcPkcs7 are only downloaded with such a hash, since the
-    encryption does not authenticate the data. Unencrypted files larger than the size in the
-    metadata are not downloaded completely.
+    encryption does not authenticate the data. Downloads of unencrypted files fail if the size of
+    the file differs from the one in the metadata.
 
     Returns an object that allows to track the progress of the download.
 */
@@ -2853,6 +2853,10 @@ std::shared_ptr<QXmppFileDownload> QXmpp::Private::FileSharingManagerImpl::start
         }
         if (auto *error = std::get_if<QXmppError>(&result)) {
             finish(std::move(*error));
+            return;
+        }
+        if (verification->remaining && *verification->remaining > 0) {
+            finish(transferError(u"The file is smaller than its specified size."_s, FileSharing::TransferError::Type::IntegrityError));
             return;
         }
         if (!verification->digest) {
