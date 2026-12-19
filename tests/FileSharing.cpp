@@ -1970,6 +1970,8 @@ private:
     Q_SLOT void downloadDanglingSymlink();
     Q_SLOT void downloadRemovesStalePartialFiles();
     Q_SLOT void fetchSize();
+    Q_SLOT void downloadQueue();
+    Q_SLOT void downloadQueueManagerDestroyed();
     Q_SLOT void downloadMarked();
     Q_SLOT void downloadSources();
     Q_SLOT void downloadCancel();
@@ -3432,6 +3434,71 @@ void tst_QXmppFileSharingManager::fetchSize()
     task = manager->fetchSize(notFound);
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::ConnectionFailed);
+}
+
+// At most three files are downloaded at the same time, the others wait in their order.
+void tst_QXmppFileSharingManager::downloadQueue()
+{
+    QTemporaryDir parent;
+    const auto directory = parent.filePath(u"downloads"_s);
+    std::vector<Download> downloads;
+    for (int i = 0; i < 3; i++) {
+        downloads.push_back(manager->downloadFile(downloadableFile(u"a.txt"_s), directory));
+    }
+    QCOMPARE(httpProvider->downloads.size(), 3);
+    QCOMPARE(allFiles(directory).size(), 3);
+
+    // nothing is created before the download starts
+    const auto otherDirectory = parent.filePath(u"other"_s);
+    downloads.push_back(manager->downloadFile(downloadableFile(u"a.txt"_s), otherDirectory));
+    downloads.push_back(manager->downloadFile(downloadableFile(u"b.txt"_s), directory));
+    QCOMPARE(httpProvider->downloads.size(), 3);
+    QCOMPARE(downloads.at(3).state().value(), Download::State::Downloading);
+    QCOMPARE(downloads.at(3).bytesTransferred().value(), 0);
+    QVERIFY(!QFileInfo::exists(otherDirectory));
+    QCOMPARE(allFiles(directory).size(), 3);
+
+    // cancelling a waiting download
+    QVERIFY(downloads.at(3).cancel());
+    QCOMPARE(downloads.at(3).state().value(), Download::State::Cancelled);
+    QVERIFY(downloads.at(3).result().isFinished());
+
+    // the next waiting one starts once a download has finished
+    httpProvider->finishDownload(0, Success(), "data"_ba);
+    QTRY_COMPARE(httpProvider->downloads.size(), 4);
+    QCOMPARE(downloads.at(0).state().value(), Download::State::Finished);
+    QVERIFY(!QFileInfo::exists(otherDirectory));
+    httpProvider->finishDownload(3, Success(), "data"_ba);
+    QTRY_COMPARE(downloads.at(4).state().value(), Download::State::Finished);
+    auto task = downloads.at(4).result();
+    QCOMPARE(expectFutureVariant<Downloaded>(task).filePath, QDir(directory).filePath(u"b.txt"_s));
+
+    // failed downloads leave nothing behind
+    httpProvider->finishDownload(1, QXmppError { u"Download failed"_s, {} });
+    QTRY_VERIFY(downloads.at(1).result().isFinished());
+    httpProvider->finishDownload(2, Success(), "data"_ba);
+    QTRY_COMPARE(downloads.at(2).state().value(), Download::State::Finished);
+    QCOMPARE(httpProvider->downloads.size(), 4);
+    QCOMPARE(allFiles(directory), (QStringList { u"a (1).txt"_s, u"a.txt"_s, u"b.txt"_s }));
+}
+
+// Waiting and running downloads are cancelled when the manager is destroyed.
+void tst_QXmppFileSharingManager::downloadQueueManagerDestroyed()
+{
+    QTemporaryDir directory;
+    std::vector<Download> downloads;
+    for (int i = 0; i < 5; i++) {
+        downloads.push_back(manager->downloadFile(downloadableFile(u"a.txt"_s), directory.path()));
+    }
+    QCOMPARE(allFiles(directory.path()).size(), 3);
+
+    client.reset();
+    manager = nullptr;
+    for (const auto &download : downloads) {
+        QCOMPARE(download.state().value(), Download::State::Cancelled);
+        QVERIFY(download.result().isFinished());
+    }
+    QVERIFY(allFiles(directory.path()).isEmpty());
 }
 
 // Downloaded files are marked as coming from the internet, also while they are incomplete.

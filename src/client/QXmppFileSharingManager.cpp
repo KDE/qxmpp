@@ -1037,9 +1037,25 @@ struct FileSharing::Download::Data {
     // used until the file is complete
     QString partialFilePath;
     std::function<void()> cancelTransfer;
+    // held while downloading, not while waiting for other downloads
+    std::shared_ptr<JobQueue::Slot> slot;
     bool cancelled = false;
 
     ~Data() { removePartialFile(); }
+
+    bool cancel()
+    {
+        if (result.get() || cancelled) {
+            return false;
+        }
+        cancelled = true;
+        // The partial file is removed afterwards, it must have been closed, e.g. on Windows.
+        if (auto transfer = std::exchange(cancelTransfer, {})) {
+            transfer();
+        }
+        finish(Cancelled());
+        return true;
+    }
 
     void removePartialFile()
     {
@@ -1055,6 +1071,10 @@ struct FileSharing::Download::Data {
         }
         if (!std::holds_alternative<Downloaded>(value)) {
             removePartialFile();
+        }
+        // the next download starts once the file has been closed and removed
+        if (auto downloadSlot = std::exchange(slot, {})) {
+            downloadSlot->release();
         }
         state = std::visit(
             overloaded {
@@ -1093,23 +1113,16 @@ QBindable<quint64> FileSharing::Download::bytesTotal() const
 }
 
 /*!
-    Cancels the download. Nothing is left in the directory.
+    Cancels the download, also if it is still waiting for other downloads. Nothing is left in the
+    directory.
 
     Returns \c false if the download has already finished.
 */
 bool FileSharing::Download::cancel()
 {
+    // the handlers of the result may drop the last other reference
     auto data = d;
-    if (data->result.get() || data->cancelled) {
-        return false;
-    }
-    data->cancelled = true;
-    // The partial file is removed afterwards, it must have been closed, e.g. on Windows.
-    if (auto cancelTransfer = std::exchange(data->cancelTransfer, {})) {
-        cancelTransfer();
-    }
-    data->finish(Cancelled());
-    return true;
+    return data->cancel();
 }
 
 /*! Returns the result of the download. */
@@ -2072,6 +2085,12 @@ public:
     std::shared_ptr<JobQueue> uploadQueue;
     // Generating the metadata, e.g. decoding videos for thumbnails, takes much memory and time.
     std::shared_ptr<JobQueue> metadataQueue;
+    // Each download has an open file, e.g. a message with hundreds of files must not use up the
+    // file descriptors.
+    std::shared_ptr<JobQueue> downloadQueue;
+    // waiting and running downloads with a function cancelling them, called when the manager is
+    // destroyed
+    std::vector<std::pair<std::weak_ptr<void>, std::function<void()>>> downloads;
     std::unordered_map<std::type_index, std::shared_ptr<QXmppFileSharingProvider>> providers;
 };
 
@@ -2317,8 +2336,8 @@ struct QXmpp::Private::FileSharingManagerImpl {
 
     Handlers of the hook QXmpp::FileSharing::GenerateMetadata add e.g. thumbnails to the files.
 
-    At most three files are uploaded and the metadata of at most two files is generated at the same
-    time, the other files wait. A file that is changed while uploading it fails with
+    At most three files are uploaded, three downloaded and the metadata of at most two files is
+    generated at the same time, the other files wait. A file that is changed while uploading it fails with
     QXmpp::FileSharing::TransferError::Type::FileError, since it would not match its size and
     hashes.
 
@@ -2357,6 +2376,7 @@ QXmppFileSharingManager::QXmppFileSharingManager()
 {
     d->uploadQueue = std::make_shared<JobQueue>(this, 3);
     d->metadataQueue = std::make_shared<JobQueue>(this, 2);
+    d->downloadQueue = std::make_shared<JobQueue>(this, 3);
 }
 
 QXmppFileSharingManager::~QXmppFileSharingManager()
@@ -2365,6 +2385,12 @@ QXmppFileSharingManager::~QXmppFileSharingManager()
     for (const auto &sending : std::exchange(d->sendings, {})) {
         if (auto events = sending.lock()) {
             auto promise = std::exchange(events->promise, {});
+        }
+    }
+    // nothing would report their results anymore
+    for (const auto &[data, cancel] : std::exchange(d->downloads, {})) {
+        if (!data.expired()) {
+            cancel();
         }
     }
 }
@@ -2811,6 +2837,11 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
 
     If the file has several sources, the next one is used if downloading fails.
 
+    At most three files are downloaded at the same time, the others wait in the order they have
+    been passed and report QXmpp::FileSharing::Download::State::Downloading without progress
+    meanwhile. The directory is created and the file opened only once the download starts.
+    Downloads that are waiting or running when the manager is destroyed are cancelled.
+
     While downloading, the data is written into a hidden file ending with \c .part in
     \a directory. It is removed if the download fails or is cancelled. Such files left e.g. after
     a crash are removed by later downloads into \a directory once they have not been changed for
@@ -2832,13 +2863,6 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
     data.directory = QDir(directory);
     data.fileName = createFileName(fileShare.metadata());
 
-    if (!data.directory.mkpath(u"."_s)) {
-        data.finish(transferError(u"The directory for the file could not be created"_s, FileSharing::TransferError::Type::FileError));
-        return download;
-    }
-    removeStalePartialFiles(data.directory);
-    data.partialFilePath = data.directory.absoluteFilePath(createPartialFileName());
-
     QList<std::any> sources;
     fileShare.visitSources([&](const std::any &source) {
         if (providerForSource(source)) {
@@ -2846,7 +2870,33 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
         }
         return false;
     });
-    QXmpp::Private::FileSharingManagerImpl::downloadNextSource(this, download.d, fileShare, std::move(sources), transferError(u"The file has no source that can be downloaded"_s, FileSharing::TransferError::Type::NoSupportedSource));
+    if (sources.isEmpty()) {
+        data.finish(transferError(u"The file has no source that can be downloaded"_s, FileSharing::TransferError::Type::NoSupportedSource));
+        return download;
+    }
+
+    std::erase_if(d->downloads, [](const auto &download) { return download.first.expired(); });
+    d->downloads.emplace_back(download.d, [weakData = std::weak_ptr(download.d)] {
+        if (auto data = weakData.lock()) {
+            data->cancel();
+        }
+    });
+
+    // Nothing is created in the directory before the download starts.
+    d->downloadQueue->add([manager = this, data = download.d, fileShare, sources = std::move(sources)](std::shared_ptr<JobQueue::Slot> slot) mutable {
+        // cancelled while waiting
+        if (data->result.get()) {
+            return;
+        }
+        data->slot = std::move(slot);
+        if (!data->directory.mkpath(u"."_s)) {
+            data->finish(transferError(u"The directory for the file could not be created"_s, FileSharing::TransferError::Type::FileError));
+            return;
+        }
+        removeStalePartialFiles(data->directory);
+        data->partialFilePath = data->directory.absoluteFilePath(createPartialFileName());
+        QXmpp::Private::FileSharingManagerImpl::downloadNextSource(manager, std::move(data), std::move(fileShare), std::move(sources), std::nullopt);
+    });
     return download;
 }
 
