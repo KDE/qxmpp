@@ -1434,6 +1434,7 @@ private:
     Q_SLOT void downloadContinued();
     Q_SLOT void downloadContinuedWithoutRanges();
     Q_SLOT void downloadContinuedFileChanged();
+    Q_SLOT void downloadContinuedWeakEtag();
     Q_SLOT void downloadRetryLimit();
     Q_SLOT void downloadCancelledWhileWaiting();
     Q_SLOT void downloadCancelledWhileWaitingLastReference();
@@ -1631,6 +1632,30 @@ void tst_QXmppHttpFileSharingProvider::downloadContinuedFileChanged()
     QVERIFY(std::holds_alternative<QXmppError>(result));
     QVERIFY(std::get<QXmppError>(result).description.contains(u"changed"));
     QCOMPARE(data, server.data.first(1000));
+}
+
+// Weak entity tags must not be sent in If-Range, a change is detected by the response.
+void tst_QXmppHttpFileSharingProvider::downloadContinuedWeakEtag()
+{
+    TestHttpServer server;
+    server.data = testData();
+    server.etag = "W/\"v1\"";
+    server.dropAfter = { 1000 };
+    auto [result, data] = download(server);
+    QVERIFY(std::holds_alternative<Success>(result));
+    QCOMPARE(data, server.data);
+    QCOMPARE(server.requests.size(), 2);
+    QVERIFY(server.requests.at(1).contains("Range: bytes=1000-"));
+    QVERIFY(!server.requests.at(1).contains("If-Range"));
+
+    TestHttpServer changedServer;
+    changedServer.data = testData();
+    changedServer.etag = "W/\"v1\"";
+    changedServer.changedEtag = "W/\"v2\"";
+    changedServer.dropAfter = { 1000 };
+    std::tie(result, data) = download(changedServer);
+    QVERIFY(std::holds_alternative<QXmppError>(result));
+    QVERIFY(std::get<QXmppError>(result).description.contains(u"changed"));
 }
 
 void tst_QXmppHttpFileSharingProvider::downloadRetryLimit()

@@ -132,7 +132,10 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
         setHttpTransferTimeout(*netManager, request, HttpDownloadTimeout);
         if (written > 0) {
             request.setRawHeader("Range", "bytes=" + QByteArray::number(written) + '-');
-            if (!validator.isEmpty()) {
+            // RFC 9110, section 13.1.5: only strong entity tags are allowed. Dates would need
+            // to be checked to be strong. Without If-Range, a changed file is detected by the
+            // validator of the response.
+            if (validator.startsWith('"')) {
                 request.setRawHeader("If-Range", validator);
             }
         }
