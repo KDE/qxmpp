@@ -90,6 +90,7 @@ private:
     Q_SLOT void sendMessage();
     Q_SLOT void sendMessageError();
     Q_SLOT void sendMessageErrorWithoutPayload();
+    Q_SLOT void sendMessageErrorFromOccupant();
     Q_SLOT void sendMessageForgedReflection();
     Q_SLOT void sendMessageConsumedReflection();
     Q_SLOT void sendMessageArchiveId();
@@ -1147,7 +1148,7 @@ void tst_QXmppMuc::joinRoomUnrelatedPresenceError()
 
     auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
-    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    auto joinId = expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
     // e.g. the room bounces a pending subscription request resent by the server
     QXmppPresence errorPresence;
@@ -1160,6 +1161,11 @@ void tst_QXmppMuc::joinRoomUnrelatedPresenceError()
     test.injectPresence(errorPresence);
     errorPresence.setId(u"other"_s);
     test.injectPresence(errorPresence);
+    // only the occupant JID the presence was sent to replies, not e.g. another occupant
+    auto occupantError = errorPresence;
+    occupantError.setFrom(u"coven@chat.shakespeare.lit/firstwitch"_s);
+    occupantError.setId(joinId);
+    test.injectPresence(occupantError);
     QVERIFY(!task.isFinished());
 
     QXmppPresence selfPresence;
@@ -1182,10 +1188,14 @@ void tst_QXmppMuc::joinRoomUnrelatedPresenceError()
 
     // nor do they fail a nickname change or leaving
     auto nickTask = room.setNickname(u"oldhag"_s);
-    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/oldhag'/>"_s);
+    auto nickId = expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/oldhag'/>"_s);
     auto leaveTask = room.leave();
-    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
+    auto leaveId = expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
     test.injectPresence(errorPresence);
+    occupantError.setId(nickId);
+    test.injectPresence(occupantError);
+    occupantError.setId(leaveId);
+    test.injectPresence(occupantError);
     QVERIFY(!nickTask.isFinished());
     QVERIFY(!leaveTask.isFinished());
 }
@@ -2184,6 +2194,31 @@ void tst_QXmppMuc::sendMessageError()
     QVERIFY(sendTask.isFinished());
     auto error = expectVariant<QXmppError>(sendTask.result());
     QVERIFY(!error.description.isEmpty());
+}
+
+void tst_QXmppMuc::sendMessageErrorFromOccupant()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinedRoom(test, muc);
+
+    QXmppMessage message;
+    message.setBody(u"Hello!"_s);
+    auto task = sendToRoom(test, room, std::move(message));
+    const auto originId = sentOriginId(test);
+
+    // the room replies to the message, not an occupant
+    test.injectMessage(u"<message id='"_s + originId +
+                       u"' from='coven@chat.shakespeare.lit/firstwitch' type='error'>"
+                       "<origin-id xmlns='urn:xmpp:sid:0' id='"_s +
+                       originId +
+                       u"'/>"
+                       "<error type='cancel'><not-allowed xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
+                       "</message>"_s);
+    QVERIFY(!task.isFinished());
+    test.expectNoPacket();
 }
 
 void tst_QXmppMuc::sendMessageErrorWithoutPayload()
