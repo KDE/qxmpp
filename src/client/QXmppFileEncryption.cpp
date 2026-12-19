@@ -10,6 +10,8 @@
 #include <algorithm>
 
 #include <QByteArray>
+#include <QFileDevice>
+#include <QFileInfo>
 
 #undef max
 #undef min
@@ -86,6 +88,16 @@ QByteArray generateInitializationVector(QXmpp::Cipher config)
     Q_UNREACHABLE();
 }
 
+// The size and modification time of a file, to detect changes.
+static std::optional<std::pair<qint64, QDateTime>> fileState(const QIODevice &device)
+{
+    if (const auto *file = qobject_cast<const QFileDevice *>(&device); file && !file->fileName().isEmpty()) {
+        const QFileInfo info(file->fileName());
+        return std::pair { info.size(), info.lastModified() };
+    }
+    return {};
+}
+
 EncryptionDevice::EncryptionDevice(std::unique_ptr<QIODevice> input,
                                    Cipher config,
                                    const QByteArray &key,
@@ -106,6 +118,7 @@ EncryptionDevice::EncryptionDevice(std::unique_ptr<QIODevice> input,
     Q_ASSERT(m_outputBuffer.empty());
 
     setOpenMode(m_input->openMode() & QIODevice::ReadOnly);
+    m_fileState = fileState(*m_input);
 
     Q_ASSERT(m_cipher->validKeyLength(int(key.length())));
 }
@@ -211,6 +224,12 @@ bool EncryptionDevice::seek(qint64 pos)
     // e.g. QNetworkAccessManager sends a request again from the start if the connection has been
     // closed before the response
     if (pos == 0) {
+        // Encrypting other data with the same key and IV would reveal the data (and for AES-GCM the
+        // key used for the tag) to anyone getting both.
+        if (m_fileState && fileState(*m_input) != m_fileState) {
+            setErrorString(u"The file has been changed while uploading it"_s);
+            return false;
+        }
         if (!m_input->seek(0)) {
             setErrorString(m_input->errorString());
             return false;

@@ -1222,6 +1222,7 @@ private:
     Q_SLOT void deviceEncrypt();
     Q_SLOT void deviceDecrypt_data();
     Q_SLOT void deviceDecrypt();
+    Q_SLOT void deviceEncryptChangedFile();
     Q_SLOT void paddingSize();
     Q_SLOT void deviceEncryptReadAfterEnd();
     Q_SLOT void deviceDecryptFinishTwice();
@@ -1326,6 +1327,29 @@ void tst_QXmppFileEncryption::deviceDecrypt_data()
     QTest::newRow("aes256-cbc-pkcs7")
         << int(Aes256CbcPkcs7)
         << QByteArray("12345678901234567890123456789012");
+}
+
+// A changed file must not be encrypted again with the same key and IV.
+void tst_QXmppFileEncryption::deviceEncryptChangedFile()
+{
+    QTemporaryFile file;
+    QVERIFY(file.open());
+    file.write("data");
+    file.close();
+
+    auto input = std::make_unique<QFile>(file.fileName());
+    QVERIFY(input->open(QIODevice::ReadOnly));
+    EncryptionDevice device(std::move(input), Aes256GcmNoPad, QByteArray(32, 'k'), QByteArray(12, 'i'));
+    const auto encrypted = device.readAll();
+    QVERIFY(device.seek(0));
+    QCOMPARE(device.readAll(), encrypted);
+
+    QVERIFY(file.open());
+    file.write("other");
+    QVERIFY(file.setFileTime(QDateTime::currentDateTime().addSecs(10), QFileDevice::FileModificationTime));
+    file.close();
+    QVERIFY(!device.seek(0));
+    QVERIFY(device.errorString().contains(u"changed"));
 }
 
 void tst_QXmppFileEncryption::deviceDecrypt()

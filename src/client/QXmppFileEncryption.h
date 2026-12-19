@@ -8,7 +8,9 @@
 #include "QXmppGlobal.h"
 
 #include <memory>
+#include <optional>
 
+#include <QDateTime>
 #include <QIODevice>
 
 namespace QXmpp::Private::Crypto {
@@ -46,13 +48,16 @@ public:
     qint64 readData(char *data, qint64 maxlen) override;
     qint64 writeData(const char *data, qint64 len) override;
     bool atEnd() const override;
-    // Only seeking to the start is supported, which starts the encryption again.
+    // Only seeking to the start is supported, which starts the encryption again. That fails if the
+    // input is a file that has been changed, since the same key and IV must not encrypt other data.
     bool seek(qint64 pos) override;
 
 private:
     Cipher m_cipherConfig;
     QByteArray m_key;
     QByteArray m_iv;
+    // size and modification time of an input file
+    std::optional<std::pair<qint64, QDateTime>> m_fileState;
     bool m_finalized = false;
     std::vector<char> m_outputBuffer;
     std::unique_ptr<QIODevice> m_input;
