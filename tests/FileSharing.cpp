@@ -1965,6 +1965,7 @@ private:
     Q_SLOT void downloadFileName_data();
     Q_SLOT void downloadFileName();
     Q_SLOT void downloadDanglingSymlink();
+    Q_SLOT void downloadRemovesStalePartialFiles();
     Q_SLOT void downloadMarked();
     Q_SLOT void downloadSources();
     Q_SLOT void downloadCancel();
@@ -3361,6 +3362,33 @@ void tst_QXmppFileSharingManager::downloadDanglingSymlink()
     QCOMPARE(expectFutureVariant<Downloaded>(task).filePath, directory.filePath(u"a (1).txt"_s));
     QVERIFY(!QFileInfo::exists(target));
 #endif
+}
+
+// Incomplete downloads left e.g. after a crash are removed after seven days.
+void tst_QXmppFileSharingManager::downloadRemovesStalePartialFiles()
+{
+    QTemporaryDir directory;
+    auto createFile = [&](const QString &name, int ageInDays) {
+        QFile file(directory.filePath(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("partial");
+        // writing changes the time
+        file.flush();
+        QVERIFY(file.setFileTime(QDateTime::currentDateTime().addDays(-ageInDays), QFileDevice::FileModificationTime));
+    };
+    createFile(u".abcdefghij012345.part"_s, 8);
+    createFile(u".ABCDEFGHIJ012345.part"_s, 6);
+    createFile(u".other.part"_s, 8);
+    createFile(u"abcdefghij012345.part"_s, 8);
+
+    auto task = manager->downloadFile(downloadableFile(u"a.txt"_s), directory.path()).result();
+    httpProvider->finishDownload(0, Success(), "data"_ba);
+    QTRY_VERIFY(task.isFinished());
+    expectFutureVariant<Downloaded>(task);
+
+    auto files = QDir(directory.path()).entryList(QDir::Files | QDir::Hidden);
+    files.sort();
+    QCOMPARE(files, (QStringList { u".ABCDEFGHIJ012345.part"_s, u".other.part"_s, u"a.txt"_s, u"abcdefghij012345.part"_s }));
 }
 
 // Downloaded files are marked as coming from the internet, also while they are incomplete.

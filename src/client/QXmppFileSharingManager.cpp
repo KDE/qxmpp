@@ -1472,6 +1472,28 @@ static void markAsDownloaded(const QString &filePath)
 }
 
 // Moves a file to a name not used yet in the directory. Returns the path.
+// Incomplete downloads left e.g. after a crash are removed after this time without changes.
+constexpr auto PartialFileLifetime = std::chrono::days(7);
+constexpr int PartialFileNameLength = 16;
+
+static QString createPartialFileName()
+{
+    return u'.' + generateSecureRandomName(PartialFileNameLength) + u".part"_s;
+}
+
+// Removes incomplete downloads in directory that have not been changed for PartialFileLifetime.
+static void removeStalePartialFiles(const QDir &directory)
+{
+    static const QRegularExpression partialFileName(u"^\\.[0-9a-zA-Z]{%1}\\.part$"_s.arg(PartialFileNameLength));
+    const auto expiry = QDateTime::currentDateTimeUtc().addSecs(-std::chrono::duration_cast<std::chrono::seconds>(PartialFileLifetime).count());
+    const auto files = directory.entryInfoList({ u".*.part"_s }, QDir::Files | QDir::Hidden | QDir::NoSymLinks);
+    for (const auto &file : files) {
+        if (partialFileName.match(file.fileName()).hasMatch() && file.lastModified() < expiry) {
+            QFile::remove(file.absoluteFilePath());
+        }
+    }
+}
+
 static std::optional<QString> moveToUniqueName(const QString &filePath, const QDir &directory, const QString &fileName)
 {
     const auto suffix = QFileInfo(fileName).suffix();
@@ -2784,6 +2806,11 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
 
     If the file has several sources, the next one is used if downloading fails.
 
+    While downloading, the data is written into a hidden file ending with \c .part in
+    \a directory. It is removed if the download fails or is cancelled. Such files left e.g. after
+    a crash are removed by later downloads into \a directory once they have not been changed for
+    seven days.
+
     \code
     auto download = manager->downloadFile(message.sharedFiles().constFirst(), directory);
     m_progressNotifier = download.bytesTransferred().addNotifier([] { ... });
@@ -2804,7 +2831,8 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
         data.finish(transferError(u"The directory for the file could not be created"_s, FileSharing::TransferError::Type::FileError));
         return download;
     }
-    data.partialFilePath = data.directory.absoluteFilePath(u'.' + generateSecureRandomName(16) + u".part"_s);
+    removeStalePartialFiles(data.directory);
+    data.partialFilePath = data.directory.absoluteFilePath(createPartialFileName());
 
     QList<std::any> sources;
     fileShare.visitSources([&](const std::any &source) {
