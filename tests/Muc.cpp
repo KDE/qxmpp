@@ -136,6 +136,10 @@ private:
     Q_SLOT void disconnectFromServer();
     Q_SLOT void rejoinAfterConnectionLoss();
     Q_SLOT void rejoinFails();
+    Q_SLOT void sendMessageWhileRejoining();
+    Q_SLOT void sendMessageWhileRejoiningFails();
+    Q_SLOT void sendMessageEncryptedWhileRejoining();
+    Q_SLOT void sendMessageWhileCreating();
     Q_SLOT void rejoinLeaveWhileDisconnected();
 
     // Role and affiliation management
@@ -3498,6 +3502,130 @@ void tst_QXmppMuc::rejoinFails()
     expectFutureVariant<QXmppError>(joinTask);
     QVERIFY(!room.joined().value());
     QVERIFY(!muc->d->testHasRoom(roomJid));
+}
+
+// Reconnects with a new stream, returns the IDs of the rejoin presence and the disco#info request.
+static std::pair<QString, QString> reconnectForRejoin(TestClient &test)
+{
+    test.setStreamManagementState(QXmppClient::NoStreamManagement);
+    test.simulateDisconnected();
+    test.setStreamManagementState(QXmppClient::NewStream);
+    test.simulateConnected();
+    auto presenceId = test.expectPacketRandomOrder(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    auto infoId = test.expectPacketRandomOrder(u"<iq to='coven@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
+    test.ignore();
+    return { presenceId, infoId };
+}
+
+static void finishRejoin(TestClient &test, const QString &infoId, const QString &features = {})
+{
+    test.injectPresence(occupantPresence(u"thirdwitch"_s, u"hag66@shakespeare.lit/pda"_s, u"moderator"_s, true));
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>"_s);
+    test.inject(u"<iq id='"_s + infoId + u"' from='coven@chat.shakespeare.lit' type='result'>"
+                                         "<query xmlns='http://jabber.org/protocol/disco#info'>"
+                                         "<identity category='conference' type='text'/>"
+                                         "<feature var='http://jabber.org/protocol/muc'/>"_s +
+                features + u"</query></iq>"_s);
+}
+
+void tst_QXmppMuc::sendMessageWhileRejoining()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    connectWithoutServices(test);
+    auto room = joinedRoom(test, muc);
+
+    const auto [presenceId, infoId] = reconnectForRejoin(test);
+    QVERIFY(room.joining().value());
+
+    // sent after the join presence, the room processes it after the join
+    QXmppMessage message;
+    message.setBody(u"Hello!"_s);
+    auto task = sendToRoom(test, room, std::move(message));
+    const auto originId = sentOriginId(test);
+    QVERIFY(!originId.isEmpty());
+
+    finishRejoin(test, infoId);
+    QVERIFY(room.joined().value());
+    QVERIFY(!task.isFinished());
+
+    test.injectMessage(reflection(u"thirdwitch"_s, originId));
+    QCOMPARE(expectFutureVariant<QXmpp::Messages::Sent>(task).deliveryState(), QXmpp::Messages::DeliveryState::Confirmed);
+}
+
+void tst_QXmppMuc::sendMessageWhileRejoiningFails()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    connectWithoutServices(test);
+    auto room = joinedRoom(test, muc);
+
+    const auto [presenceId, infoId] = reconnectForRejoin(test);
+    QXmppMessage message;
+    message.setBody(u"Hello!"_s);
+    auto task = sendToRoom(test, room, std::move(message));
+    sentOriginId(test);
+
+    // banned meanwhile, the room also rejects the message
+    QXmppPresence error;
+    parsePacket(error,
+                "<presence from='coven@chat.shakespeare.lit/thirdwitch' type='error'>"
+                "<error type='auth'><forbidden xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
+                "</presence>");
+    error.setId(presenceId);
+    test.injectPresence(error);
+    expectFutureVariant<QXmppError>(task);
+}
+
+void tst_QXmppMuc::sendMessageEncryptedWhileRejoining()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto *e2ee = test.addNewExtension<MucTestE2eeManager>();
+    connectWithoutServices(test);
+    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"muc_nonanonymous"_s });
+
+    QObject owner;
+    test.hooks(&owner).add<QXmpp::Messages::SelectEncryption>([](QXmpp::Messages::EncryptionSelection &selection) {
+        selection.setEncryption(MucTestE2eeManager::Encryption);
+    });
+
+    const auto [presenceId, infoId] = reconnectForRejoin(test);
+    QXmppMessage message;
+    message.setBody(u"Hello!"_s);
+    auto task = sendToRoom(test, room, std::move(message));
+    // the occupants are known after the join
+    test.expectNoPacket();
+
+    test.injectPresence(occupantPresence(u"firstwitch"_s, u"crone1@shakespeare.lit/desktop"_s));
+    finishRejoin(test, infoId, u"<feature var='muc_nonanonymous'/>"_s);
+    answerAffiliationLists(test, {}, u"admin"_s);
+    QCOMPARE(e2ee->recipientJids, (QList<QXmpp::Jid> { u"crone1@shakespeare.lit"_jid }));
+
+    test.injectMessage(reflection(u"thirdwitch"_s, sentOriginId(test)));
+    expectFutureVariant<QXmpp::Messages::Sent>(task);
+}
+
+void tst_QXmppMuc::sendMessageWhileCreating()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = createdRoom(test, muc);
+
+    // the room is locked until it has been configured (XEP-0045 §17.2)
+    QXmppMessage message;
+    message.setBody(u"Hello!"_s);
+    auto task = sendToRoom(test, room, std::move(message));
+    QCOMPARE(expectFutureVariant<QXmppError>(task).value<QXmpp::SendError>(), QXmpp::SendError::Cancelled);
+    test.expectNoPacket();
 }
 
 void tst_QXmppMuc::rejoinLeaveWhileDisconnected()

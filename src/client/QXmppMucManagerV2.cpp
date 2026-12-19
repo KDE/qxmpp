@@ -228,6 +228,8 @@ struct MucRoomData {
     std::optional<MucRejoinState> rejoin;
     // messages waiting in resolveSender() for the disco#info result while joining
     std::vector<QXmppPromise<void>> roomInfoWaiters;
+    // encrypted messages waiting in resolveRecipients() for the end of the join
+    std::vector<QXmppPromise<void>> joinWaiters;
     bool supportsVCard = false;
     bool watchingAvatar = false;
     bool fetchingAvatar = false;
@@ -426,16 +428,19 @@ struct MucSessionRequests {
     std::vector<QXmppPromise<Result<Messages::Confirmation>>> messagePromises;
     std::vector<QXmppPromise<Result<QXmppMucRoomConfig>>> configWaiters;
     std::vector<QXmppPromise<void>> roomInfoWaiters;
+    std::vector<QXmppPromise<void>> joinWaiters;
 
     // With \a endRejoin, a running rejoin is aborted and the joinRoom() calls waiting for it
     // are finished, too.
     explicit MucSessionRequests(MucRoomData &data, bool endRejoin = false)
         : joinPromises(endRejoin ? data.abortRejoin() : decltype(joinPromises) {}),
           configWaiters(std::move(data.roomConfigWaiters)),
-          roomInfoWaiters(std::move(data.roomInfoWaiters))
+          roomInfoWaiters(std::move(data.roomInfoWaiters)),
+          joinWaiters(std::move(data.joinWaiters))
     {
         data.roomConfigWaiters.clear();
         data.roomInfoWaiters.clear();
+        data.joinWaiters.clear();
         for (auto *promise : { &data.joinPromise, &data.createPromise }) {
             if (auto taken = std::exchange(*promise, {})) {
                 joinPromises.push_back(std::move(*taken));
@@ -477,6 +482,9 @@ struct MucSessionRequests {
         }
         // the messages continue without the room
         for (auto &p : roomInfoWaiters) {
+            p.finish();
+        }
+        for (auto &p : joinWaiters) {
             p.finish();
         }
     }
@@ -587,6 +595,12 @@ static QDateTime sentTime(const QXmppMessage &message)
     when the room has reflected the message (QXmpp::Messages::DeliveryState::Confirmed), with the
     ID of the message in the archive of the room (QXmpp::Messages::Sent::archiveId()), or with an
     error if the room responds with an error or the reflection times out.
+
+    Messages can also be sent while the room is being joined, e.g. while it is rejoined after a
+    reconnect: the room processes them after the join. They are confirmed after the join, or fail
+    if the join fails. Encrypted messages are encrypted after the join, for the occupants and
+    members known then. Sending to a room that is being created or waiting for the connection to
+    be rejoined fails with QXmpp::SendError::Cancelled.
 
     \code
     QXmppMessage msg(QString(), u"room@conference.example.org"_s, u"Hello, room!"_s);
@@ -2209,6 +2223,14 @@ void QXmppMucManagerV2Private::finishJoin(const QString &roomJid, MucRoomData &d
     data.joined = true;
     data.joining = false;
     data.joinTimer.reset();
+    // the room processes messages sent while joining after the join
+    for (auto &[_, pending] : data.pendingMessages) {
+        if (!pending.timer->isActive()) {
+            pending.timer->start(timeout);
+        }
+    }
+    auto joinWaiters = std::move(data.joinWaiters);
+    data.joinWaiters.clear();
     // configuration changes are announced with status code 104
     DiscoInfoTracking::setTracked(q->client(), roomJid, true);
     // XEP-0410: start self-ping silence tracking.
@@ -2239,6 +2261,9 @@ void QXmppMucManagerV2Private::finishJoin(const QString &roomJid, MucRoomData &d
     }
     for (auto &waiter : rejoinWaiters) {
         waiter.finish(QXmppMucRoomV2(room));
+    }
+    for (auto &waiter : joinWaiters) {
+        waiter.finish();
     }
 }
 
@@ -2539,34 +2564,68 @@ QXmppTask<HookResult> QXmppMucManagerV2Private::resolveSender(Messages::Context 
     co_return Continue;
 }
 
-// The joined room a groupchat message is sent to.
-MucRoomData *QXmppMucManagerV2Private::joinedRoom(const QXmppMessage &message)
+// The room a groupchat message is sent to, if it is joined or the presence joining it has been
+// sent. The room processes the stanzas in order (RFC 6120 §10.1), so it accepts messages sent
+// after the join presence if the join succeeds, and rejects them otherwise.
+MucRoomData *QXmppMucManagerV2Private::sendingRoom(const QXmppMessage &message)
 {
+    using enum MucRoomState;
     if (message.type() != QXmppMessage::GroupChat) {
         return nullptr;
     }
     auto itr = activeRooms.find(jidBare(message.to()));
-    if (itr == activeRooms.end() || itr->second->state != MucRoomState::Joined) {
+    if (itr == activeRooms.end()) {
         return nullptr;
     }
-    return itr->second.get();
+    switch (itr->second->state) {
+    case JoiningOccupantPresences:
+    case JoiningRoomHistory:
+    case JoiningRoomInfo:
+    case Joined:
+        return itr->second.get();
+    case NotJoined:
+    case Creating:
+        return nullptr;
+    }
+    return nullptr;
 }
 
 HookResult QXmppMucManagerV2Private::prepareMessage(Messages::OutgoingMessage &outgoing)
 {
     auto &message = outgoing.message();
-    if (joinedRoom(message)) {
+    if (sendingRoom(message)) {
         setReflectionIds(message);
+    } else if (message.type() == QXmppMessage::GroupChat) {
+        // A room being created is locked and rejects messages (XEP-0045 §17.2), a
+        // rejoin waits for the connection. Nothing would wait for the error.
+        if (auto itr = activeRooms.find(jidBare(message.to())); itr != activeRooms.end()) {
+            outgoing.setError(QXmppError { u"The room has not been joined yet."_s, SendError::Cancelled });
+        }
     }
     return HookResult::Continue;
 }
 
 QXmppTask<void> QXmppMucManagerV2Private::resolveRecipients(Messages::OutgoingMessage &outgoing)
 {
-    auto *data = joinedRoom(outgoing.message());
+    auto *data = sendingRoom(outgoing.message());
     // recipients set by the sender are kept
     if (!data || outgoing.recipientJids() != QList<Jid> { jidOrNull(data->roomJid) }) {
         co_return;
+    }
+    if (data->state != MucRoomState::Joined) {
+        // the anonymity and the occupants are known after the join
+        const auto roomJid = data->roomJid;
+        QXmppPromise<void> promise;
+        auto task = promise.task();
+        data->joinWaiters.push_back(std::move(promise));
+        co_await task.withContext(q);
+
+        auto itr = activeRooms.find(roomJid);
+        if (itr == activeRooms.end() || itr->second->state != MucRoomState::Joined) {
+            outgoing.setError(QXmppError { u"The room could not be joined"_s, SendError::Disconnected });
+            co_return;
+        }
+        data = itr->second.get();
     }
     if (!data->isNonAnonymous.value()) {
         outgoing.setError(QXmppError { u"Messages to anonymous rooms can not be encrypted"_s, SendError::EncryptionError });
@@ -2799,10 +2858,10 @@ QXmppTask<void> QXmppMucManagerV2Private::fetchAffiliations(QString roomJid, uin
     }
 }
 
-// Waits for the reflection of a message sent to a joined room or an error.
+// Waits for the reflection of a message sent to a joined or joining room or an error.
 QXmppTask<void> QXmppMucManagerV2Private::confirmDelivery(const Messages::OutgoingMessage &outgoing, std::optional<Result<Messages::Confirmation>> &confirmation)
 {
-    auto *data = joinedRoom(outgoing.message());
+    auto *data = sendingRoom(outgoing.message());
     const auto originId = outgoing.message().originId();
     const auto stanzaId = outgoing.message().id();
     if (!data || originId.isEmpty() || data->pendingMessages.contains(originId)) {
@@ -2818,7 +2877,10 @@ QXmppTask<void> QXmppMucManagerV2Private::confirmDelivery(const Messages::Outgoi
         handleMessageTimeout(roomJid, originId);
     });
     data->pendingMessages.emplace(originId, PendingMessage { stanzaId, std::move(promise), std::unique_ptr<QTimer, DeleteLaterDeleter>(timer) });
-    timer->start(timeout);
+    // while joining, the timer is started by finishJoin()
+    if (data->state == MucRoomState::Joined) {
+        timer->start(timeout);
+    }
 
     // confirmation stays valid until this has finished; the room has processed the message
     confirmation = co_await reflected.withContext(q);
