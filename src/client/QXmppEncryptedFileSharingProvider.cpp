@@ -96,6 +96,11 @@ auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> da
     auto cipher = ENCRYPTION_DEFAULT_CIPHER;
     auto key = Encryption::generateKey(cipher);
     auto iv = Encryption::generateInitializationVector(cipher);
+    if (key.isEmpty() || iv.isEmpty()) {
+        const auto description = u"No key could be generated for encrypting the file"_s;
+        reportFinished(QXmppError { description, FileSharing::TransferError { FileSharing::TransferError::Type::EncryptionError, description, {} } });
+        return {};
+    }
 
     auto encDevice = std::make_unique<Encryption::EncryptionDevice>(std::move(data), cipher, key, iv);
     auto encryptedSize = encDevice->size();

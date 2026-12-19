@@ -894,8 +894,9 @@ struct FileSharing::Sending::Data {
     of the file.
     \value FileError The local file could not be read or written.
     \value EncryptionError The message with the files could not be encrypted end-to-end, e.g.
-    because no device of the recipients is trusted (QXmpp::SendError::NoEncryptionRecipients), or a
-    file uploaded without encryption was to be sent in an encrypted message.
+    because no device of the recipients is trusted (QXmpp::SendError::NoEncryptionRecipients), a
+    file uploaded without encryption was to be sent in an encrypted message, or no key could be
+    generated for encrypting a file.
     \value Other Any other error, e.g. an untrusted certificate, an invalid response of the
     service or invalid parameters.
 
