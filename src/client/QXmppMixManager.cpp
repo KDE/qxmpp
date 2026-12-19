@@ -1738,6 +1738,14 @@ QXmppTask<void> QXmppMixManagerPrivate::confirmDelivery(const Messages::Outgoing
         if (auto itr = pendingMessages.find(originId); itr != pendingMessages.end() && itr->second.channelJid == channelJid) {
             pendingMessages.erase(itr);
         }
+        // An error bounced while waiting for the roster has been consumed by resolveSender(), it
+        // is reported to the sender instead. A timeout only applies to channels.
+        if (reflected.isFinished()) {
+            auto result = reflected.takeResult();
+            if (auto *error = std::get_if<QXmppError>(&result); error && error->value<SendError>() != SendError::ConfirmationTimeout) {
+                confirmation = std::move(result);
+            }
+        }
         co_return;
     }
     // confirmation stays valid until this has finished

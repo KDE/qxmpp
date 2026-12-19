@@ -98,6 +98,7 @@ private:
     Q_SLOT void testSendMessageReflectionErrorWithoutPayload();
     Q_SLOT void testSendMessageReflectionSessionEnded();
     Q_SLOT void testSendMessageNoChannel();
+    Q_SLOT void testSendMessageNoChannelErrorDuringRosterSync();
 
     template<typename T>
     void testErrorFromChannel(QXmppTask<T> &task, TestClient &client);
@@ -2131,8 +2132,13 @@ struct ReflectionTester : Tester {
         QXmppMessage message(u"hag66@shakespeare.example/pda"_s, to, u"Hi"_s);
         message.setType(QXmppMessage::GroupChat);
         task = client.sendMessage(std::move(message));
+        // skips e.g. requests of a new stream
+        auto packet = client.takePacket();
+        while (!packet.startsWith(u"<message"_s)) {
+            packet = client.takePacket();
+        }
         QXmppMessage sent;
-        parsePacket(sent, client.takePacket().toUtf8());
+        parsePacket(sent, packet.toUtf8());
         return sent.originId();
     }
 
@@ -2239,6 +2245,32 @@ void tst_QXmppMixManager::testSendMessageNoChannel()
     // not a joined channel, the acknowledgement of the server is not followed by a confirmation
     tester.client.handlePacketReceived(xmlToDom(u"<a xmlns='urn:xmpp:sm:3' h='2'/>"_s));
     QCOMPARE(expectFutureVariant<QXmpp::Messages::Sent>(*tester.task).deliveryState(), QXmpp::Messages::DeliveryState::ServerAcknowledged);
+}
+
+void tst_QXmppMixManager::testSendMessageNoChannelErrorDuringRosterSync()
+{
+    ReflectionTester tester;
+    auto &client = tester.client;
+    auto storage = std::make_unique<PendingRosterStorage>();
+    auto *storagePtr = storage.get();
+    client.findExtension<QXmppRosterManager>()->setStorage(std::move(storage));
+    client.setStreamManagementState(QXmppClient::NewStream);
+    client.simulateConnected();
+    QVERIFY(storagePtr->loadPromise);
+    client.ignore();
+
+    // the error is bounced before it is known that the JID is not a channel
+    const auto originId = tester.send(u"group@mix.shakespeare.example"_s);
+    client.injectMessage(u"<message from='group@mix.shakespeare.example' to='hag66@shakespeare.example/pda' type='error'>"
+                         "<origin-id xmlns='urn:xmpp:sid:0' id='"_s +
+                         originId +
+                         u"'/>"
+                         "<error type='cancel'><not-allowed xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
+                         "</message>"_s);
+    QVERIFY(!tester.task->isFinished());
+
+    storagePtr->loadPromise->finish(QXmppRosterStorage::RosterCache {});
+    QVERIFY(expectFutureVariant<QXmppError>(*tester.task).isStanzaError());
 }
 
 template<typename T>
