@@ -115,6 +115,9 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
 
     void finish(QXmppFileSharingProvider::DownloadResult &&result)
     {
+        // The handler may drop the last reference to this download, e.g. if it is cancelled
+        // while waiting for a retry.
+        auto self = shared_from_this();
         finished = true;
         QObject::disconnect(waitConnection);
         if (output && output->isOpen()) {

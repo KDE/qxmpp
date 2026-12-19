@@ -1436,6 +1436,7 @@ private:
     Q_SLOT void downloadContinuedFileChanged();
     Q_SLOT void downloadRetryLimit();
     Q_SLOT void downloadCancelledWhileWaiting();
+    Q_SLOT void downloadCancelledWhileWaitingLastReference();
 };
 
 // HTTP server serving a file, which can close connections before sending the whole file.
@@ -1657,6 +1658,49 @@ void tst_QXmppHttpFileSharingProvider::downloadCancelledWhileWaiting()
     });
     QVERIFY(std::holds_alternative<Cancelled>(result));
     QCOMPARE(server.requests.size(), 1);
+}
+
+// The handler of the result drops the last reference to the download, as the manager does.
+void tst_QXmppHttpFileSharingProvider::downloadCancelledWhileWaitingLastReference()
+{
+    setHttpRetryDelay(std::chrono::seconds(60));
+    TestHttpServer server;
+    server.data = testData();
+    server.dropAfter = { 1000 };
+
+    // detects when the handler is destroyed
+    struct Guard {
+        bool *handlerRunning;
+        bool *destroyedWhileRunning;
+        ~Guard() { *destroyedWhileRunning = *handlerRunning; }
+    };
+    bool handlerRunning = false;
+    bool destroyedWhileRunning = false;
+    auto guard = std::make_shared<Guard>(&handlerRunning, &destroyedWhileRunning);
+
+    QNetworkAccessManager netManager;
+    QXmppHttpFileSharingProvider provider(nullptr, &netManager);
+    auto *output = new QBuffer();
+    output->open(QIODevice::WriteOnly);
+    std::shared_ptr<QXmppFileSharingProvider::Download> download;
+    std::optional<QXmppFileSharingProvider::DownloadResult> result;
+    auto onFinished = [&, guard](QXmppFileSharingProvider::DownloadResult r) {
+        handlerRunning = true;
+        download.reset();
+        result = std::move(r);
+        handlerRunning = false;
+    };
+    guard.reset();
+    download = provider.downloadFile(QXmppHttpFileSource(server.url()), std::unique_ptr<QIODevice>(output), [](quint64, quint64) { }, std::move(onFinished));
+    QTRY_COMPARE(server.requests.size(), 1);
+    QTest::qWait(100);
+    QVERIFY(!result);
+
+    download->cancel();
+    QVERIFY(!destroyedWhileRunning);
+    QVERIFY(result.has_value());
+    QVERIFY(std::holds_alternative<Cancelled>(*result));
+    QVERIFY(!download);
 }
 
 }  // namespace HttpFileSharingProvider

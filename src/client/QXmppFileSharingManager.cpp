@@ -721,8 +721,9 @@ float QXmppFileDownload::progress() const
 /*! \brief Cancels the file transfer. finished() will be emitted. */
 void QXmppFileDownload::cancel()
 {
-    if (d->providerDownload) {
-        d->providerDownload->cancel();
+    // finishing the download drops the reference of d
+    if (auto providerDownload = d->providerDownload) {
+        providerDownload->cancel();
     }
 }
 
