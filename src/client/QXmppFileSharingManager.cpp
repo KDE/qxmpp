@@ -2913,8 +2913,12 @@ void QXmpp::Private::FileSharingManagerImpl::downloadNextSource(QXmppFileSharing
         return;
     }
 
+    // the file of an earlier source is replaced, an existing file or symbolic link is not used
+    if (QFile::exists(data->partialFilePath)) {
+        QFile::remove(data->partialFilePath);
+    }
     auto output = std::make_unique<QFile>(data->partialFilePath);
-    if (!output->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    if (!output->open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
         data->finish(QXmppError::fromFileDevice(*output));
         return;
     }
