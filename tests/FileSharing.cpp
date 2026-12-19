@@ -999,7 +999,7 @@ void tst_QXmppFileEncryption::basic()
     QByteArray data =
         "This is an example text message";
     QByteArray key = "12345678901234567890123456789012";
-    QByteArray iv = "data";
+    QByteArray iv = "1234567890123456";
 
     auto encrypted = process(data, Aes256CbcPkcs7, Encode, key, iv);
     qDebug() << data.size() << "->" << encrypted.size();
