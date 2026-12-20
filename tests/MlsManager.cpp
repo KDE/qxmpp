@@ -18,6 +18,7 @@
 #include "TestClient.h"
 #include "util.h"
 
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -87,6 +88,7 @@ class tst_MlsGroup : public QObject
 private:
     Q_SLOT void identity();
     Q_SLOT void elements();
+    Q_SLOT void partElements();
     Q_SLOT void messages();
     Q_SLOT void concurrentCommits_data();
     Q_SLOT void concurrentCommits();
@@ -133,6 +135,39 @@ void tst_MlsGroup::elements()
     const auto minimal = u"<mls xmlns=\"urn:qxmpp:mls:0\" group=\"Z3JvdXA=\"><payload>cGF5bG9hZA==</payload></mls>"_s;
     QCOMPARE(Mls::Private::Element::fromDom(xmlToDom(minimal)), (Mls::Private::Element { .groupId = "group", .welcome = {}, .commits = {}, .payload = "payload" }));
     QVERIFY(!Mls::Private::Element::fromDom(xmlToDom(u"<mls xmlns=\"urn:qxmpp:mls:0\"/>"_s)));
+}
+
+// handshake messages sent in parts
+void tst_MlsGroup::partElements()
+{
+    const Mls::Private::Element element {
+        .groupId = QByteArray("group"),
+        .welcome = Data::reference(QByteArray("hash1"), 2),
+        .commits = { QByteArray("commit1"), Data::reference(QByteArray("hash2"), 3) },
+        .payload = QByteArray("payload"),
+    };
+    const auto xml = u"<mls xmlns=\"urn:qxmpp:mls:0\" group=\"Z3JvdXA=\">"
+                     "<welcome hash=\"aGFzaDE=\" parts=\"2\"/>"
+                     "<commit>Y29tbWl0MQ==</commit>"
+                     "<commit hash=\"aGFzaDI=\" parts=\"3\"/>"
+                     "<payload>cGF5bG9hZA==</payload>"
+                     "</mls>"_s;
+    QCOMPARE(Mls::Private::Element::fromDom(xmlToDom(xml)), element);
+    auto copy = element;
+    serializePacket(copy, xml.toUtf8());
+
+    const Mls::Private::Element part {
+        .groupId = QByteArray("group"),
+        .part = Part { QByteArray("hash1"), 1, QByteArray("part") },
+    };
+    const auto partXml = u"<mls xmlns=\"urn:qxmpp:mls:0\" group=\"Z3JvdXA=\"><part hash=\"aGFzaDE=\" index=\"1\">cGFydA==</part></mls>"_s;
+    QCOMPARE(Mls::Private::Element::fromDom(xmlToDom(partXml)), part);
+    auto partCopy = part;
+    serializePacket(partCopy, partXml.toUtf8());
+
+    // a reference needs a hash and at least one part
+    QVERIFY(!Mls::Private::Element::fromDom(xmlToDom(u"<mls xmlns=\"urn:qxmpp:mls:0\" group=\"Z3JvdXA=\"><commit hash=\"aGFzaDI=\" parts=\"0\"/></mls>"_s)));
+    QVERIFY(!Mls::Private::Element::fromDom(xmlToDom(u"<mls xmlns=\"urn:qxmpp:mls:0\" group=\"Z3JvdXA=\"><commit parts=\"2\"/></mls>"_s)));
 }
 
 void tst_MlsGroup::messages()
@@ -336,6 +371,29 @@ struct Account {
             selection.setEncryption(Mls::Encryption);
             return makeReadyTask();
         });
+        // the room of the tests: members are set by the test, the nickname is the local part of
+        // the JID
+        client.hooks(&owner).add<QXmpp::Messages::ResolveRecipients>([this](QXmpp::Messages::OutgoingMessage &outgoing) {
+            if (outgoing.message().type() == QXmppMessage::GroupChat) {
+                outgoing.recipientJids().clear();
+                for (const auto &member : std::as_const(roomMembers)) {
+                    if (member != client.configuration().jidBare()) {
+                        outgoing.recipientJids().append(Jid::fromString(member).value());
+                    }
+                }
+            }
+            return makeReadyTask();
+        });
+        client.hooks(&owner).add<QXmpp::Messages::ResolveSender>([](QXmpp::Messages::Context &context) {
+            const auto &message = context.message();
+            if (message.type() == QXmppMessage::GroupChat) {
+                const auto room = jidBare(message.from());
+                const auto domain = jidResource(message.from()) == u"alice" ? u"wonderland.lit"_s : u"builder.lit"_s;
+                context.setConversationJid(Jid::fromString(room).value());
+                context.setSenderJid(Jid::fromString(QString(jidResource(message.from()) + u'@' + domain)).value());
+            }
+            return makeReadyTask(HookResult::Continue);
+        });
         client.hooks(&owner).add<QXmpp::Messages::Received>([this](QXmpp::Messages::Context &context) {
             receivedMetadata = context.e2eeMetadata();
             decryptionError = context.decryptionError();
@@ -357,11 +415,13 @@ struct Account {
 
     QString jid() { return client.configuration().jidBare(); }
 
-    // Sends a message and returns the sent XML.
-    QString send(const QString &to, const QString &body)
+    // Sends a message and returns the sent XML: the message and the messages with parts of large
+    // handshake messages sent before it.
+    QString send(const QString &to, const QString &body, QXmppMessage::Type type = QXmppMessage::Chat)
     {
         QXmppMessage message;
         message.setTo(to);
+        message.setType(type);
         message.setBody(body);
         sendError.clear();
         auto task = client.sendMessage(std::move(message));
@@ -370,17 +430,19 @@ struct Account {
             sendError = error->description;
             return {};
         }
-        const auto packets = service.takeOtherPackets(client);
-        return packets.isEmpty() ? QString() : packets.constLast();
+        return service.takeOtherPackets(client).join(QString());
     }
 
-    // Injects a message sent by the account, e.g. a carbon copy for another own device, and
-    // returns the bodies of the delivered messages.
-    QList<QString> receive(Account &sender, QString xml)
+    // Injects the messages sent by the account, e.g. carbon copies for another own device, and
+    // returns the bodies of the delivered messages. In rooms, from is the occupant JID.
+    QList<QString> receive(Account &sender, const QString &xml, const QString &from = {})
     {
         QSignalSpy spy(&client, &QXmppClient::messageReceived);
-        xml.replace(u"<message "_s, u"<message from='"_s + sender.client.configuration().jid() + u"' "_s);
-        client.injectMessage(xml);
+        const auto sentFrom = from.isEmpty() ? sender.client.configuration().jid() : from;
+        for (auto message : xml.split(u"</message>"_s, Qt::SkipEmptyParts)) {
+            message.replace(u"<message "_s, u"<message from='"_s + sentFrom + u"' "_s);
+            client.injectMessage(message + u"</message>"_s);
+        }
         service.process();
         QList<QString> bodies;
         for (const auto &arguments : std::as_const(spy)) {
@@ -394,13 +456,24 @@ struct Account {
     QObject owner;
     MlsManager *manager;
     QString sendError;
+    QList<QString> roomMembers;
     std::optional<QXmppE2eeMetadata> receivedMetadata;
     std::optional<QXmppError> decryptionError;
 };
 
+// Number of the elements, also of references to parts.
 static int count(const QString &xml, QStringView element)
 {
-    return int(xml.count(u"<"_s + element + u">"_s));
+    return int(xml.count(QRegularExpression(u"<"_s + element + u"[ >/]"_s)));
+}
+
+static QList<QString> messageStanzas(const QString &xml)
+{
+    QList<QString> messages;
+    for (const auto &message : xml.split(u"</message>"_s, Qt::SkipEmptyParts)) {
+        messages.append(message + u"</message>"_s);
+    }
+    return messages;
 }
 
 class tst_MlsManager : public QObject
@@ -416,6 +489,11 @@ private:
     Q_SLOT void concurrentCommits();
     Q_SLOT void concurrentGroups();
     Q_SLOT void spoofedSender();
+    Q_SLOT void largeHandshakeInParts();
+    Q_SLOT void missingPart();
+    Q_SLOT void roomMessages();
+    Q_SLOT void roomMembership();
+    Q_SLOT void roomConcurrentCommits();
 };
 
 void tst_MlsManager::publishesKeyPackage()
@@ -603,6 +681,190 @@ void tst_MlsManager::spoofedSender()
     auto forged = mallory.send(bob.jid(), u"I am Alice"_s);
     QCOMPARE(bob.receive(mallory, forged), QList { u"I am Alice"_s });
     QVERIFY(bob.receive(alice, forged) != QList { u"I am Alice"_s });
+}
+
+// Welcomes and commits too large for a stanza servers must accept are sent in parts.
+void tst_MlsManager::largeHandshakeInParts()
+{
+    FakePubSubService service;
+    Account alice(service, u"alice@wonderland.lit/rabbithole"_s);
+    Account aliceTablet(service, u"alice@wonderland.lit/tablet"_s);
+    Account bob(service, u"bob@builder.lit/site"_s);
+    Account bobPhone(service, u"bob@builder.lit/phone"_s);
+    alice.setUp();
+    aliceTablet.setUp();
+    bob.setUp();
+    bobPhone.setUp();
+
+    // a Welcome for three devices with post-quantum keys
+    const auto first = alice.send(bob.jid(), u"Hello Bob"_s);
+    QVERIFY2(!first.isEmpty(), qPrintable(alice.sendError));
+    const auto stanzas = messageStanzas(first);
+    QVERIFY(stanzas.size() > 1);
+    for (const auto &stanza : stanzas) {
+        QVERIFY2(stanza.toUtf8().size() < 10000, qPrintable(QString::number(stanza.toUtf8().size())));
+    }
+    // the parts first, the message referencing them last
+    QVERIFY(stanzas.constLast().contains(u"parts="_s));
+    QVERIFY(!stanzas.constLast().contains(u"<part "_s));
+    QCOMPARE(count(stanzas.constFirst(), u"part"), 1);
+
+    QCOMPARE(bob.receive(alice, first), QList { u"Hello Bob"_s });
+    QCOMPARE(bobPhone.receive(alice, first), QList { u"Hello Bob"_s });
+    QCOMPARE(aliceTablet.receive(alice, first), QList { u"Hello Bob"_s });
+
+    const auto answer = bobPhone.send(alice.jid(), u"Hi"_s);
+    QCOMPARE(alice.receive(bobPhone, answer), QList { u"Hi"_s });
+    QCOMPARE(aliceTablet.receive(bobPhone, answer), QList { u"Hi"_s });
+}
+
+// A device missing a part of the Welcome can not join.
+void tst_MlsManager::missingPart()
+{
+    FakePubSubService service;
+    Account alice(service, u"alice@wonderland.lit/rabbithole"_s);
+    Account aliceTablet(service, u"alice@wonderland.lit/tablet"_s);
+    Account bob(service, u"bob@builder.lit/site"_s);
+    Account bobPhone(service, u"bob@builder.lit/phone"_s);
+    alice.setUp();
+    aliceTablet.setUp();
+    bob.setUp();
+    bobPhone.setUp();
+
+    const auto stanzas = messageStanzas(alice.send(bob.jid(), u"Hello Bob"_s));
+    QVERIFY(stanzas.size() > 1);
+
+    auto missing = stanzas;
+    missing.removeFirst();
+    QCOMPARE(bob.receive(alice, missing.join(QString())), QList { QString() });
+    QVERIFY(bob.decryptionError.has_value());
+
+    // a modified part does not match the hash
+    auto modified = stanzas;
+    const auto start = modified[0].indexOf(u"\">"_s, modified[0].indexOf(u"<part "_s)) + 2;
+    modified[0][start] = modified[0][start] == u'A' ? u'B' : u'A';
+    QCOMPARE(bobPhone.receive(alice, modified.join(QString())), QList { QString() });
+    QVERIFY(bobPhone.decryptionError.has_value());
+
+    QCOMPARE(aliceTablet.receive(alice, stanzas.join(QString())), QList { u"Hello Bob"_s });
+}
+
+// Messages in a room are encrypted for the devices of all members.
+void tst_MlsManager::roomMessages()
+{
+    const auto room = u"tea@party.lit"_s;
+    FakePubSubService service;
+    Account alice(service, u"alice@wonderland.lit/rabbithole"_s);
+    Account bob(service, u"bob@builder.lit/site"_s);
+    Account carol(service, u"carol@builder.lit/phone"_s);
+    for (auto *account : { &alice, &bob, &carol }) {
+        account->setUp();
+        account->roomMembers = { alice.jid(), bob.jid(), carol.jid() };
+    }
+
+    const auto first = alice.send(room, u"Hello everyone"_s, QXmppMessage::GroupChat);
+    QVERIFY2(!first.isEmpty(), qPrintable(alice.sendError));
+    QVERIFY(first.contains(u"type=\"groupchat\""_s));
+    QCOMPARE(bob.receive(alice, first, room + u"/alice"), QList { u"Hello everyone"_s });
+    QCOMPARE(carol.receive(alice, first, room + u"/alice"), QList { u"Hello everyone"_s });
+    QCOMPARE(bob.receivedMetadata->senderKey(), alice.manager->ownSignatureKey());
+    // the reflection by the room
+    QCOMPARE(alice.receive(alice, first, room + u"/alice"), QList { QString() });
+    QVERIFY(!alice.decryptionError);
+
+    const auto answer = bob.send(room, u"Hi Alice"_s, QXmppMessage::GroupChat);
+    QCOMPARE(count(answer, u"commit"), 0);
+    QCOMPARE(alice.receive(bob, answer, room + u"/bob"), QList { u"Hi Alice"_s });
+    QCOMPARE(carol.receive(bob, answer, room + u"/bob"), QList { u"Hi Alice"_s });
+
+    // a message of Carol claimed to be sent by Bob
+    const auto forged = carol.send(room, u"I am Bob"_s, QXmppMessage::GroupChat);
+    QCOMPARE(alice.receive(carol, forged, room + u"/bob"), QList { QString() });
+    QVERIFY(alice.decryptionError.has_value());
+}
+
+// Members joining and leaving the room are added and removed with the next message.
+void tst_MlsManager::roomMembership()
+{
+    const auto room = u"tea@party.lit"_s;
+    FakePubSubService service;
+    Account alice(service, u"alice@wonderland.lit/rabbithole"_s);
+    Account bob(service, u"bob@builder.lit/site"_s);
+    Account carol(service, u"carol@builder.lit/phone"_s);
+    for (auto *account : { &alice, &bob, &carol }) {
+        account->setUp();
+        account->roomMembers = { alice.jid(), bob.jid() };
+    }
+    const auto first = alice.send(room, u"one"_s, QXmppMessage::GroupChat);
+    QCOMPARE(bob.receive(alice, first, room + u"/alice"), QList { u"one"_s });
+
+    // Carol joins: added by the next sender
+    for (auto *account : { &alice, &bob, &carol }) {
+        account->roomMembers.append(carol.jid());
+    }
+    const auto two = bob.send(room, u"two"_s, QXmppMessage::GroupChat);
+    QCOMPARE(count(two, u"commit"), 1);
+    QCOMPARE(count(two, u"welcome"), 1);
+    QCOMPARE(alice.receive(bob, two, room + u"/bob"), QList { u"two"_s });
+    QCOMPARE(carol.receive(bob, two, room + u"/bob"), QList { u"two"_s });
+
+    // Bob leaves: removed by the next sender, he can not read the following messages
+    for (auto *account : { &alice, &bob, &carol }) {
+        account->roomMembers.removeAll(bob.jid());
+    }
+    const auto three = carol.send(room, u"three"_s, QXmppMessage::GroupChat);
+    QCOMPARE(count(three, u"commit"), 1);
+    QCOMPARE(alice.receive(carol, three, room + u"/carol"), QList { u"three"_s });
+    QVERIFY(bob.receive(carol, three, room + u"/carol") != QList { u"three"_s });
+
+    const auto four = alice.send(room, u"four"_s, QXmppMessage::GroupChat);
+    QCOMPARE(count(four, u"commit"), 0);
+    QCOMPARE(carol.receive(alice, four, room + u"/alice"), QList { u"four"_s });
+    QVERIFY(bob.receive(alice, four, room + u"/alice") != QList { u"four"_s });
+}
+
+// Two members add a new member at the same time. The room reflects both messages to everyone in
+// the same order, all devices end in the same branch.
+void tst_MlsManager::roomConcurrentCommits()
+{
+    const auto room = u"tea@party.lit"_s;
+    FakePubSubService service;
+    Account alice(service, u"alice@wonderland.lit/rabbithole"_s);
+    Account bob(service, u"bob@builder.lit/site"_s);
+    Account carol(service, u"carol@builder.lit/phone"_s);
+    for (auto *account : { &alice, &bob, &carol }) {
+        account->setUp();
+        account->roomMembers = { alice.jid(), bob.jid() };
+    }
+    QCOMPARE(bob.receive(alice, alice.send(room, u"one"_s, QXmppMessage::GroupChat), room + u"/alice"), QList { u"one"_s });
+
+    for (auto *account : { &alice, &bob, &carol }) {
+        account->roomMembers.append(carol.jid());
+    }
+    const auto fromAlice = alice.send(room, u"from alice"_s, QXmppMessage::GroupChat);
+    const auto fromBob = bob.send(room, u"from bob"_s, QXmppMessage::GroupChat);
+    QCOMPARE(count(fromAlice, u"commit"), 1);
+    QCOMPARE(count(fromBob, u"commit"), 1);
+
+    // in the order of the room
+    QCOMPARE(alice.receive(alice, fromAlice, room + u"/alice"), QList { QString() });
+    QCOMPARE(bob.receive(alice, fromAlice, room + u"/alice"), QList { u"from alice"_s });
+    QCOMPARE(carol.receive(alice, fromAlice, room + u"/alice"), QList { u"from alice"_s });
+    QCOMPARE(alice.receive(bob, fromBob, room + u"/bob"), QList { u"from bob"_s });
+    QCOMPARE(bob.receive(bob, fromBob, room + u"/bob"), QList { QString() });
+    QCOMPARE(carol.receive(bob, fromBob, room + u"/bob"), QList { u"from bob"_s });
+
+    // all continue in the winning branch without new commits
+    for (auto *sender : { &alice, &bob, &carol }) {
+        const auto nick = sender->jid().section(u'@', 0, 0);
+        const auto message = sender->send(room, u"next from "_s + nick, QXmppMessage::GroupChat);
+        QCOMPARE(count(message, u"commit"), 0);
+        for (auto *receiver : { &alice, &bob, &carol }) {
+            if (receiver != sender) {
+                QCOMPARE(receiver->receive(*sender, message, room + u'/' + nick), QList { QString(u"next from "_s + nick) });
+            }
+        }
+    }
 }
 
 QXMPP_TEST_MAIN(tst_MlsGroup, tst_MlsManager)

@@ -15,13 +15,33 @@ using namespace QXmpp::Private;
 
 namespace QXmpp::Mls::Private {
 
-static std::optional<QByteArray> optionalBase64(const QDomElement &parent, QStringView name)
+static std::optional<Data> parseData(const QDomElement &element)
 {
-    const auto element = firstChildElement(parent, name, ns_mls);
-    if (element.isNull()) {
-        return QByteArray();
+    if (element.hasAttribute(u"parts"_s)) {
+        const auto hash = parseBase64(element.attribute(u"hash"_s));
+        const auto parts = parseInt<quint32>(element.attribute(u"parts"_s));
+        if (!hash || hash->isEmpty() || !parts || *parts == 0) {
+            return {};
+        }
+        return Data::reference(*hash, *parts);
     }
-    return parseBase64(element.text());
+    auto content = parseBase64(element.text());
+    if (!content) {
+        return {};
+    }
+    return Data(std::move(*content));
+}
+
+static void writeData(QXmlStreamWriter *writer, const QString &name, const Data &data)
+{
+    writer->writeStartElement(name);
+    if (data.isReference()) {
+        writer->writeAttribute(u"hash"_s, QString::fromUtf8(data.hash.toBase64()));
+        writer->writeAttribute(u"parts"_s, QString::number(data.parts));
+    } else {
+        writer->writeCharacters(QString::fromUtf8(data.content.toBase64()));
+    }
+    writer->writeEndElement();
 }
 
 std::optional<Element> Element::fromDom(const QDomElement &element)
@@ -29,41 +49,68 @@ std::optional<Element> Element::fromDom(const QDomElement &element)
     if (element.tagName() != u"mls" || element.namespaceURI() != ns_mls) {
         return {};
     }
-    auto groupId = parseBase64(element.attribute(u"group"_s));
-    auto welcome = optionalBase64(element, u"welcome");
-    auto payload = optionalBase64(element, u"payload");
-    if (!groupId || groupId->isEmpty() || !welcome || !payload) {
+    Element result;
+    const auto groupId = parseBase64(element.attribute(u"group"_s));
+    if (!groupId || groupId->isEmpty()) {
         return {};
     }
-    QList<QByteArray> commits;
-    for (const auto &commit : iterChildElements(element, u"commit", ns_mls)) {
-        auto data = parseBase64(commit.text());
+    result.groupId = *groupId;
+
+    if (const auto welcome = firstChildElement(element, u"welcome", ns_mls); !welcome.isNull()) {
+        auto data = parseData(welcome);
         if (!data) {
             return {};
         }
-        commits.append(std::move(*data));
+        result.welcome = std::move(*data);
     }
-    return Element {
-        .groupId = std::move(*groupId),
-        .welcome = std::move(*welcome),
-        .commits = std::move(commits),
-        .payload = std::move(*payload),
-    };
+    for (const auto &commit : iterChildElements(element, u"commit", ns_mls)) {
+        auto data = parseData(commit);
+        if (!data) {
+            return {};
+        }
+        result.commits.append(std::move(*data));
+    }
+    if (const auto payload = firstChildElement(element, u"payload", ns_mls); !payload.isNull()) {
+        auto data = parseBase64(payload.text());
+        if (!data) {
+            return {};
+        }
+        result.payload = std::move(*data);
+    }
+    if (const auto part = firstChildElement(element, u"part", ns_mls); !part.isNull()) {
+        auto hash = parseBase64(part.attribute(u"hash"_s));
+        auto index = parseInt<quint32>(part.attribute(u"index"_s));
+        auto content = parseBase64(part.text());
+        if (!hash || hash->isEmpty() || !index || !content || content->isEmpty()) {
+            return {};
+        }
+        result.part = Part { std::move(*hash), *index, std::move(*content) };
+    }
+    return result;
 }
 
 void Element::toXml(QXmlStreamWriter *writer) const
 {
-    QList<Base64> commitData;
-    for (const auto &commit : commits) {
-        commitData.append(Base64 { commit });
+    writer->writeStartElement(u"mls"_s);
+    writer->writeDefaultNamespace(ns_mls.toString());
+    writer->writeAttribute(u"group"_s, QString::fromUtf8(groupId.toBase64()));
+    if (!welcome.isEmpty()) {
+        writeData(writer, u"welcome"_s, welcome);
     }
-    XmlWriter(writer).write(QXmpp::Private::Element {
-        XmlTag,
-        Attribute { u"group", Base64 { groupId } },
-        OptionalTextElement { u"welcome", Base64 { welcome } },
-        TextElements { u"commit", commitData },
-        OptionalTextElement { u"payload", Base64 { payload } },
-    });
+    for (const auto &commit : commits) {
+        writeData(writer, u"commit"_s, commit);
+    }
+    if (!payload.isEmpty()) {
+        writer->writeTextElement(u"payload"_s, QString::fromUtf8(payload.toBase64()));
+    }
+    if (part) {
+        writer->writeStartElement(u"part"_s);
+        writer->writeAttribute(u"hash"_s, QString::fromUtf8(part->hash.toBase64()));
+        writer->writeAttribute(u"index"_s, QString::number(part->index));
+        writer->writeCharacters(QString::fromUtf8(part->content.toBase64()));
+        writer->writeEndElement();
+    }
+    writer->writeEndElement();
 }
 
 bool DeviceItem::isItem(const QDomElement &itemElement)

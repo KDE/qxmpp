@@ -23,6 +23,7 @@
 #include <map>
 #include <unordered_map>
 
+#include <QCryptographicHash>
 #include <QDomDocument>
 #include <QXmlStreamWriter>
 
@@ -35,17 +36,59 @@ namespace QXmpp {
 // The own leaf is updated with a commit after this number of sent messages without one.
 constexpr int UPDATE_INTERVAL = 50;
 constexpr size_t GROUP_ID_SIZE = 16;
+// Encoded size of the MLS messages contained in one stanza. Servers only need to accept stanzas
+// of 10000 bytes (RFC 6120, section 13.12), on every connection on the way: the own c2s, s2s and
+// the c2s connections of the recipients. The rest is left for the other elements of the message.
+constexpr qsizetype MAX_INLINE_SIZE = 7000;
+// Size of a part of a larger MLS message, 6936 bytes in Base64.
+constexpr qsizetype PART_SIZE = 5200;
+// Number of large MLS messages whose received parts are kept per conversation.
+constexpr size_t MAX_STORED_PART_SETS = 32;
 
 struct Device {
     QString id;
     mls::KeyPackage keyPackage;
 };
 
-// The MLS groups of a 1:1 chat. Both sides may create a group at the same time, the one with the
-// lowest ID is used for sending.
+// The MLS groups of a 1:1 chat or a MUC room. Several devices may create a group at the same
+// time, the one with the lowest ID is used for sending.
 struct Conversation {
     std::map<QByteArray, Group> groups;
     int messagesSinceUpdate = 0;
+    // received parts of large MLS messages by hash and index, oldest set first
+    std::vector<std::pair<QByteArray, std::map<quint32, QByteArray>>> parts;
+
+    void addPart(const Part &part)
+    {
+        auto it = std::ranges::find(parts, part.hash, &decltype(parts)::value_type::first);
+        if (it == parts.end()) {
+            if (parts.size() >= MAX_STORED_PART_SETS) {
+                parts.erase(parts.begin());
+            }
+            it = parts.insert(parts.end(), { part.hash, {} });
+        }
+        it->second[part.index] = part.content;
+    }
+
+    // The content of the data, assembled from the received parts if it has been sent in parts.
+    std::optional<QByteArray> resolve(const Data &data) const
+    {
+        if (!data.isReference()) {
+            return data.content;
+        }
+        const auto it = std::ranges::find(parts, data.hash, &decltype(parts)::value_type::first);
+        if (it == parts.end() || it->second.size() != data.parts || it->second.rbegin()->first != data.parts - 1) {
+            return {};
+        }
+        QByteArray content;
+        for (const auto &[_, part] : it->second) {
+            content += part;
+        }
+        if (QCryptographicHash::hash(content, QCryptographicHash::Sha256) != data.hash) {
+            return {};
+        }
+        return content;
+    }
 
     Group *activeGroup()
     {
@@ -66,14 +109,15 @@ public:
     QXmppTask<Result<std::vector<Device>>> requestDevices(QString jid);
     QXmppTask<E2ee::EncryptResult> encryptMessage(E2ee::EncryptRequest request);
     QXmppTask<E2ee::DecryptResult> decryptMessage(E2ee::DecryptRequest request);
-    Result<Success> joinGroup(Conversation &conversation, const Mls::Private::Element &element, const QString &peerJid);
+    Result<Success> joinGroup(Conversation &conversation, const QByteArray &welcome, const std::optional<QByteArray> &lastCommit, const QList<QString> &allowedJids);
+    void sendInParts(const QString &to, bool groupChat, const QByteArray &groupId, Data &data);
 
     MlsManager *q;
     mls::CipherSuite suite;
     std::optional<Identity> identity;
     // validated devices by bare JID, removed on changes
     std::unordered_map<QString, std::vector<Device>> devices;
-    // by bare JID of the chat partner
+    // by bare JID of the chat partner or the room
     std::unordered_map<QString, Conversation> conversations;
 };
 
@@ -117,6 +161,52 @@ static QDomElement parseSceEnvelope(const QByteArray &xml)
     }
     auto envelope = document.documentElement();
     return envelope.tagName() == u"envelope" && envelope.namespaceURI() == ns_sce ? envelope : QDomElement();
+}
+
+// A message with a part of a large MLS message. It is sent directly, not via the message
+// pipeline, so it is written to the stream before the message referencing it, which is still
+// being encrypted.
+class PartMessage : public QXmppStanza
+{
+public:
+    PartMessage(const QString &to, bool groupChat, Mls::Private::Element element)
+        : QXmppStanza({}, to), m_groupChat(groupChat), m_element(std::move(element))
+    {
+        setId(QXmppUtils::generateStanzaUuid());
+    }
+
+    void parse(const QDomElement &) override { }
+    void toXml(QXmlStreamWriter *writer) const override
+    {
+        writer->writeStartElement(u"message"_s);
+        writer->writeAttribute(u"id"_s, id());
+        writer->writeAttribute(u"to"_s, to());
+        writer->writeAttribute(u"type"_s, m_groupChat ? u"groupchat"_s : u"chat"_s);
+        m_element.toXml(writer);
+        // also archived and copied without body
+        writer->writeStartElement(u"store"_s);
+        writer->writeDefaultNamespace(ns_message_processing_hints.toString());
+        writer->writeEndElement();
+        writer->writeEndElement();
+    }
+
+private:
+    bool m_groupChat;
+    Mls::Private::Element m_element;
+};
+
+// Sends the content of the data in parts and replaces it by a reference to them.
+void MlsManagerPrivate::sendInParts(const QString &to, bool groupChat, const QByteArray &groupId, Data &data)
+{
+    const auto hash = QCryptographicHash::hash(data.content, QCryptographicHash::Sha256);
+    const auto count = quint32((data.content.size() + PART_SIZE - 1) / PART_SIZE);
+    for (quint32 index = 0; index < count; index++) {
+        Mls::Private::Element element;
+        element.groupId = groupId;
+        element.part = Part { hash, index, data.content.mid(index * PART_SIZE, PART_SIZE) };
+        q->client()->send(PartMessage(to, groupChat, std::move(element)));
+    }
+    data = Data::reference(hash, count);
 }
 
 // Generates the keys of this device on the first login and publishes its key package.
@@ -183,16 +273,17 @@ QXmppTask<Result<std::vector<Device>>> MlsManagerPrivate::requestDevices(QString
 
 // Joins the group of the Welcome if it is for this device. The commit sent with the Welcome
 // identifies its branch: a device added in several branches at once, e.g. by concurrent commits,
-// joins all of them and continues in the winning one like the other devices.
-Result<Success> MlsManagerPrivate::joinGroup(Conversation &conversation, const Mls::Private::Element &element, const QString &peerJid)
+// joins all of them and continues in the winning one like the other devices. allowedJids are the
+// JIDs whose devices may be members, empty if not checked.
+Result<Success> MlsManagerPrivate::joinGroup(Conversation &conversation, const QByteArray &welcomeData, const std::optional<QByteArray> &lastCommit, const QList<QString> &allowedJids)
 {
     QByteArray commitHash;
-    if (!element.commits.isEmpty()) {
-        if (const auto commit = parseMessage(element.commits.constLast())) {
+    if (lastCommit) {
+        if (const auto commit = parseMessage(*lastCommit)) {
             commitHash = Group::commitHash(*commit);
         }
     }
-    const auto message = parseMessage(element.welcome);
+    const auto message = parseMessage(welcomeData);
     const auto *welcome = message ? var::get_if<mls::Welcome>(&message->message) : nullptr;
     if (!welcome) {
         return QXmppError { u"Invalid MLS Welcome"_s, {} };
@@ -206,14 +297,11 @@ Result<Success> MlsManagerPrivate::joinGroup(Conversation &conversation, const M
         return Success();
     }
 
-    // Only the devices of both chat partners may be members.
-    const auto members = group->members();
-    const auto ownJid = this->ownJid();
-    if (!std::ranges::all_of(members, [&](const Member &member) {
-            const auto jid = credentialJid(member.leaf.credential);
-            return jid == ownJid || jid == peerJid;
-        })) {
-        return QXmppError { u"The MLS group contains devices of other JIDs"_s, {} };
+    if (!allowedJids.isEmpty()) {
+        const auto members = group->members();
+        if (!std::ranges::all_of(members, [&](const Member &member) { return allowedJids.contains(credentialJid(member.leaf.credential)); })) {
+            return QXmppError { u"The MLS group contains devices of other JIDs"_s, {} };
+        }
     }
 
     const auto id = toByteArray(group->id());
@@ -234,33 +322,46 @@ QXmppTask<E2ee::EncryptResult> MlsManagerPrivate::encryptMessage(E2ee::EncryptRe
     if (!identity) {
         co_return QXmppError { u"MLS is not set up"_s, SendError::EncryptionError };
     }
-    if (request.recipientJids().size() != 1) {
-        co_return QXmppError { u"MLS is only supported in 1:1 chats"_s, SendError::EncryptionError };
+    // In a MUC room, the group contains the devices of all members (see the ResolveRecipients
+    // hook), the room is the delivery service.
+    const bool groupChat = request.message().type() == QXmppMessage::GroupChat;
+    const auto conversationJid = groupChat ? jidBare(request.message().to()) : request.recipientJids().value(0).bare().toString();
+    if (!groupChat && request.recipientJids().size() != 1) {
+        co_return QXmppError { u"A message of a 1:1 chat needs exactly one recipient"_s, SendError::EncryptionError };
     }
-    const auto peerJid = request.recipientJids().constFirst().bare().toString();
     const auto ownJid = this->ownJid();
 
     auto ownDevices = co_await requestDevices(ownJid);
     if (auto *error = std::get_if<QXmppError>(&ownDevices)) {
         co_return QXmppError { error->description, SendError::EncryptionError };
     }
-    auto peerDevices = co_await requestDevices(peerJid);
-    if (auto *error = std::get_if<QXmppError>(&peerDevices)) {
-        co_return QXmppError { error->description, SendError::EncryptionError };
-    }
-    if (std::get<std::vector<Device>>(peerDevices).empty()) {
-        co_return QXmppError { u"%1 has no MLS devices"_s.arg(peerJid), SendError::EncryptionError };
+    std::vector<Device> recipientDevices;
+    for (const auto &recipient : request.recipientJids()) {
+        const auto jid = recipient.bare().toString();
+        auto devices = co_await requestDevices(jid);
+        if (auto *error = std::get_if<QXmppError>(&devices)) {
+            co_return QXmppError { error->description, SendError::EncryptionError };
+        }
+        auto &found = std::get<std::vector<Device>>(devices);
+        // Members without devices can not read the messages of the room (like with OMEMO).
+        if (found.empty() && !groupChat) {
+            co_return QXmppError { u"%1 has no MLS devices"_s.arg(jid), SendError::EncryptionError };
+        }
+        if (found.empty()) {
+            q->warning(u"Member %1 of %2 has no MLS devices"_s.arg(jid, conversationJid));
+        }
+        std::ranges::move(found, std::back_inserter(recipientDevices));
     }
 
     // No suspension point from here on: the group is not changed meanwhile by other messages.
-    auto &conversation = conversations[peerJid];
+    auto &conversation = conversations[conversationJid];
     auto *group = conversation.activeGroup();
     if (!group) {
         const auto id = mls::hpke::random_bytes(GROUP_ID_SIZE);
         group = &conversation.groups.emplace(toByteArray(id), Group::create(*identity, id)).first->second;
     }
 
-    // the wanted members: all devices of both JIDs
+    // the wanted members: all devices of the own and the recipient JIDs
     std::vector<Device> wanted;
     const auto ownId = identity->deviceId();
     for (auto &device : std::get<std::vector<Device>>(ownDevices)) {
@@ -268,7 +369,7 @@ QXmppTask<E2ee::EncryptResult> MlsManagerPrivate::encryptMessage(E2ee::EncryptRe
             wanted.push_back(std::move(device));
         }
     }
-    std::ranges::move(std::get<std::vector<Device>>(peerDevices), std::back_inserter(wanted));
+    std::ranges::move(recipientDevices, std::back_inserter(wanted));
 
     const auto members = group->members();
     const auto isMember = [&](const Device &device) {
@@ -312,8 +413,34 @@ QXmppTask<E2ee::EncryptResult> MlsManagerPrivate::encryptMessage(E2ee::EncryptRe
         conversation.messagesSinceUpdate = 0;
     }
 
-    element.payload = serialize(group->protect(createSceEnvelope(ownJid, peerJid, request.message())));
+    // The recipient of the envelope is the room in group chats.
+    element.payload = serialize(group->protect(createSceEnvelope(ownJid, conversationJid, request.message())));
     conversation.messagesSinceUpdate++;
+
+    // Large handshake messages, mostly Welcomes and commits with post-quantum keys, are sent in
+    // parts before this message, the largest first.
+    const auto encodedSize = [&] {
+        qsizetype size = (element.payload.size() + 2) / 3 * 4;
+        for (const auto *data : { &element.welcome }) {
+            size += (data->content.size() + 2) / 3 * 4;
+        }
+        for (const auto &commit : std::as_const(element.commits)) {
+            size += (commit.content.size() + 2) / 3 * 4;
+        }
+        return size;
+    };
+    while (encodedSize() > MAX_INLINE_SIZE) {
+        Data *largest = element.welcome.content.isEmpty() ? nullptr : &element.welcome;
+        for (auto &commit : element.commits) {
+            if (!largest || commit.content.size() > largest->content.size()) {
+                largest = commit.content.isEmpty() ? largest : &commit;
+            }
+        }
+        if (!largest) {
+            break;
+        }
+        sendInParts(request.message().to(), groupChat, element.groupId, *largest);
+    }
 
     Xml::Extensions elements;
     elements.add(std::move(element));
@@ -334,13 +461,33 @@ QXmppTask<E2ee::DecryptResult> MlsManagerPrivate::decryptMessage(E2ee::DecryptRe
 
     const auto senderJid = request.senderJid().bare().toString();
     const auto ownJid = this->ownJid();
-    // a message sent by another own device to the chat partner, e.g. a carbon copy
-    const auto peerJid = senderJid == ownJid ? jidBare(request.message().to()) : senderJid;
-    auto &conversation = conversations[peerJid];
+    const bool groupChat = request.message().type() == QXmppMessage::GroupChat;
+    // the room, or the chat partner: for messages sent by another own device (e.g. carbon
+    // copies) the recipient
+    const auto conversationJid = groupChat ? jidBare(request.message().from()) : (senderJid == ownJid ? jidBare(request.message().to()) : senderJid);
+    auto &conversation = conversations[conversationJid];
+
+    if (element->part) {
+        // only stored, used by the message referencing it
+        conversation.addPart(*element->part);
+        return makeReadyTask<E2ee::DecryptResult>(E2ee::Decrypted());
+    }
+
+    QList<std::optional<QByteArray>> commits;
+    for (const auto &data : element->commits) {
+        commits.append(conversation.resolve(data));
+    }
 
     if (!element->welcome.isEmpty()) {
-        if (auto result = joinGroup(conversation, *element, peerJid); std::holds_alternative<QXmppError>(result)) {
-            q->warning(u"Could not join MLS group of %1: %2"_s.arg(peerJid, std::get<QXmppError>(result).description));
+        const auto welcome = conversation.resolve(element->welcome);
+        // In 1:1 chats only the devices of both JIDs may be members. The members of a room are
+        // not checked yet.
+        const auto allowedJids = groupChat ? QList<QString>() : QList { ownJid, conversationJid };
+        const auto lastCommit = commits.isEmpty() ? std::nullopt : commits.constLast();
+        if (!welcome) {
+            q->warning(u"Missing parts of the MLS Welcome from %1"_s.arg(senderJid));
+        } else if (auto result = joinGroup(conversation, *welcome, lastCommit, allowedJids); std::holds_alternative<QXmppError>(result)) {
+            q->warning(u"Could not join MLS group of %1: %2"_s.arg(conversationJid, std::get<QXmppError>(result).description));
         }
     }
 
@@ -351,8 +498,12 @@ QXmppTask<E2ee::DecryptResult> MlsManagerPrivate::decryptMessage(E2ee::DecryptRe
     auto &group = groupIt->second;
 
     // Commits that can not be applied are skipped, the payload may be decryptable anyway.
-    for (const auto &data : element->commits) {
-        const auto commit = parseMessage(data);
+    for (const auto &data : std::as_const(commits)) {
+        if (!data) {
+            q->warning(u"Missing parts of an MLS commit from %1"_s.arg(senderJid));
+            continue;
+        }
+        const auto commit = parseMessage(*data);
         if (!commit) {
             q->warning(u"Invalid MLS commit from %1"_s.arg(senderJid));
             continue;
@@ -415,16 +566,17 @@ QXmppTask<E2ee::DecryptResult> MlsManagerPrivate::decryptMessage(E2ee::DecryptRe
     \inmodule QXmpp
     \inheaderfile QXmppMlsManager.h
 
-    \brief Experimental end-to-end encryption of 1:1 chats with Messaging Layer Security
-    (\l{https://www.rfc-editor.org/rfc/rfc9420}{RFC 9420}).
+    \brief Experimental end-to-end encryption of 1:1 chats and MUC rooms with Messaging Layer
+    Security (\l{https://www.rfc-editor.org/rfc/rfc9420}{RFC 9420}).
 
     Each device publishes one key package via PEP. The groups of a chat contain all devices of
-    both JIDs; commits and Welcomes are sent together with the messages. There is no server
-    ordering the commits: concurrent commits are resolved by every device in the same way, the
-    commit with the lowest hash wins.
+    both JIDs, the groups of a room all devices of its members (see
+    QXmpp::Messages::ResolveRecipients). Commits and Welcomes are sent together with the
+    messages, large ones in parts in messages before. There is no server ordering the commits:
+    concurrent commits are resolved by every device in the same way, the longest branch wins and
+    of equally long ones the one with the lowest commit hash.
 
-    This is a draft. The protocol is not specified in a XEP, the state is only kept in memory and
-    group chats are not supported.
+    This is a draft. The protocol is not specified in a XEP and the state is only kept in memory.
 
     \since QXmpp 1.18
 */

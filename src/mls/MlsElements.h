@@ -23,20 +23,60 @@ inline constexpr QStringView ns_mls = u"urn:qxmpp:mls:0";
 // PEP node with one item per device, the item ID is the device ID.
 inline constexpr QStringView ns_mls_devices = u"urn:qxmpp:mls:0:devices";
 
+// An MLS message contained in the element or, if it is too large, sent in parts in the messages
+// before. A part is referenced by its SHA-256 hash and the number of parts.
+struct Data {
+    QByteArray content;
+    QByteArray hash;
+    quint32 parts = 0;
+
+    Data() = default;
+    Data(QByteArray content) : content(std::move(content)) { }
+    static Data reference(QByteArray hash, quint32 parts)
+    {
+        Data data;
+        data.hash = std::move(hash);
+        data.parts = parts;
+        return data;
+    }
+
+    bool isEmpty() const { return content.isEmpty() && parts == 0; }
+    bool isReference() const { return parts > 0; }
+
+    bool operator==(const Data &) const = default;
+};
+
+// A part of a large MLS message.
+struct Part {
+    QByteArray hash;
+    quint32 index = 0;
+    QByteArray content;
+
+    bool operator==(const Part &) const = default;
+};
+
 // The element of an encrypted message:
 //
 // <mls xmlns='urn:qxmpp:mls:0' group='base64'>
-//   <welcome>base64</welcome>       for devices added by the commit
-//   <commit>base64</commit>         handshake messages to apply before the payload
-//   <payload>base64</payload>       the SCE envelope, encrypted as MLS application message
+//   <welcome>base64</welcome>              for devices added by the commit
+//   <commit>base64</commit>                handshake messages to apply before the payload
+//   <commit hash='base64' parts='2'/>      a handshake message sent in parts
+//   <payload>base64</payload>              the SCE envelope, encrypted as MLS application message
+// </mls>
+//
+// The parts are sent in messages of their own, before the message referencing them:
+//
+// <mls xmlns='urn:qxmpp:mls:0' group='base64'>
+//   <part hash='base64' index='0'>base64</part>
 // </mls>
 struct Element {
     static constexpr std::tuple XmlTag = { u"mls", ns_mls };
 
     QByteArray groupId;
-    QByteArray welcome;
-    QList<QByteArray> commits;
+    Data welcome;
+    QList<Data> commits;
     QByteArray payload;
+    std::optional<Part> part;
 
     static std::optional<Element> fromDom(const QDomElement &element);
     void toXml(QXmlStreamWriter *writer) const;

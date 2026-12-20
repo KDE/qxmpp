@@ -1,6 +1,6 @@
 # Experimental MLS encryption
 
-Draft of end-to-end encryption for 1:1 chats with Messaging Layer Security
+Draft of end-to-end encryption for 1:1 chats and MUC rooms with Messaging Layer Security
 ([RFC 9420](https://www.rfc-editor.org/rfc/rfc9420)), based on
 [MLSpp](https://github.com/cisco/mlspp). Build with `-DBUILD_MLS=ON`.
 
@@ -18,8 +18,9 @@ credential is a basic credential with the identity `xmpp:<bare JID>`.
 </item>
 ```
 
-A chat uses an MLS group containing all devices of both JIDs. Commits and Welcomes are sent with
-the messages, so carbon copies and MAM deliver them to all devices:
+A chat uses an MLS group containing all devices of both JIDs, a MUC room one containing all
+devices of its members. Commits and Welcomes are sent with the messages, so carbon copies and MAM
+(of the account or the room) deliver them to all devices:
 
 ```xml
 <message to='bob@example.org' type='chat'>
@@ -31,9 +32,47 @@ the messages, so carbon copies and MAM deliver them to all devices:
 </message>
 ```
 
-The payload is an SCE envelope (XEP-0420) encrypted as MLS application message. Before sending, a
-device adds missing devices of the device lists and removes others, and updates its own leaf
-every 50 messages.
+The payload is an SCE envelope (XEP-0420) encrypted as MLS application message, its recipient is
+the room in group chats. Before sending, a device adds missing devices of the device lists and
+removes others, and updates its own leaf every 50 messages.
+
+### Large handshake messages
+
+Servers only need to accept stanzas of 10000 bytes (RFC 6120, section 13.12), on every connection
+on the way: the own c2s connection, s2s and the c2s connections of the recipients. The limit
+announced by the own server (XEP-0478) does not tell anything about the others, so a fixed limit
+is used: if the MLS messages of a stanza exceed 7000 bytes in Base64, the largest Welcomes and
+commits are sent in parts of 5200 bytes (6936 in Base64), each in a message of its own, before the
+message referencing them. With post-quantum keys this is the case for most Welcomes and many
+commits.
+
+```xml
+<message to='bob@example.org' type='chat'>
+  <mls xmlns='urn:qxmpp:mls:0' group='base64'>
+    <part hash='base64' index='0'>base64</part>
+  </mls>
+  <store xmlns='urn:xmpp:hints'/>
+</message>
+<message to='bob@example.org' type='chat'>
+  <mls xmlns='urn:qxmpp:mls:0' group='base64'>
+    <welcome hash='base64' parts='2'/>
+    <payload>base64</payload>
+  </mls>
+</message>
+```
+
+The hash is the SHA-256 hash of the complete MLS message. The parts are stored where the messages
+are: in the archives of the recipients or of the room, a single member can not delete them. They
+are written to the stream before the message referencing them and servers keep the order, so the
+parts are received first, also via carbons and MAM.
+
+### MUC rooms
+
+The room is the delivery service: it distributes the handshake messages to all members and keeps
+them in its archive. The room must be non-anonymous, the members are those of the
+`ResolveRecipients` hook (members and occupants, like with OMEMO); members without devices can not
+read the messages. Messages are only accepted from the real JID of the occupant, resolved by
+QXmppMucManagerV2.
 
 ## Forks
 
@@ -52,4 +91,7 @@ If both sides create a group at the same time, the one with the lowest ID is use
 - The key package is reused for all groups (like a last resort key package).
 - No trust management: all devices of the device lists are added.
 - Device lists are cached until a PEP notification, which requires a presence subscription.
-- No group chats.
+- The members of a room in a received Welcome are not checked against the room.
+- Missing parts are not requested again (e.g. via MAM), the message can not be decrypted then.
+- Concurrent commits in rooms are resolved like in 1:1 chats, not by the order of the room. This
+  also works with several rooms or archives delivering them in different orders.
