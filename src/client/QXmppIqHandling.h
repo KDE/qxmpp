@@ -12,8 +12,6 @@
 #include "QXmppUtils_p.h"
 #include "QXmppXmlTags_p.h"
 
-#include "StringLiterals.h"
-
 #include <QDomElement>
 
 namespace QXmpp {
@@ -103,7 +101,7 @@ bool handleIqType(Handler handler,
                 iq->setE2eeMetadata(e2eeMetadata);
             }
 
-            processHandleIqResult(client, element.attribute(u"id"_s), element.attribute(u"from"_s), e2eeMetadata,
+            processHandleIqResult(client, element.attribute(QStringLiteral("id")), element.attribute(QStringLiteral("from")), e2eeMetadata,
                                   invokeIqHandler(std::forward<Handler>(handler), std::move(*iq)));
             return true;
         }
