@@ -138,18 +138,30 @@ void tst_MlsGroup::elements()
 }
 
 // handshake messages sent in parts
+static QXmppHash hash(HashAlgorithm algorithm, const QByteArray &value)
+{
+    QXmppHash hash;
+    hash.setAlgorithm(algorithm);
+    hash.setHash(value);
+    return hash;
+}
+
+// handshake messages sent in parts
 void tst_MlsGroup::partElements()
 {
     const Mls::Private::Element element {
         .groupId = QByteArray("group"),
-        .welcome = Data::reference(QByteArray("hash1"), 2),
-        .commits = { QByteArray("commit1"), Data::reference(QByteArray("hash2"), 3) },
+        .welcome = Data::reference({ hash(HashAlgorithm::Sha256, "hash1") }, 2),
+        .commits = { QByteArray("commit1"), Data::reference({ hash(HashAlgorithm::Sha256, "hash2"), hash(HashAlgorithm::Blake2b_256, "hash3") }, 3) },
         .payload = QByteArray("payload"),
     };
     const auto xml = u"<mls xmlns=\"urn:qxmpp:mls:0\" group=\"Z3JvdXA=\">"
-                     "<welcome hash=\"aGFzaDE=\" parts=\"2\"/>"
+                     "<welcome parts=\"2\"><hash xmlns=\"urn:xmpp:hashes:2\" algo=\"sha-256\">aGFzaDE=</hash></welcome>"
                      "<commit>Y29tbWl0MQ==</commit>"
-                     "<commit hash=\"aGFzaDI=\" parts=\"3\"/>"
+                     "<commit parts=\"3\">"
+                     "<hash xmlns=\"urn:xmpp:hashes:2\" algo=\"sha-256\">aGFzaDI=</hash>"
+                     "<hash xmlns=\"urn:xmpp:hashes:2\" algo=\"blake2b-256\">aGFzaDM=</hash>"
+                     "</commit>"
                      "<payload>cGF5bG9hZA==</payload>"
                      "</mls>"_s;
     QCOMPARE(Mls::Private::Element::fromDom(xmlToDom(xml)), element);
@@ -158,16 +170,25 @@ void tst_MlsGroup::partElements()
 
     const Mls::Private::Element part {
         .groupId = QByteArray("group"),
-        .part = Part { QByteArray("hash1"), 1, QByteArray("part") },
+        .part = Part { { hash(HashAlgorithm::Sha256, "hash1") }, 1, QByteArray("part") },
     };
-    const auto partXml = u"<mls xmlns=\"urn:qxmpp:mls:0\" group=\"Z3JvdXA=\"><part hash=\"aGFzaDE=\" index=\"1\">cGFydA==</part></mls>"_s;
+    const auto partXml = u"<mls xmlns=\"urn:qxmpp:mls:0\" group=\"Z3JvdXA=\"><part index=\"1\">"
+                         "<hash xmlns=\"urn:xmpp:hashes:2\" algo=\"sha-256\">aGFzaDE=</hash>"
+                         "<data>cGFydA==</data>"
+                         "</part></mls>"_s;
     QCOMPARE(Mls::Private::Element::fromDom(xmlToDom(partXml)), part);
     auto partCopy = part;
     serializePacket(partCopy, partXml.toUtf8());
 
     // a reference needs a hash and at least one part
-    QVERIFY(!Mls::Private::Element::fromDom(xmlToDom(u"<mls xmlns=\"urn:qxmpp:mls:0\" group=\"Z3JvdXA=\"><commit hash=\"aGFzaDI=\" parts=\"0\"/></mls>"_s)));
+    QVERIFY(!Mls::Private::Element::fromDom(xmlToDom(u"<mls xmlns=\"urn:qxmpp:mls:0\" group=\"Z3JvdXA=\"><commit parts=\"0\"><hash xmlns=\"urn:xmpp:hashes:2\" algo=\"sha-256\">aGFzaDI=</hash></commit></mls>"_s)));
     QVERIFY(!Mls::Private::Element::fromDom(xmlToDom(u"<mls xmlns=\"urn:qxmpp:mls:0\" group=\"Z3JvdXA=\"><commit parts=\"2\"/></mls>"_s)));
+
+    // the strongest secure algorithm is used, unknown and insecure ones are ignored
+    QCOMPARE(strongestHash({ hash(HashAlgorithm::Sha256, "a"), hash(HashAlgorithm::Sha512, "b"), hash(HashAlgorithm::Unknown, "c") })->algorithm(), HashAlgorithm::Sha512);
+    QVERIFY(!strongestHash({ hash(HashAlgorithm::Sha1, "a"), hash(HashAlgorithm::Md5, "b") }));
+    QVERIFY(matches(calculateHash(HashAlgorithm::Sha3_256, "data"), "data"));
+    QVERIFY(!matches(calculateHash(HashAlgorithm::Sha3_256, "data"), "other"));
 }
 
 void tst_MlsGroup::messages()
@@ -741,7 +762,7 @@ void tst_MlsManager::missingPart()
 
     // a modified part does not match the hash
     auto modified = stanzas;
-    const auto start = modified[0].indexOf(u"\">"_s, modified[0].indexOf(u"<part "_s)) + 2;
+    const auto start = modified[0].indexOf(u"<data>"_s) + 6;
     modified[0][start] = modified[0][start] == u'A' ? u'B' : u'A';
     QCOMPARE(bobPhone.receive(alice, modified.join(QString())), QList { QString() });
     QVERIFY(bobPhone.decryptionError.has_value());

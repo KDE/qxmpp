@@ -71,7 +71,9 @@ public:
     // Adds the states of a group joined again, e.g. via the Welcome of another branch.
     void merge(Group &&other);
 
-    static QByteArray commitHash(const mls::MLSMessage &commit);
+    // Identifies a commit for the resolution of forks: RefHash (RFC 9420, section 5.2) with the
+    // hash function of the cipher suite.
+    static QByteArray commitHash(const mls::CipherSuite &suite, const mls::MLSMessage &commit);
 
     const Bytes &id() const { return m_id; }
     // Epoch of the canonical state.
@@ -127,6 +129,7 @@ private:
     void prune();
 
     Bytes m_id;
+    mls::CipherSuite m_suite;
     std::map<uint64_t, Node> m_nodes;
     uint64_t m_nextNodeId = 0;
     uint64_t m_canonical = 0;

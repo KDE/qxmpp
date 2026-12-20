@@ -75,9 +75,9 @@ struct HashVerificationResult {
 using HashingResultPtr = std::shared_ptr<HashingResult>;
 using HashVerificationResultPtr = std::shared_ptr<HashVerificationResult>;
 
-std::optional<QCryptographicHash::Algorithm> toQCryptographicHashAlgorithm(HashAlgorithm algorithm);
-bool isHashingAlgorithmSecure(HashAlgorithm algorithm);
-uint16_t hashPriority(HashAlgorithm algorithm);
+QXMPP_EXPORT std::optional<QCryptographicHash::Algorithm> toQCryptographicHashAlgorithm(HashAlgorithm algorithm);
+QXMPP_EXPORT bool isHashingAlgorithmSecure(HashAlgorithm algorithm);
+QXMPP_EXPORT uint16_t hashPriority(HashAlgorithm algorithm);
 
 // The device is read in another thread without an event loop, so it must deliver its data without
 // one, like QFile or QBuffer (not QNetworkReply, QTcpSocket or QProcess). Afterwards, it has no

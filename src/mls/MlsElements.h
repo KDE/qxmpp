@@ -5,6 +5,7 @@
 #ifndef MLSELEMENTS_H
 #define MLSELEMENTS_H
 
+#include "QXmppHash.h"
 #include "QXmppPubSubBaseItem.h"
 
 #include <optional>
@@ -24,18 +25,19 @@ inline constexpr QStringView ns_mls = u"urn:qxmpp:mls:0";
 inline constexpr QStringView ns_mls_devices = u"urn:qxmpp:mls:0:devices";
 
 // An MLS message contained in the element or, if it is too large, sent in parts in the messages
-// before. A part is referenced by its SHA-256 hash and the number of parts.
+// before. The parts are referenced by hashes of the complete MLS message (XEP-0300) and their
+// number.
 struct Data {
     QByteArray content;
-    QByteArray hash;
+    QList<QXmppHash> hashes;
     quint32 parts = 0;
 
     Data() = default;
     Data(QByteArray content) : content(std::move(content)) { }
-    static Data reference(QByteArray hash, quint32 parts)
+    static Data reference(QList<QXmppHash> hashes, quint32 parts)
     {
         Data data;
-        data.hash = std::move(hash);
+        data.hashes = std::move(hashes);
         data.parts = parts;
         return data;
     }
@@ -43,31 +45,42 @@ struct Data {
     bool isEmpty() const { return content.isEmpty() && parts == 0; }
     bool isReference() const { return parts > 0; }
 
-    bool operator==(const Data &) const = default;
+    bool operator==(const Data &other) const;
 };
 
-// A part of a large MLS message.
+// A part of a large MLS message, with the hashes of the complete message.
 struct Part {
-    QByteArray hash;
+    QList<QXmppHash> hashes;
     quint32 index = 0;
     QByteArray content;
 
-    bool operator==(const Part &) const = default;
+    bool operator==(const Part &other) const;
 };
+
+// The strongest hash with a secure algorithm supported by QXmpp.
+std::optional<QXmppHash> strongestHash(const QList<QXmppHash> &hashes);
+// Whether the hash matches the data, it must be supported.
+bool matches(const QXmppHash &hash, const QByteArray &data);
+QXmppHash calculateHash(QXmpp::HashAlgorithm algorithm, const QByteArray &data);
 
 // The element of an encrypted message:
 //
 // <mls xmlns='urn:qxmpp:mls:0' group='base64'>
 //   <welcome>base64</welcome>              for devices added by the commit
 //   <commit>base64</commit>                handshake messages to apply before the payload
-//   <commit hash='base64' parts='2'/>      a handshake message sent in parts
+//   <commit parts='2'>                     a handshake message sent in parts
+//     <hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>base64</hash>
+//   </commit>
 //   <payload>base64</payload>              the SCE envelope, encrypted as MLS application message
 // </mls>
 //
 // The parts are sent in messages of their own, before the message referencing them:
 //
 // <mls xmlns='urn:qxmpp:mls:0' group='base64'>
-//   <part hash='base64' index='0'>base64</part>
+//   <part index='0'>
+//     <hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>base64</hash>
+//     <data>base64</data>
+//   </part>
 // </mls>
 struct Element {
     static constexpr std::tuple XmlTag = { u"mls", ns_mls };

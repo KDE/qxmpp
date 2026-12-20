@@ -49,19 +49,26 @@ commits.
 ```xml
 <message to='bob@example.org' type='chat'>
   <mls xmlns='urn:qxmpp:mls:0' group='base64'>
-    <part hash='base64' index='0'>base64</part>
+    <part index='0'>
+      <hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>base64</hash>
+      <data>base64</data>
+    </part>
   </mls>
   <store xmlns='urn:xmpp:hints'/>
 </message>
 <message to='bob@example.org' type='chat'>
   <mls xmlns='urn:qxmpp:mls:0' group='base64'>
-    <welcome hash='base64' parts='2'/>
+    <welcome parts='2'>
+      <hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>base64</hash>
+    </welcome>
     <payload>base64</payload>
   </mls>
 </message>
 ```
 
-The hash is the SHA-256 hash of the complete MLS message. The parts are stored where the messages
+The hashes (XEP-0300) are those of the complete MLS message, there may be several with different
+algorithms. Receivers use the strongest secure algorithm they support to identify and verify the
+parts, so the algorithm can be replaced later. QXmpp sends SHA-256. The parts are stored where the messages
 are: in the archives of the recipients or of the room, a single member can not delete them. They
 are written to the stream before the message referencing them and servers keep the order, so the
 parts are received first, also via carbons and MAM.
@@ -78,8 +85,10 @@ QXmppMucManagerV2.
 
 There is no server ordering the commits. Concurrent commits create forks, which every device
 resolves in the same way: the branch reaching the highest epoch wins, of equally long ones the one
-with the lowest commit hash. The states of the last epochs are kept, so commits received late can
-still be applied and messages sent in a losing branch decrypted. A device added in several
+with the lowest commit hash. The commit hash is the RefHash (RFC 9420, section 5.2) with the label
+`urn:qxmpp:mls:0 Commit Reference`, its hash function is the one of the cipher suite of the group.
+The states of the last epochs are kept, so commits received late can still be applied and
+messages sent in a losing branch decrypted. A device added in several
 branches at once joins all of them; the commit sent with a Welcome identifies its branch.
 
 If both sides create a group at the same time, the one with the lowest ID is used.

@@ -19,6 +19,7 @@
 #include "MlsGroup.h"
 #include "StringLiterals.h"
 
+#include <array>
 #include <hpke/random.h>
 #include <map>
 #include <unordered_map>
@@ -42,6 +43,8 @@ constexpr size_t GROUP_ID_SIZE = 16;
 constexpr qsizetype MAX_INLINE_SIZE = 7000;
 // Size of a part of a larger MLS message, 6936 bytes in Base64.
 constexpr qsizetype PART_SIZE = 5200;
+// Algorithms of the hashes referencing parts (XEP-0300). Receivers use the strongest they support.
+constexpr std::array PART_HASH_ALGORITHMS = { HashAlgorithm::Sha256 };
 // Number of large MLS messages whose received parts are kept per conversation.
 constexpr size_t MAX_STORED_PART_SETS = 32;
 
@@ -55,28 +58,43 @@ struct Device {
 struct Conversation {
     std::map<QByteArray, Group> groups;
     int messagesSinceUpdate = 0;
-    // received parts of large MLS messages by hash and index, oldest set first
-    std::vector<std::pair<QByteArray, std::map<quint32, QByteArray>>> parts;
+    // received parts of large MLS messages by the strongest hash and index, oldest set first
+    std::vector<std::pair<QXmppHash, std::map<quint32, QByteArray>>> parts;
+
+    auto findParts(const QXmppHash &hash)
+    {
+        return std::ranges::find_if(parts, [&](const auto &entry) {
+            return entry.first.algorithm() == hash.algorithm() && entry.first.hash() == hash.hash();
+        });
+    }
 
     void addPart(const Part &part)
     {
-        auto it = std::ranges::find(parts, part.hash, &decltype(parts)::value_type::first);
+        const auto hash = strongestHash(part.hashes);
+        if (!hash) {
+            return;
+        }
+        auto it = findParts(*hash);
         if (it == parts.end()) {
             if (parts.size() >= MAX_STORED_PART_SETS) {
                 parts.erase(parts.begin());
             }
-            it = parts.insert(parts.end(), { part.hash, {} });
+            it = parts.insert(parts.end(), { *hash, {} });
         }
         it->second[part.index] = part.content;
     }
 
     // The content of the data, assembled from the received parts if it has been sent in parts.
-    std::optional<QByteArray> resolve(const Data &data) const
+    std::optional<QByteArray> resolve(const Data &data)
     {
         if (!data.isReference()) {
             return data.content;
         }
-        const auto it = std::ranges::find(parts, data.hash, &decltype(parts)::value_type::first);
+        const auto hash = strongestHash(data.hashes);
+        if (!hash) {
+            return {};
+        }
+        const auto it = findParts(*hash);
         if (it == parts.end() || it->second.size() != data.parts || it->second.rbegin()->first != data.parts - 1) {
             return {};
         }
@@ -84,7 +102,7 @@ struct Conversation {
         for (const auto &[_, part] : it->second) {
             content += part;
         }
-        if (QCryptographicHash::hash(content, QCryptographicHash::Sha256) != data.hash) {
+        if (!matches(*hash, content)) {
             return {};
         }
         return content;
@@ -198,15 +216,18 @@ private:
 // Sends the content of the data in parts and replaces it by a reference to them.
 void MlsManagerPrivate::sendInParts(const QString &to, bool groupChat, const QByteArray &groupId, Data &data)
 {
-    const auto hash = QCryptographicHash::hash(data.content, QCryptographicHash::Sha256);
+    QList<QXmppHash> hashes;
+    for (const auto algorithm : PART_HASH_ALGORITHMS) {
+        hashes.append(calculateHash(algorithm, data.content));
+    }
     const auto count = quint32((data.content.size() + PART_SIZE - 1) / PART_SIZE);
     for (quint32 index = 0; index < count; index++) {
         Mls::Private::Element element;
         element.groupId = groupId;
-        element.part = Part { hash, index, data.content.mid(index * PART_SIZE, PART_SIZE) };
+        element.part = Part { hashes, index, data.content.mid(index * PART_SIZE, PART_SIZE) };
         q->client()->send(PartMessage(to, groupChat, std::move(element)));
     }
-    data = Data::reference(hash, count);
+    data = Data::reference(std::move(hashes), count);
 }
 
 // Generates the keys of this device on the first login and publishes its key package.
@@ -277,16 +298,16 @@ QXmppTask<Result<std::vector<Device>>> MlsManagerPrivate::requestDevices(QString
 // JIDs whose devices may be members, empty if not checked.
 Result<Success> MlsManagerPrivate::joinGroup(Conversation &conversation, const QByteArray &welcomeData, const std::optional<QByteArray> &lastCommit, const QList<QString> &allowedJids)
 {
-    QByteArray commitHash;
-    if (lastCommit) {
-        if (const auto commit = parseMessage(*lastCommit)) {
-            commitHash = Group::commitHash(*commit);
-        }
-    }
     const auto message = parseMessage(welcomeData);
     const auto *welcome = message ? var::get_if<mls::Welcome>(&message->message) : nullptr;
     if (!welcome) {
         return QXmppError { u"Invalid MLS Welcome"_s, {} };
+    }
+    QByteArray commitHash;
+    if (lastCommit) {
+        if (const auto commit = parseMessage(*lastCommit)) {
+            commitHash = Group::commitHash(welcome->cipher_suite, *commit);
+        }
     }
     auto joined = Group::join(*identity, *welcome, commitHash);
     if (auto *error = std::get_if<QXmppError>(&joined)) {

@@ -105,9 +105,13 @@ Identity Identity::generate(mls::CipherSuite suite, const QString &jid)
     };
 }
 
-QByteArray Group::commitHash(const mls::MLSMessage &commit)
+QByteArray Group::commitHash(const mls::CipherSuite &suite, const mls::MLSMessage &commit)
 {
-    return QCryptographicHash::hash(serialize(commit), QCryptographicHash::Sha256);
+    static const auto label = [] {
+        const std::string_view text = "urn:qxmpp:mls:0 Commit Reference";
+        return Bytes(std::vector<uint8_t>(text.begin(), text.end()));
+    }();
+    return toByteArray(suite.raw_ref(label, toBytes(serialize(commit))));
 }
 
 static size_t paddingSize(size_t size)
@@ -129,7 +133,7 @@ static bool removesLeaf(const mls::Commit &commit, mls::LeafIndex index)
 }
 
 Group::Group(Bytes id, mls::State state, QByteArray commitHash)
-    : m_id(std::move(id))
+    : m_id(std::move(id)), m_suite(state.cipher_suite())
 {
     const auto epoch = state.epoch();
     m_canonical = addNode(Node { .state = std::move(state), .epoch = epoch, .commitHash = std::move(commitHash), .parent = {} });
@@ -214,7 +218,7 @@ Result<Group::Commit> Group::commit(const std::vector<mls::KeyPackage> &adds, co
         auto [message, welcome, next] = state.commit(leafSecret, options, mls::MessageOpts { .encrypt = true, .authenticated_data = {}, .padding_size = 0 });
 
         const auto epoch = next.epoch();
-        addNode(Node { .state = std::move(next), .epoch = epoch, .commitHash = commitHash(message), .parent = m_canonical });
+        addNode(Node { .state = std::move(next), .epoch = epoch, .commitHash = commitHash(m_suite, message), .parent = m_canonical });
         updateCanonical();
         prune();
 
@@ -233,7 +237,7 @@ Result<Group::CommitHandling> Group::handleCommit(const mls::MLSMessage &commit)
     if (commit.group_id() != m_id) {
         return QXmppError { u"The MLS commit is for another group"_s, {} };
     }
-    const auto hash = commitHash(commit);
+    const auto hash = commitHash(m_suite, commit);
     if (std::ranges::any_of(m_nodes, [&](const auto &entry) { return entry.second.commitHash == hash; })) {
         return CommitHandling::Duplicate;
     }
