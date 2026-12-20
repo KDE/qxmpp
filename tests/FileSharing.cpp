@@ -3421,9 +3421,17 @@ void tst_QXmppFileSharingManager::fetchSize()
     QCOMPARE(server.requests.size(), 1);
     QVERIFY(server.requests.constFirst().startsWith("HEAD "));
 
+    // without the authentication tag of AES-GCM
     QXmppEncryptedFileSource encryptedSource;
+    encryptedSource.setCipher(Aes256GcmNoPad);
     encryptedSource.setHttpSources({ QXmppHttpFileSource(server.url()) });
     QXmppFileShare encryptedFileShare;
+    encryptedFileShare.setEncryptedSourecs({ encryptedSource });
+    task = manager->fetchSize(encryptedFileShare);
+    QTRY_VERIFY(task.isFinished());
+    QCOMPARE(expectFutureVariant<quint64>(task), 12345 - 16);
+
+    encryptedSource.setCipher(Aes256CbcPkcs7);
     encryptedFileShare.setEncryptedSourecs({ encryptedSource });
     task = manager->fetchSize(encryptedFileShare);
     QTRY_VERIFY(task.isFinished());

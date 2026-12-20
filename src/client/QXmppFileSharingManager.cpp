@@ -2910,8 +2910,9 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
     downloadFile(). That allows applications to decide about downloading large files, e.g. to ask
     the user.
 
-    For encrypted files, it is the size of the encrypted data, which may be slightly larger than
-    the file, e.g. because of an authentication tag or a padding.
+    For files encrypted with AES-GCM, the authentication tag appended to the encrypted data is not
+    counted (\xep{0454}{OMEMO Media Sharing}). For files encrypted with AES-CBC, it is the size of
+    the encrypted data, which is up to 16 bytes larger than the file because of the padding.
 
     \since QXmpp 1.18
 */
@@ -2922,6 +2923,7 @@ QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingMan
     // the first source with a URL that the registered HTTP provider can download
     std::shared_ptr<QXmppHttpFileSharingProvider> httpProvider;
     QUrl url;
+    bool tagAppended = false;
     fileShare.visitSources([&](const std::any &source) {
         if (!providerForSource(source)) {
             return false;
@@ -2930,6 +2932,7 @@ QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingMan
             url = httpSource->url();
         } else if (const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&source); encryptedSource && !encryptedSource->httpSources().isEmpty()) {
             url = encryptedSource->httpSources().constFirst().url();
+            tagAppended = encryptedSource->cipher() == Aes128GcmNoPad || encryptedSource->cipher() == Aes256GcmNoPad;
         } else {
             return false;
         }
@@ -2942,9 +2945,16 @@ QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingMan
 
     QXmppPromise<Result> promise;
     auto task = promise.task();
-    QXmpp::Private::FileSharingManagerImpl::fetchSize(*httpProvider, url, [promise = std::move(promise)](std::variant<quint64, QXmppError> result) mutable {
+    QXmpp::Private::FileSharingManagerImpl::fetchSize(*httpProvider, url, [promise = std::move(promise), tagAppended](std::variant<quint64, QXmppError> result) mutable {
         if (auto *size = std::get_if<quint64>(&result)) {
-            promise.finish(*size);
+            constexpr quint64 GcmTagSize = 16;
+            if (!tagAppended) {
+                promise.finish(*size);
+            } else if (*size >= GcmTagSize) {
+                promise.finish(*size - GcmTagSize);
+            } else {
+                promise.finish(toTransferError(transferError(u"The encrypted file is too small to contain an authentication tag"_s, FileSharing::TransferError::Type::IntegrityError)));
+            }
         } else {
             promise.finish(toTransferError(std::get<QXmppError>(std::move(result))));
         }
