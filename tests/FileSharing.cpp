@@ -1241,6 +1241,7 @@ private:
     Q_SLOT void downloadCutOff();
     Q_SLOT void downloadCutOffLarge_data();
     Q_SLOT void downloadCutOffLarge();
+    Q_SLOT void downloadAbortTooLarge_data();
     Q_SLOT void downloadAbortTooLarge();
     Q_SLOT void downloadUnencryptedNotCutOff();
     Q_SLOT void metadataSize_data();
@@ -1874,19 +1875,23 @@ void tst_QXmppFileEncryption::downloadCutOff()
     QCOMPARE(QFileInfo(path).size(), outputSize);
 }
 
-// For large files, the tolerance is 10 % of their size.
+// For large files, the tolerance is 10 % of their size. Without a hash, the size is exact.
 void tst_QXmppFileEncryption::downloadCutOffLarge_data()
 {
     QTest::addColumn<int>("padding");
+    QTest::addColumn<bool>("hashed");
     QTest::addColumn<bool>("success");
 
-    QTest::newRow("max-padding") << 2 * 1024 * 1024 << true;
-    QTest::newRow("too-large") << 2 * 1024 * 1024 + 1 << false;
+    QTest::newRow("max-padding") << 2 * 1024 * 1024 << true << true;
+    QTest::newRow("too-large") << 2 * 1024 * 1024 + 1 << true << false;
+    QTest::newRow("no-hash") << 0 << false << true;
+    QTest::newRow("no-hash-padding") << 1 << false << false;
 }
 
 void tst_QXmppFileEncryption::downloadCutOffLarge()
 {
     QFETCH(int, padding);
+    QFETCH(bool, hashed);
     QFETCH(bool, success);
 
     const QByteArray data(20 * 1024 * 1024, 'a');
@@ -1897,6 +1902,12 @@ void tst_QXmppFileEncryption::downloadCutOffLarge()
     source.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/file"_s)) });
     QXmppFileMetadata metadata;
     metadata.setSize(data.size());
+    if (hashed) {
+        QXmppHash hash;
+        hash.setAlgorithm(HashAlgorithm::Sha256);
+        hash.setHash(QCryptographicHash::hash(data, QCryptographicHash::Sha256));
+        metadata.setHashes({ hash });
+    }
     QXmppFileShare file;
     file.setMetadata(metadata);
     file.setEncryptedSourecs({ source });
@@ -1917,9 +1928,22 @@ void tst_QXmppFileEncryption::downloadCutOffLarge()
     }
 }
 
-// The HTTP download is aborted if the file is much larger than its size.
+void tst_QXmppFileEncryption::downloadAbortTooLarge_data()
+{
+    QTest::addColumn<bool>("hashed");
+    QTest::addColumn<qint64>("maxReceived");
+
+    // additional bytes are only allowed with a hash verifying the file
+    QTest::newRow("hash") << true << qint64(1000 + 1024 * 1024);
+    QTest::newRow("no-hash") << false << qint64(1000);
+}
+
+// The HTTP download is aborted if the file is larger than its size allows.
 void tst_QXmppFileEncryption::downloadAbortTooLarge()
 {
+    QFETCH(bool, hashed);
+    QFETCH(qint64, maxReceived);
+
     QTcpServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost));
     bool disconnected = false;
@@ -1946,6 +1970,12 @@ void tst_QXmppFileEncryption::downloadAbortTooLarge()
     source.setHttpSources({ QXmppHttpFileSource(QUrl(u"http://127.0.0.1:%1/file"_s.arg(server.serverPort()))) });
     QXmppFileMetadata metadata;
     metadata.setSize(1000);
+    if (hashed) {
+        QXmppHash hash;
+        hash.setAlgorithm(HashAlgorithm::Sha256);
+        hash.setHash(QByteArray(32, 'h'));
+        metadata.setHashes({ hash });
+    }
     QXmppFileShare file;
     file.setMetadata(metadata);
     file.setEncryptedSourecs({ source });
@@ -1960,11 +1990,16 @@ void tst_QXmppFileEncryption::downloadAbortTooLarge()
     QByteArray output;
     auto buffer = std::make_unique<QBuffer>(&output);
     buffer->open(QIODevice::WriteOnly);
+    qint64 received = 0;
     auto download = manager.downloadFile(file, std::move(buffer));
+    connect(download.get(), &QXmppFileDownload::progressChanged, this, [&] { received = qint64(download->bytesTransferred()); });
     QTRY_VERIFY(download->isFinished());
     const auto result = download->result();
     QVERIFY(std::holds_alternative<QXmppError>(result));
-    QCOMPARE(std::get<QXmppError>(result).description, u"The file is much larger than its specified size."_s);
+    QCOMPARE(std::get<QXmppError>(result).description, u"The file is larger than its specified size."_s);
+    QVERIFY(output.size() <= 1000);
+    // the progress may lag behind by a few chunks
+    QVERIFY(received <= maxReceived + 256 * 1024);
     QCOMPARE(std::get<QXmppError>(result).value<QXmpp::FileSharing::TransferError>()->type, QXmpp::FileSharing::TransferError::Type::IntegrityError);
     QTRY_VERIFY(disconnected);
     QVERIFY(sent < 20 * 1024 * 1024);

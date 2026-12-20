@@ -358,14 +358,15 @@ private:
     std::shared_ptr<DownloadVerification> m_verification;
 };
 
-// Writes only the first bytes to the output and discards the rest. Fails if there are far more bytes
-// than expected, so e.g. a server can't cause endless downloads. Some are allowed, since files may be
-// padded to hide their size.
+// Writes only the first bytes to the output and discards the rest. Fails if there are more bytes
+// than allowed, so e.g. a server can't cause endless downloads.
 class TruncatingDevice : public QIODevice
 {
 public:
-    TruncatingDevice(std::unique_ptr<QIODevice> output, quint64 size, std::shared_ptr<bool> sizeExceeded)
-        : m_output(std::move(output)), m_remaining(size), m_allowedExcess(std::max(size / 10, MIN_ALLOWED_EXCESS)), m_sizeExceeded(std::move(sizeExceeded))
+    // Additional bytes up to 10 % of the size (at least 1 MiB) are allowed with
+    // allowExcess, e.g. a padding hiding the size of the file.
+    TruncatingDevice(std::unique_ptr<QIODevice> output, quint64 size, bool allowExcess, std::shared_ptr<bool> sizeExceeded)
+        : m_output(std::move(output)), m_remaining(size), m_allowedExcess(allowExcess ? std::max(size / 10, MIN_ALLOWED_EXCESS) : 0), m_sizeExceeded(std::move(sizeExceeded))
     {
         setOpenMode(m_output->openMode());
     }
@@ -382,7 +383,7 @@ public:
         const auto excess = quint64(len - writtenLen);
         if (excess > m_allowedExcess) {
             *m_sizeExceeded = true;
-            setErrorString(u"The file is much larger than its specified size."_s);
+            setErrorString(u"The file is larger than its specified size."_s);
             return -1;
         }
         if (writtenLen > 0 && m_output->write(data, writtenLen) != writtenLen) {
@@ -3416,7 +3417,8 @@ void QXmpp::Private::FileSharingManagerImpl::startUploading(QXmppFileSharingMana
 
     Decrypted files larger than the size in the metadata of the file share are cut off
     (\xep{0448}{Encryption for stateless file sharing}). The download fails if the additional bytes
-    are more than 10 % of the size and more than 1 MiB.
+    are more than 10 % of the size and more than 1 MiB, or if the file has no strong hash (e.g.
+    files shared via \xep{0454}{OMEMO Media Sharing} or with a size from fetchSize()).
 
     Returns an object that allows to track the progress of the download.
 */
@@ -3584,7 +3586,7 @@ std::shared_ptr<QXmppFileDownload> QXmpp::Private::FileSharingManagerImpl::start
     auto onProgress = [download](quint64 received, quint64 total) {
         download->reportProgress(received, total);
     };
-    // set if the decrypted file is much larger than specified
+    // set if the decrypted file is larger than allowed by its size
     auto sizeExceeded = std::make_shared<bool>(false);
 
     auto onFinished = [download, verification, fileToRestore, sizeExceeded](QXmppFileSharingProvider::DownloadResult result) mutable {
@@ -3599,7 +3601,7 @@ std::shared_ptr<QXmppFileDownload> QXmpp::Private::FileSharingManagerImpl::start
         };
 
         if (*sizeExceeded) {
-            finish(transferError(u"The file is much larger than its specified size."_s, FileSharing::TransferError::Type::IntegrityError));
+            finish(transferError(u"The file is larger than its specified size."_s, FileSharing::TransferError::Type::IntegrityError));
             return;
         }
         if (verification->sizeExceeded) {
@@ -3653,9 +3655,10 @@ std::shared_ptr<QXmppFileDownload> QXmpp::Private::FileSharingManagerImpl::start
             verification->remaining = *size;
         }
         std::unique_ptr<QIODevice> target = std::make_unique<VerifyingDevice>(std::move(output), verification);
-        // additional bytes of decrypted files must be cut off (XEP-0448), e.g. a padding
+        // Additional bytes of decrypted files must be cut off (XEP-0448), e.g. a padding. Without a
+        // hash (e.g. OMEMO Media Sharing or a size from fetchSize()), the size is exact.
         if (size && encrypted) {
-            target = std::make_unique<TruncatingDevice>(std::move(target), *size, sizeExceeded);
+            target = std::make_unique<TruncatingDevice>(std::move(target), *size, bool(verification->digest), sizeExceeded);
         }
         hasProvider = true;
         auto providerDownload = provider->downloadFile(source, std::move(target), std::move(onProgress), std::move(onFinished));
