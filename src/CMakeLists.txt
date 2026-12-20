@@ -475,3 +475,6 @@ install(
 if(BUILD_OMEMO)
     add_subdirectory(omemo)
 endif()
+if(BUILD_MLS)
+    add_subdirectory(mls)
+endif()

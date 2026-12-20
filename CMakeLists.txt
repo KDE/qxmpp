@@ -38,6 +38,7 @@ if(PkgConfig_FOUND)
     pkg_check_modules(OmemoC QUIET IMPORTED_TARGET libomemo-c)
     pkg_check_modules(GStreamer QUIET IMPORTED_TARGET gstreamer-1.0>=1.20)
 endif()
+find_package(MLSPP QUIET)
 
 include(GNUInstallDirs)
 
@@ -52,12 +53,14 @@ option(BUILD_DOCUMENTATION "Build HTML API documentation (requires ECM)." ${ECM_
 option(BUILD_DOCBOOK "Build DOCBOOK documentation." OFF)
 option(BUILD_EXAMPLES "Build examples." ON)
 option(BUILD_OMEMO "Build the OMEMO module." ${OmemoC_FOUND})
+option(BUILD_MLS "Build the experimental MLS module." OFF)
 option(WITH_GSTREAMER "Build with GStreamer support for Jingle." ${GStreamer_FOUND})
 option(WITH_ENCRYPTION "Build with OpenSSL for OMEMO or encrypted file sharing. Resulting binaries are LGPL-3.0+." ${OPENSSL_FOUND})
 option(ENABLE_ASAN "Build with address sanitizer." OFF)
 
 set(QXMPP_TARGET QXmppQt${QT_VERSION_MAJOR})
 set(QXMPPOMEMO_TARGET QXmppOmemoQt${QT_VERSION_MAJOR})
+set(QXMPPMLS_TARGET QXmppMlsQt${QT_VERSION_MAJOR})
 
 add_definitions(
     -DQT_DISABLE_DEPRECATED_BEFORE=0x060900
@@ -168,6 +171,15 @@ if(BUILD_OMEMO)
     endif()
     if(NOT WITH_ENCRYPTION)
         message(FATAL_ERROR "BUILD_OMEMO requires OpenSSL (WITH_ENCRYPTION=ON)")
+    endif()
+endif()
+
+if(BUILD_MLS)
+    if(NOT MLSPP_FOUND)
+        message(FATAL_ERROR "BUILD_MLS requires MLSpp (find_package(MLSPP))")
+    endif()
+    if(NOT WITH_ENCRYPTION)
+        message(FATAL_ERROR "BUILD_MLS requires OpenSSL (WITH_ENCRYPTION=ON)")
     endif()
 endif()
 
