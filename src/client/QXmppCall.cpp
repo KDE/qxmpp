@@ -792,8 +792,9 @@ void QXmppCall::decline()
     the sound server can apply its call policies, e.g. switch Bluetooth headsets to their headset
     profile. QXmpp sets the stream property \c media.role of \c pulsesink, \c pulsesrc,
     \c pipewiresink and \c pipewiresrc, also inside \c autoaudiosink and \c autoaudiosrc, and
-    \c stream-type of \c openslessink and \c preset of \c openslessrc. Values set by the
-    application are kept.
+    \c stream-type of \c openslessink and \c preset of \c openslessrc. \c pipewiresink and
+    \c pipewiresrc also handle video, so they are only marked inside an audio element like
+    \c autoaudiosink. Values set by the application are kept.
 
     \since QXmpp 1.3
 */
