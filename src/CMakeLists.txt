@@ -55,7 +55,6 @@ set(INSTALL_HEADER_FILES
     base/QXmppMixInfoItem.h
     base/QXmppMixInvitation.h
     base/QXmppMixIq.h
-    base/QXmppMixIq_p.h
     base/QXmppMixParticipantItem.h
     base/QXmppMucData.h
     base/QXmppMucIq.h
