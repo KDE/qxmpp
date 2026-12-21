@@ -92,6 +92,7 @@ struct QXmppMucManagerV2Private {
     void handleJoinTimeout(const QString &roomJid);
     void handleHistoryIdleTimeout(const QString &roomJid);
     void finishRoomHistory(const QString &roomJid, QXmpp::Private::MucRoomData &data);
+    void finishSubjectChange(QXmpp::Private::MucRoomData &data, QXmpp::Result<> &&result);
     void handleLeaveTimeout(const QString &roomJid);
     void handleNickChangeTimeout(const QString &roomJid);
     void handleMessageTimeout(const QString &roomJid, const QString &originId);
