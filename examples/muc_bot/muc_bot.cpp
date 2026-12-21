@@ -73,7 +73,7 @@ private:
 
             // Observe subject changes reactively via QBindable
             m_subjectNotifier = room.subject().addNotifier([this]() {
-                qDebug() << "Subject:" << m_muc->findRoom(m_roomJid).value().subject().value();
+                qDebug() << "Subject:" << m_muc->findRoom(m_roomJid).value().subject().value().text;
             });
 
             // Observe joined state – e.g. to detect kicks or bans

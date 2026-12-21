@@ -20,7 +20,7 @@ The simplest use is a plain read. This is always safe and never needs any bookke
 
 \code
 auto room = *muc->findRoom(u"room@conference.example.org"_s);
-qDebug() << room.subject().value();
+qDebug() << room.subject().value().text;
 \endcode
 
 \section1 Observing changes
@@ -45,7 +45,7 @@ public:
         : m_room(std::move(room))
     {
         m_subjectNotifier = m_room.subject().addNotifier([this]() {
-            qDebug() << "subject changed:" << m_room.subject().value();
+            qDebug() << "subject changed:" << m_room.subject().value().text;
         });
     }
 
@@ -85,7 +85,7 @@ cleaner than a notifier when the goal is a derived value rather than a side effe
 QProperty<QString> m_windowTitle;
 
 m_windowTitle.setBinding([this] {
-    const auto subject = m_room.subject().value();
+    const auto subject = m_room.subject().value().text;
     return subject.isEmpty() ? m_room.jid() : subject;
 });
 \endcode
