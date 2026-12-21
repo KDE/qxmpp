@@ -7,6 +7,17 @@
 include(CMakeFindDependencyMacro)
 find_dependency(QXmppQt@QT_VERSION_MAJOR@)
 
+# dependencies of static builds (OpenSSL is found by QXmpp)
+if(NOT @BUILD_SHARED@)
+    find_dependency(PkgConfig)
+    pkg_check_modules(OmemoC QUIET IMPORTED_TARGET libomemo-c)
+    if(NOT OmemoC_FOUND)
+        set(QXmppOmemoQt@QT_VERSION_MAJOR@_NOT_FOUND_MESSAGE "libomemo-c not found")
+        set(QXmppOmemoQt@QT_VERSION_MAJOR@_FOUND FALSE)
+        return()
+    endif()
+endif()
+
 include("${CMAKE_CURRENT_LIST_DIR}/QXmppOmemo.cmake")
 
 check_required_components(QXmppOmemoQt@QT_VERSION_MAJOR@)
