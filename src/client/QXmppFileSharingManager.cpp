@@ -2747,22 +2747,21 @@ struct QXmpp::Private::FileSharingManagerImpl {
     \since QXmpp 1.5
 */
 
-// Checks all files of a message, also if it is not sent via sendFiles().
+// Checks all files of a message, also if it is not sent via sendFiles(). Returns an error of sending
+// the message.
 static std::optional<QXmppError> checkEncryption(const QXmppMessage &message, bool encrypted)
 {
-    const auto files = message.sharedFiles();
-    for (const auto &file : files) {
-        if (auto error = checkEncryption(file, encrypted)) {
-            return error;
-        }
-    }
+    auto files = message.sharedFiles();
     const auto attachments = message.fileSourcesAttachments();
     for (const auto &attachment : attachments) {
         QXmppFileShare file;
         file.setHttpSources(attachment.httpSources());
         file.setEncryptedSourecs(attachment.encryptedSources());
+        files.append(file);
+    }
+    for (const auto &file : std::as_const(files)) {
         if (auto error = checkEncryption(file, encrypted)) {
-            return error;
+            return QXmppError { error->description, SendError::EncryptionError };
         }
     }
     return {};
