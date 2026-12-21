@@ -5,7 +5,12 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
-find_dependency(QXmppQt@QT_VERSION_MAJOR@)
+# Use QXmpp from the same installation, other installations of the same version could be found
+# first otherwise.
+if(NOT QXmppQt@QT_VERSION_MAJOR@_DIR AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/../QXmppQt@QT_VERSION_MAJOR@/QXmppQt@QT_VERSION_MAJOR@Config.cmake")
+    set(QXmppQt@QT_VERSION_MAJOR@_DIR "${CMAKE_CURRENT_LIST_DIR}/../QXmppQt@QT_VERSION_MAJOR@")
+endif()
+find_dependency(QXmppQt@QT_VERSION_MAJOR@ @PROJECT_VERSION@ EXACT)
 
 # dependencies of static builds (OpenSSL is found by QXmpp)
 if(NOT @BUILD_SHARED@)
