@@ -14,8 +14,6 @@
 #include "QXmppUtils_p.h"
 #include "QXmppXmlTags_p.h"
 
-#include "StringLiterals.h"
-
 #include <functional>
 #include <variant>
 
@@ -395,7 +393,7 @@ bool handleIqType(Handler handler,
             }
 #endif
 
-            processHandleIqResult(client, element.attribute(u"id"_s), element.attribute(u"from"_s), e2eeMetadata,
+            processHandleIqResult(client, element.attribute(QStringLiteral("id")), element.attribute(QStringLiteral("from")), e2eeMetadata,
                                   invokeIqHandler(std::forward<Handler>(handler), std::move(*iq)));
             return true;
         }
