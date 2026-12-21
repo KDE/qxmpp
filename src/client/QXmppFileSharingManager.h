@@ -218,6 +218,7 @@ struct FileToSend {
     std::optional<QString> description;
     QString id;
     std::optional<QString> fileName;
+    std::optional<QXmppFileShare::Disposition> disposition;
 };
 
 class QXMPP_EXPORT SendingFile

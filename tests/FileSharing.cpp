@@ -2031,6 +2031,7 @@ private:
     Q_SLOT void init();
     Q_SLOT void sendFile();
     Q_SLOT void sendFileName();
+    Q_SLOT void sendDisposition();
     Q_SLOT void transferErrorTemporary();
     Q_SLOT void generateMetadata();
     Q_SLOT void generateMetadataCancel_data();
@@ -2183,6 +2184,39 @@ void tst_QXmppFileSharingManager::sendFileName()
     message = takeMessage(*client);
     QCOMPARE(message.sharedFiles().constFirst().metadata().filename(), u"renamed.svg"_s);
     QCOMPARE(earlier.files().constFirst().id(), message.sharedFiles().constFirst().id());
+}
+
+void tst_QXmppFileSharingManager::sendDisposition()
+{
+    // uploaded with the message, sent before or after the upload
+    int acknowledged = 0;
+    for (auto mode : { SendMode::UploadFirst, SendMode::AttachSources }) {
+        httpProvider->autoFinish = mode == SendMode::UploadFirst;
+        auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { .file = RESOURCE_FILE, .disposition = QXmppFileShare::Inline } }, mode);
+        if (mode == SendMode::AttachSources) {
+            httpProvider->reportSlowProgress();
+        }
+        QTRY_VERIFY(client->hasPacket());
+        auto message = takeMessage(*client);
+        QCOMPARE(message.sharedFiles().constFirst().dispositionOpt(), QXmppFileShare::Inline);
+        acknowledge(*client, ++acknowledged);
+        if (mode == SendMode::AttachSources) {
+            const auto index = httpProvider->pending.size() - 1;
+            httpProvider->finish(index, std::any(HttpProvider::createSource(index)));
+            QTRY_VERIFY(client->hasPacket());
+            QVERIFY(!takeMessage(*client).fileSourcesAttachments().isEmpty());
+            acknowledge(*client, ++acknowledged);
+        }
+        QCOMPARE(unwrap(sending.files().constFirst().uploaded().value()).fileShare.dispositionOpt(), QXmppFileShare::Inline);
+    }
+
+    // an earlier upload
+    auto uploaded = uploadedFile({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/earlier"_s)) });
+    uploaded.fileShare.setDisposition(QXmppFileShare::Inline);
+    manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { .file = uploaded } });
+    QCOMPARE(takeMessage(*client).sharedFiles().constFirst().dispositionOpt(), QXmppFileShare::Inline);
+    manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { .file = uploaded, .disposition = QXmppFileShare::Attachment } });
+    QCOMPARE(takeMessage(*client).sharedFiles().constFirst().dispositionOpt(), QXmppFileShare::Attachment);
 }
 
 void tst_QXmppFileSharingManager::transferErrorTemporary()

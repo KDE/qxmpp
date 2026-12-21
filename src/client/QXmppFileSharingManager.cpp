@@ -797,6 +797,7 @@ struct FileSharing::SendingFile::Data {
     QString filePath;
     std::optional<QString> description;
     std::optional<QString> fileName;
+    std::optional<QXmppFileShare::Disposition> disposition;
     // referenced by the message attaching the sources
     QString id;
     // set while uploading and afterwards
@@ -1565,8 +1566,10 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
 /*!
     \variable QXmpp::FileSharing::FileToSend::description
 
-    The description of the file (e.g. a caption). For the result of an earlier upload, it replaces
-    the description given for uploading the file, if set.
+    The description of the file, e.g. an alternative text. Few clients show it, the caption of the
+    files is the body of the message. It is also sent as the description of fallbacks
+    (\xep{0066}{Out of Band Data}). For the result of an earlier upload, it replaces the
+    description given for uploading the file, if set.
 */
 
 /*!
@@ -1586,6 +1589,14 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
     a temporary file. For the result of an earlier upload, it replaces the name given for uploading
     the file, if set. The type of the file is still determined from its name on disk and its
     content.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::FileToSend::disposition
+
+    Whether the file should be shown within the message (e.g. a voice message) or as an attachment
+    (\xep{0447}{Stateless file sharing}). For the result of an earlier upload, it replaces the one
+    of the earlier upload, if set.
 */
 
 /*!
@@ -2197,6 +2208,7 @@ struct QXmpp::Private::FileSharingManagerImpl {
                     file->bytesTotal = file->upload->bytesTotal();
                     if (auto *fileResult = std::get_if<FileSharing::Uploaded>(&result)) {
                         fileResult->fileShare.setId(file->id);
+                        fileResult->fileShare.setDisposition(file->disposition);
                         file->uploaded = std::move(*fileResult);
                         file->state = SendingFile::State::Uploaded;
                     } else if (auto *error = std::get_if<QXmppError>(&result)) {
@@ -2265,6 +2277,7 @@ struct QXmpp::Private::FileSharingManagerImpl {
             // the sources are attached later
             QXmppFileShare fileShare;
             fileShare.setId(file.d->id);
+            fileShare.setDisposition(file.d->disposition);
             fileShare.setMetadata(file.d->upload->d->metadata);
             return fileShare;
         });
@@ -3208,8 +3221,12 @@ FileSharing::Sending QXmpp::Private::FileSharingManagerImpl::startSending(QXmppF
         if (data.id.isEmpty() && !messageSent) {
             data.id = QXmppUtils::generateStanzaUuid();
         }
+        data.disposition = file.disposition;
         if (auto *uploaded = std::get_if<FileSharing::Uploaded>(&file.file)) {
             uploaded->fileShare.setId(data.id);
+            if (file.disposition) {
+                uploaded->fileShare.setDisposition(file.disposition);
+            }
             if (file.description || file.fileName) {
                 auto metadata = uploaded->fileShare.metadata();
                 if (file.description) {
