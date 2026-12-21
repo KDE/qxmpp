@@ -140,6 +140,14 @@ static FileSharing::TransferError toTransferError(QXmppError &&error)
     return std::any_cast<FileSharing::TransferError>(std::move(converted.error));
 }
 
+// The FileSharing::TransferError of an error of sending a message with files or their sources.
+static FileSharing::TransferError messageError(QXmppError &&error)
+{
+    auto transferError = toTransferError(std::move(error));
+    transferError.stage = FileSharing::TransferError::Stage::Message;
+    return transferError;
+}
+
 // The name of a file in the URL it is uploaded to.
 static QString createUploadFileName(const QXmppFileMetadata &metadata, FileSharing::UploadFileName uploadFileName)
 {
@@ -910,9 +918,11 @@ struct FileSharing::Sending::Data {
     of the file.
     \value FileError The local file could not be read or written.
     \value EncryptionError The message with the files could not be encrypted end-to-end, e.g.
-    because no device of the recipients is trusted (QXmpp::SendError::NoEncryptionRecipients), a
-    file uploaded without encryption was to be sent in an encrypted message, or no key could be
-    generated for encrypting a file.
+    because no device of the recipients is trusted (QXmpp::SendError::NoEncryptionRecipients), or
+    no key could be generated for encrypting a file.
+    \value UnencryptedUpload A file uploaded without encryption (QXmpp::FileSharing::Uploaded) was
+    to be sent in an end-to-end encrypted message, which would not protect it. Uploading the file
+    again succeeds, it is encrypted then.
     \value Other Any other error, e.g. an untrusted certificate, an invalid response of the
     service or invalid parameters.
 
@@ -923,8 +933,23 @@ struct FileSharing::Sending::Data {
 */
 
 /*!
+    \enum QXmpp::FileSharing::TransferError::Stage
+
+    \value Transfer Uploading or downloading the file failed, including reading, writing,
+    encrypting or decrypting it.
+    \value Message Sending the message with the files or a message attaching the sources of a file
+    failed, e.g. because the message could not be encrypted end-to-end. The details are a
+    QXmpp::SendError then, if the client reported one.
+*/
+
+/*!
     \variable QXmpp::FileSharing::TransferError::type
     \brief The type of the error.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::TransferError::stage
+    \brief What failed, e.g. for telling the user whether the message or a file could not be sent.
 */
 
 /*!
@@ -1928,7 +1953,7 @@ static QXmppMessage createAttachment(const QXmppMessage &message, const QXmppFil
 static std::optional<QXmppError> checkEncryption(const QXmppFileShare &fileShare, bool encrypted)
 {
     if (encrypted && !fileShare.httpSources().isEmpty()) {
-        return QXmppError { u"The file has been uploaded unencrypted, but the message is encrypted"_s, SendError::EncryptionError };
+        return transferError(u"The file has been uploaded unencrypted, but the message is encrypted"_s, FileSharing::TransferError::Type::UnencryptedUpload);
     }
     return {};
 }
@@ -3345,7 +3370,7 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
         co_return;
     }
     if (messageSent && attachToId(message).isEmpty()) {
-        fail(QXmppError { u"The message to attach the files to has no ID, or no stanza ID of the group chat"_s, {} });
+        fail(messageError(QXmppError { u"The message to attach the files to has no ID, or no stanza ID of the group chat"_s, {} }));
         co_return;
     }
     if (messageSent && std::ranges::any_of(files, [](const auto &file) { return file.d->id.isEmpty(); })) {
@@ -3360,7 +3385,7 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
     } else {
         auto to = Jid::fromString(message.to().isEmpty() ? manager->client()->configuration().jidBare() : message.to());
         if (!to) {
-            fail(QXmppError { u"Invalid recipient"_s, {} });
+            fail(messageError(QXmppError { u"Invalid recipient"_s, {} }));
             co_return;
         }
         Messages::EncryptionSelection selection(message, *to, params.isEncryptionRequired());
@@ -3368,7 +3393,7 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
         encryption = selection.encryption();
     }
     if (encryption.isEmpty() && params.isEncryptionRequired()) {
-        fail(QXmppError { u"No end-to-end encryption has been selected for a message that must be encrypted"_s, SendError::EncryptionError });
+        fail(messageError(QXmppError { u"No end-to-end encryption has been selected for a message that must be encrypted"_s, SendError::EncryptionError }));
         co_return;
     }
     if (sending->cancelled) {
@@ -3466,7 +3491,7 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
             co_await wait().withContext(manager);
         }
         if (auto *error = std::get_if<QXmppError>(&*events->messageResult)) {
-            fail(QXmppError(*error));
+            fail(messageError(QXmppError(*error)));
             co_return;
         }
         // Messages are attached to groupchat messages via the stanza ID assigned by the group chat
@@ -3499,7 +3524,7 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
                     if (inMessage[i]) {
                         file.d->finish(SendingFile::State::Sent);
                     } else {
-                        file.d->finish(SendingFile::State::Failed, QXmppError { u"The sources can not be attached, since the group chat has not assigned a stanza ID to the message"_s, {} });
+                        file.d->finish(SendingFile::State::Failed, messageError(QXmppError { u"The sources can not be attached, since the group chat has not assigned a stanza ID to the message"_s, {} }));
                     }
                     continue;
                 }
@@ -3518,7 +3543,7 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
         if (attachmentTasks[i]) {
             auto result = co_await attachmentTasks[i]->withContext(manager);
             if (auto *error = std::get_if<QXmppError>(&result)) {
-                files.at(i).d->finish(SendingFile::State::Failed, std::move(*error));
+                files.at(i).d->finish(SendingFile::State::Failed, messageError(std::move(*error)));
             } else {
                 files.at(i).d->finish(SendingFile::State::Sent);
             }

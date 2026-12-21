@@ -192,11 +192,17 @@ struct TransferError {
         IntegrityError,
         FileError,
         EncryptionError,
+        UnencryptedUpload,
         Other,
+    };
+    enum class Stage {
+        Transfer,
+        Message,
     };
     Type type = Type::Other;
     QString description;
     std::any details;
+    Stage stage = Stage::Transfer;
 
     QXMPP_EXPORT bool isTemporary() const;
 };

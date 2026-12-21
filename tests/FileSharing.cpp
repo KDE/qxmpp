@@ -2046,6 +2046,7 @@ private:
     Q_SLOT void cancel();
     Q_SLOT void uploadFailure_data();
     Q_SLOT void uploadFailure();
+    Q_SLOT void messageFailure();
     Q_SLOT void uploadQueue();
     Q_SLOT void generateMetadataQueue();
     Q_SLOT void fileChanged();
@@ -2498,8 +2499,10 @@ void tst_QXmppFileSharingManager::sendUploadedEncryptionMismatch()
     auto encryptedTask = encryptedSending.result();
     QVERIFY(encryptedTask.isFinished());
     const auto encryptionError = expectFutureVariant<QXmpp::FileSharing::TransferError>(encryptedTask);
-    QCOMPARE(encryptionError.type, QXmpp::FileSharing::TransferError::Type::EncryptionError);
-    QCOMPARE(std::any_cast<QXmpp::SendError>(encryptionError.details), QXmpp::SendError::EncryptionError);
+    // uploading the file again fixes it
+    QCOMPARE(encryptionError.type, QXmpp::FileSharing::TransferError::Type::UnencryptedUpload);
+    QCOMPARE(encryptionError.stage, QXmpp::FileSharing::TransferError::Stage::Transfer);
+    QVERIFY(!encryptionError.isTemporary());
 
     QVERIFY(httpProvider->pending.empty());
     client->expectNoPacket();
@@ -2560,6 +2563,35 @@ void tst_QXmppFileSharingManager::uploadFailure()
     for (const auto &file : sending.files()) {
         QCOMPARE(file.state().value(), SendingFile::State::Failed);
         QCOMPARE(unwrap(file.error()).type, TransferError::Type::NotFound);
+        QCOMPARE(unwrap(file.error()).stage, TransferError::Stage::Transfer);
+    }
+}
+
+// Errors of sending the message are told apart from those of uploading the files.
+void tst_QXmppFileSharingManager::messageFailure()
+{
+    QObject owner;
+    client->hooks(&owner).add<Messages::SelectEncryption>([&](Messages::EncryptionSelection &selection) {
+        selection.setEncryption(TestEncryption);
+    });
+    E2ee::Providers(client->hooks(&owner)).add(E2ee::Provider {
+        .encryption = TestEncryption,
+        .encryptMessage = [&](E2ee::EncryptRequest) { return makeReadyTask<E2ee::EncryptResult>(QXmppError { u"No trusted devices"_s, SendError::NoEncryptionRecipients }); },
+    });
+    manager->registerProvider(std::make_shared<EncryptedProvider>());
+
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } });
+    auto task = sending.result();
+    QTRY_VERIFY(task.isFinished());
+    const auto error = expectFutureVariant<QXmpp::FileSharing::TransferError>(task);
+    QCOMPARE(error.type, TransferError::Type::EncryptionError);
+    QCOMPARE(error.stage, TransferError::Stage::Message);
+    QCOMPARE(std::any_cast<SendError>(error.details), SendError::NoEncryptionRecipients);
+    for (const auto &file : sending.files()) {
+        QCOMPARE(file.state().value(), SendingFile::State::Failed);
+        QCOMPARE(unwrap(file.error()).stage, TransferError::Stage::Message);
+        // can be sent again without uploading it
+        QVERIFY(file.uploaded().value());
     }
 }
 
