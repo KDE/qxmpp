@@ -174,6 +174,8 @@ struct MucRoomData {
     std::optional<QXmppPromise<Result<QXmppMucRoomV2>>> createPromise;
     QList<QXmppMessage> historyMessages;
     std::unique_ptr<QTimer, DeleteLaterDeleter> joinTimer;
+    // restarted by each message of the discussion history
+    std::unique_ptr<QTimer, DeleteLaterDeleter> historyTimer;
     std::unordered_map<QString, PendingMessage> pendingMessages;
     std::optional<QXmppPromise<Result<>>> nickChangePromise;
     std::unique_ptr<QTimer, DeleteLaterDeleter> nickChangeTimer;
@@ -380,6 +382,7 @@ struct MucRoomData {
         destroying = false;
         nickChangePromise.reset();
         joinTimer.reset();
+        historyTimer.reset();
         leaveTimer.reset();
         nickChangeTimer.reset();
         pendingMessages.clear();
@@ -556,7 +559,10 @@ static QDateTime sentTime(const QXmppMessage &message)
     \section1 Joining a room
 
     Call joinRoom() to join a room. The returned task resolves once all initial occupant presences
-    have been received, so the participant list is already populated when the task finishes.
+    and the discussion history have been received, so the participant list is already populated
+    when the task finishes. The history is complete with the subject of the room
+    (\xep{0045}{Multi-User Chat} §7.2.15), or, for services sending no subject, when no more
+    messages arrive for 10 seconds.
 
     \code
     muc->joinRoom(u"room@conference.example.org"_s, u"alice"_s).then(this, [](auto result) {
@@ -1244,19 +1250,19 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
 
     switch (data.state) {
     case MucRoomState::JoiningRoomHistory:
-        if (!message.body().isEmpty()) {
-            // Has body: history message — cache for delivery after join
-            data.lastMessageTime = sentTime(message);
-            data.historyMessages.append(message);
-        } else if (message.hasSubject() && !encrypted) {
-            // Has <subject/> but no body: subject message, always the last stanza during joining (XEP-0045 §7.2.15)
+        if (message.hasSubject() && message.body().isEmpty() && !encrypted) {
+            // The subject message is the last stanza of the join (XEP-0045 §7.2.15).
             data.subject = message.subject();
-            // Messages from the room wait in resolveSender() for the disco#info result, which
-            // is only missing here if the message has not been received via the client.
-            if (data.roomInfoFetched) {
-                d->finishJoin(bareFrom, data);
-            } else {
-                data.state = MucRoomState::JoiningRoomInfo;
+            d->finishRoomHistory(bareFrom, data);
+        } else {
+            // The history contains all kinds of messages (XEP-0045 §7.2.13), e.g. also
+            // retractions and reactions.
+            if (!message.body().isEmpty()) {
+                data.lastMessageTime = sentTime(message);
+            }
+            data.historyMessages.append(message);
+            if (data.historyTimer) {
+                data.historyTimer->start(d->historyIdleTimeout);
             }
         }
         return true;
@@ -1538,6 +1544,15 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                         throwRoomError(roomJid, QXmppError { u"Room already exists."_s });
                     } else {
                         data.state = JoiningRoomHistory;
+                        // Some services send no subject (older Openfire versions, gateways), the
+                        // history is then complete when no messages arrive anymore.
+                        auto *timer = new QTimer();
+                        timer->setSingleShot(true);
+                        QObject::connect(timer, &QTimer::timeout, q, [this, roomJid]() {
+                            handleHistoryIdleTimeout(roomJid);
+                        });
+                        data.historyTimer.reset(timer);
+                        timer->start(historyIdleTimeout);
                     }
                 }
             }
@@ -2241,6 +2256,7 @@ void QXmppMucManagerV2Private::finishJoin(const QString &roomJid, MucRoomData &d
     data.joined = true;
     data.joining = false;
     data.joinTimer.reset();
+    data.historyTimer.reset();
     // the room processes messages sent while joining after the join
     for (auto &[_, pending] : data.pendingMessages) {
         if (!pending.timer->isActive()) {
@@ -2404,8 +2420,45 @@ void QXmppMucManagerV2Private::fetchRoomConfigSubscribed(const QString &roomJid)
     });
 }
 
+// The discussion history has been received, the join finishes with the disco#info result.
+void QXmppMucManagerV2Private::finishRoomHistory(const QString &roomJid, MucRoomData &data)
+{
+    data.historyTimer.reset();
+    // Messages from the room wait in resolveSender() for the disco#info result, which is only
+    // missing here if the message has not been received via the client.
+    if (data.roomInfoFetched) {
+        finishJoin(roomJid, data);
+    } else {
+        data.state = MucRoomState::JoiningRoomInfo;
+    }
+}
+
+// No subject has been received, but no more messages of the discussion history either.
+void QXmppMucManagerV2Private::handleHistoryIdleTimeout(const QString &roomJid)
+{
+    auto itr = activeRooms.find(roomJid);
+    if (itr == activeRooms.end() || itr->second->state != MucRoomState::JoiningRoomHistory) {
+        return;
+    }
+    auto &data = *itr->second;
+    if (!data.roomInfoFetched) {
+        // the history waits in resolveSender() for the disco#info result, see handleJoinTimeout()
+        data.historyTimer->start(historyIdleTimeout);
+        return;
+    }
+    finishRoomHistory(roomJid, data);
+}
+
 void QXmppMucManagerV2Private::handleJoinTimeout(const QString &roomJid)
 {
+    // Receiving the discussion history may take longer, it is complete with the subject or when
+    // no more messages arrive. The timeout only applies to the own presence and the disco#info
+    // result.
+    if (auto itr = activeRooms.find(roomJid); itr != activeRooms.end() &&
+        itr->second->state == MucRoomState::JoiningRoomHistory && itr->second->roomInfoFetched) {
+        return;
+    }
+
     // the service may have added us
     if (auto itr = activeRooms.find(roomJid); itr != activeRooms.end()) {
         sendLeavePresence(roomJid, itr->second->nickname.value());

@@ -73,6 +73,8 @@ private:
     Q_SLOT void joinRoomTimerStopped();
     Q_SLOT void joinRoomAlreadyInProgress();
     Q_SLOT void joinRoomWithHistoryMessages();
+    Q_SLOT void joinRoomWithoutSubject();
+    Q_SLOT void joinRoomWithoutSubjectWaitsForRoomInfo();
     Q_SLOT void joinRoomPresenceError();
     Q_SLOT void joinRoomUnrelatedPresenceError();
     Q_SLOT void joinRoomDuplicateNickname();
@@ -1092,6 +1094,11 @@ void tst_QXmppMuc::joinRoomWithHistoryMessages()
                        "<body>Thrice and once the hedge-pig whined.</body>"
                        "<delay xmlns='urn:xmpp:delay' stamp='2002-10-13T23:58:38Z'/>"
                        "</message>"_s);
+    // also messages without a body, e.g. retractions
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit/secondwitch' type='groupchat'>"
+                       "<retract xmlns='urn:xmpp:message-retract:1' id='stanza-id-1'/>"
+                       "<delay xmlns='urn:xmpp:delay' stamp='2002-10-13T23:58:39Z'/>"
+                       "</message>"_s);
     test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Cauldron</subject></message>"_s);
 
     // Nothing is delivered while the join is still running.
@@ -1102,9 +1109,68 @@ void tst_QXmppMuc::joinRoomWithHistoryMessages()
     auto room = expectFutureVariant<QXmppMucRoomV2>(task);
     QCOMPARE(room.subject().value(), u"Cauldron"_s);
     QCOMPARE(historyRoomJid, u"coven@chat.shakespeare.lit"_s);
-    QCOMPARE(historyBodies, QStringList({ u"Thrice the brinded cat hath mew'd."_s, u"Thrice and once the hedge-pig whined."_s }));
+    QCOMPARE(historyBodies, QStringList({ u"Thrice the brinded cat hath mew'd."_s, u"Thrice and once the hedge-pig whined."_s, QString() }));
     // History and subject are not delivered via QXmppClient::messageReceived().
     QCOMPARE(liveMessages, 0);
+}
+
+void tst_QXmppMuc::joinRoomWithoutSubject()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    connectWithoutServices(test);
+    muc->d->timeout = std::chrono::milliseconds(100);
+    muc->d->historyIdleTimeout = std::chrono::milliseconds(300);
+
+    QList<QXmppMessage> history;
+    QObject::connect(muc, &QXmppMucManagerV2::roomHistoryReceived, muc, [&](const QString &, const QList<QXmppMessage> &messages) {
+        history = messages;
+    });
+
+    auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    test.ignore();  // disco#info IQ
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    injectRoomInfo(test);
+    test.injectPresence(occupantPresence(u"thirdwitch"_s, u"hag66@shakespeare.lit/pda"_s, u"participant"_s, true));
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit/firstwitch' type='groupchat'>"
+                       "<body>Thrice the brinded cat hath mew'd.</body>"
+                       "<delay xmlns='urn:xmpp:delay' stamp='2002-10-13T23:58:37Z'/>"
+                       "</message>"_s);
+
+    // The service sends no subject (XEP-0045 §7.2.15). The join timeout does not apply to the
+    // history, it is complete when no more messages arrive.
+    QTest::qWait(150);
+    QVERIFY(!task.isFinished());
+    QTRY_VERIFY_WITH_TIMEOUT(task.isFinished(), 5000);
+    auto room = expectFutureVariant<QXmppMucRoomV2>(task);
+    QVERIFY(room.joined().value());
+    QCOMPARE(history.size(), 1);
+    test.expectNoPacket();
+}
+
+void tst_QXmppMuc::joinRoomWithoutSubjectWaitsForRoomInfo()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    connectWithoutServices(test);
+    muc->d->timeout = std::chrono::milliseconds(1000);
+    muc->d->historyIdleTimeout = std::chrono::milliseconds(50);
+
+    auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    test.ignore();  // disco#info IQ
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    test.injectPresence(occupantPresence(u"thirdwitch"_s, u"hag66@shakespeare.lit/pda"_s, u"participant"_s, true));
+
+    // the history may still wait for the disco#info result
+    QTest::qWait(200);
+    QVERIFY(!task.isFinished());
+    injectRoomInfo(test);
+    QTRY_VERIFY_WITH_TIMEOUT(task.isFinished(), 5000);
+    expectFutureVariant<QXmppMucRoomV2>(task);
 }
 
 void tst_QXmppMuc::joinRoomPresenceError()
