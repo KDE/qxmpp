@@ -2068,6 +2068,7 @@ private:
     Q_SLOT void attachSourcesCancel();
     Q_SLOT void attachFiles();
     Q_SLOT void attachFilesInvalid();
+    Q_SLOT void attachFilesChanged();
     Q_SLOT void attachFilesGroupChat();
     Q_SLOT void upload();
     Q_SLOT void uploadCancel_data();
@@ -3157,6 +3158,65 @@ void tst_QXmppFileSharingManager::attachFiles()
     expectFutureVariant<QXmpp::FileSharing::TransferError>(failingTask);
     QCOMPARE(failing.state().value(), Sending::State::Failed);
     client->expectNoPacket();
+}
+
+// Files uploaded again must match the metadata sent before, which is not generated again.
+void tst_QXmppFileSharingManager::attachFilesChanged()
+{
+    int generated = 0;
+    client->hooks(this).add<FileSharing::GenerateMetadata>([&](FileSharing::MetadataRequest) { generated++; });
+
+    QFile resource(RESOURCE_FILE);
+    QVERIFY(resource.open(QIODevice::ReadOnly));
+    QXmppHash sha256;
+    sha256.setAlgorithm(HashAlgorithm::Sha256);
+    sha256.setHash(QCryptographicHash::hash(resource.readAll(), QCryptographicHash::Sha256));
+    QXmppHash wrongHash = sha256;
+    wrongHash.setHash(QByteArray(32, 'x'));
+    // unknown algorithms are ignored
+    QXmppHash otherAlgorithm;
+    otherAlgorithm.setAlgorithm(HashAlgorithm::Sha3_512);
+    otherAlgorithm.setHash(QByteArray(64, 'x'));
+
+    auto sentFile = [](const QString &id, std::optional<quint64> size, QList<QXmppHash> hashes) {
+        QXmppFileMetadata metadata;
+        metadata.setSize(size);
+        metadata.setHashes(hashes);
+        QXmppFileShare fileShare;
+        fileShare.setId(id);
+        fileShare.setMetadata(metadata);
+        return fileShare;
+    };
+    QXmppMessage message({}, u"alice@example.org"_s, u"Holidays"_s);
+    message.setId(u"message-id"_s);
+    message.setSharedFiles({
+        sentFile(u"unchanged"_s, RESOURCE_FILE_SIZE, { sha256, otherAlgorithm }),
+        sentFile(u"other-size"_s, RESOURCE_FILE_SIZE + 1, { sha256 }),
+        sentFile(u"other-hash"_s, RESOURCE_FILE_SIZE, { wrongHash }),
+    });
+
+    auto sending = manager->attachFiles(message, {
+                                                     FileToSend { RESOURCE_FILE, {}, u"unchanged"_s },
+                                                     FileToSend { RESOURCE_FILE, {}, u"other-size"_s },
+                                                     FileToSend { RESOURCE_FILE, {}, u"other-hash"_s },
+                                                     // not contained in the message
+                                                     FileToSend { RESOURCE_FILE, {}, u"unknown"_s },
+                                                 });
+    auto task = sending.result();
+    const auto files = sending.files();
+    // the size is checked before uploading
+    QCOMPARE(files.at(1).state().value(), SendingFile::State::Failed);
+    QCOMPARE(unwrap(files.at(1).error()).type, TransferError::Type::FileError);
+
+    QTRY_VERIFY(files.at(2).state().value() == SendingFile::State::Failed);
+    QCOMPARE(unwrap(files.at(2).error()).type, TransferError::Type::FileError);
+    QTRY_VERIFY(client->hasPacket());
+    QCOMPARE(takeMessage(*client).fileSourcesAttachments().constFirst().id(), u"unchanged"_s);
+    QTRY_VERIFY(client->hasPacket());
+    QCOMPARE(takeMessage(*client).fileSourcesAttachments().constFirst().id(), u"unknown"_s);
+    acknowledge(*client, 2);
+    expectFutureVariant<PartiallySent>(task);
+    QCOMPARE(generated, 0);
 }
 
 void tst_QXmppFileSharingManager::attachFilesInvalid()
