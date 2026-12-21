@@ -65,6 +65,8 @@
 #include <QNetworkReply>
 #include <QObject>
 #include <QSignalSpy>
+#include <QSslKey>
+#include <QSslSocket>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -135,6 +137,7 @@ private:
     Q_SLOT void testUpload();
     Q_SLOT void testUploadServices();
     Q_SLOT void testUploadWaitsForDiscovery();
+    Q_SLOT void testUploadCancel();
 };
 
 void tst_QXmppHttpUploadManager::testUploadServices()
@@ -239,6 +242,97 @@ void tst_QXmppHttpUploadManager::testUploadWaitsForDiscovery()
     test.expectPacketRandomOrder(u"<iq id='qx1' to='upload.capulet.example' type='get'>"
                                  "<request xmlns='urn:xmpp:http:upload:0' filename='a.txt' size='4' content-type='text/plain'/>"
                                  "</iq>"_s);
+}
+
+// Self-signed certificate for example.org (valid until 2126), not trusted by the client.
+// Test-only key pair generated for these tests, not a secret.
+static constexpr QByteArrayView UntrustedCertificate =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIBmzCCAUGgAwIBAgIUEa+5pX8B2W8gBEPghT6d5NHpgHMwCgYIKoZIzj0EAwIw\n"
+    "FjEUMBIGA1UEAwwLZXhhbXBsZS5vcmcwIBcNMjYwOTI4MTYwMDQ2WhgPMjEyNjA5\n"
+    "MDQxNjAwNDZaMBYxFDASBgNVBAMMC2V4YW1wbGUub3JnMFkwEwYHKoZIzj0CAQYI\n"
+    "KoZIzj0DAQcDQgAEqVLKkZ0dO6UdwPBII2WW9Cg8BJyTZmY7p2k/vHqCTaV3mW5q\n"
+    "UC+y2yOfTMNuDccYsMC2J9GoPJXLYzfbe+ByvqNrMGkwHQYDVR0OBBYEFP85tXLp\n"
+    "DWl/pojVhrIae8CnMZ1CMB8GA1UdIwQYMBaAFP85tXLpDWl/pojVhrIae8CnMZ1C\n"
+    "MA8GA1UdEwEB/wQFMAMBAf8wFgYDVR0RBA8wDYILZXhhbXBsZS5vcmcwCgYIKoZI\n"
+    "zj0EAwIDSAAwRQIhAK9VxnJWJpwwHwfAcJcfx4dk5E5MI2YgZnmvPQ8fLq4IAiAE\n"
+    "PCjW5cKRMutJBQ/WUB1DCXPPqnWTqjhi8TzbS9c48g==\n"
+    "-----END CERTIFICATE-----\n";
+static constexpr QByteArrayView UntrustedCertificateKey =
+    "-----BEGIN PRIVATE KEY-----\n"
+    "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgVSDWElPwggpbyzhN\n"
+    "3rKvyJZKivtQv/c1a+SXoIKIymahRANCAASpUsqRnR07pR3A8EgjZZb0KDwEnJNm\n"
+    "ZjunaT+8eoJNpXeZbmpQL7LbI59Mw24NxxiwwLYn0ag8lctjN9t74HK+\n"
+    "-----END PRIVATE KEY-----\n";
+
+// HTTPS server accepting uploads without responding
+class SilentHttpsServer : public QTcpServer
+{
+public:
+    QByteArray received;
+
+protected:
+    void incomingConnection(qintptr socketDescriptor) override
+    {
+        auto *socket = new QSslSocket(this);
+        socket->setSocketDescriptor(socketDescriptor);
+        socket->setLocalCertificate(QSslCertificate(UntrustedCertificate.toByteArray()));
+        socket->setPrivateKey(QSslKey(UntrustedCertificateKey.toByteArray(), QSsl::Ec));
+        connect(socket, &QSslSocket::readyRead, this, [this, socket] { received += socket->readAll(); });
+        socket->startServerEncryption();
+    }
+};
+
+// A cancelled upload is reported as cancelled, although the aborted request fails.
+void tst_QXmppHttpUploadManager::testUploadCancel()
+{
+    if (!QSslSocket::supportsSsl()) {
+        QSKIP("TLS is not supported");
+    }
+    SilentHttpsServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    const auto &received = server.received;
+
+    TestClient test;
+    test.configuration().setJid(u"juliet@capulet.example"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *netManager = new QNetworkAccessManager(&test);
+    connect(netManager, &QNetworkAccessManager::sslErrors, netManager, [](QNetworkReply *reply, const QList<QSslError> &) {
+        reply->ignoreSslErrors();
+    });
+    auto *manager = test.addNewExtension<QXmppHttpUploadManager>(netManager);
+    test.setStreamManagementState(QXmppClient::NewStream);
+    test.simulateConnected();
+    auto itemsId = test.expectPacketRandomOrder(
+        u"<iq id='qx1' to='capulet.example' type='get'><query xmlns='http://jabber.org/protocol/disco#items'/></iq>"_s);
+    test.inject(u"<iq id='" + itemsId + u"' from='capulet.example' type='result'>"
+                                        "<query xmlns='http://jabber.org/protocol/disco#items'><item jid='upload.capulet.example'/></query>"
+                                        "</iq>");
+    auto infoId = test.expectPacketRandomOrder(
+        u"<iq id='qx1' to='upload.capulet.example' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
+    test.inject(u"<iq id='" + infoId + u"' from='upload.capulet.example' type='result'>"
+                                       "<query xmlns='http://jabber.org/protocol/disco#info'>"
+                                       "<identity category='store' type='file'/>"
+                                       "<feature var='urn:xmpp:http:upload:0'/>"
+                                       "</query></iq>");
+
+    auto buffer = std::make_unique<QBuffer>();
+    buffer->setData("data");
+    buffer->open(QIODevice::ReadOnly);
+    auto upload = manager->uploadFile(std::move(buffer), u"a.txt"_s, QMimeDatabase().mimeTypeForName(u"text/plain"_s));
+    auto requestId = test.expectPacketRandomOrder(u"<iq id='qx1' to='upload.capulet.example' type='get'>"
+                                                  "<request xmlns='urn:xmpp:http:upload:0' filename='a.txt' size='4' content-type='text/plain'/>"
+                                                  "</iq>"_s);
+    const auto url = u"https://127.0.0.1:%1/a.txt"_s.arg(server.serverPort());
+    test.inject(u"<iq id='" + requestId + u"' from='upload.capulet.example' type='result'>"
+                                          "<slot xmlns='urn:xmpp:http:upload:0'><put url='" +
+                url + u"'/><get url='" + url + u"'/></slot></iq>");
+
+    QTRY_VERIFY(received.contains("PUT /a.txt"));
+    QVERIFY(!upload->isFinished());
+    upload->cancel();
+    QTRY_VERIFY(upload->isFinished());
+    QVERIFY(std::holds_alternative<Cancelled>(unwrap(upload->result())));
 }
 
 void tst_QXmppHttpUploadManager::testHandleStanza_data()
@@ -1833,7 +1927,12 @@ public:
         auto upload = std::make_shared<FakeUpload>();
         upload->onCancel = [this, index] {
             if (auto reportFinished = std::exchange(pending[index].reportFinished, {})) {
-                reportFinished(Cancelled());
+                // like an aborted HTTP request
+                if (cancelWithError) {
+                    reportFinished(QXmppError { u"Operation canceled"_s, QNetworkReply::OperationCanceledError });
+                } else {
+                    reportFinished(Cancelled());
+                }
             }
         };
         return upload;
@@ -1878,12 +1977,23 @@ public:
     }
 
     bool autoFinish = true;
+    // cancelled uploads report an error
+    bool cancelWithError = false;
     std::vector<Pending> pending;
     bool failDownloads = false;
     std::vector<PendingDownload> downloads;
 };
 
 using HttpProvider = FakeUploadProvider<QXmppHttpFileSource>;
+
+// Whether the provider reports cancelled uploads as cancelled or as failed, like an aborted HTTP
+// request.
+static void cancelData()
+{
+    QTest::addColumn<bool>("cancelWithError");
+    QTest::newRow("cancelled") << false;
+    QTest::newRow("error") << true;
+}
 using EncryptedProvider = FakeUploadProvider<QXmppEncryptedFileSource>;
 
 static QXmpp::FileSharing::Uploaded uploadedFile(QList<QXmppHttpFileSource> httpSources, QList<QXmppEncryptedFileSource> encryptedSources = {})
@@ -1931,6 +2041,7 @@ private:
     Q_SLOT void sendEncrypted();
     Q_SLOT void sendUploaded();
     Q_SLOT void sendUploadedEncryptionMismatch();
+    Q_SLOT void cancel_data();
     Q_SLOT void cancel();
     Q_SLOT void uploadFailure();
     Q_SLOT void uploadQueue();
@@ -1951,11 +2062,13 @@ private:
     Q_SLOT void attachSourcesUploaded();
     Q_SLOT void attachSourcesUploadFailure();
     Q_SLOT void attachSourcesNotSent();
+    Q_SLOT void attachSourcesCancel_data();
     Q_SLOT void attachSourcesCancel();
     Q_SLOT void attachFiles();
     Q_SLOT void attachFilesInvalid();
     Q_SLOT void attachFilesGroupChat();
     Q_SLOT void upload();
+    Q_SLOT void uploadCancel_data();
     Q_SLOT void uploadCancel();
     Q_SLOT void uploadFileName();
     Q_SLOT void downloadUnsupportedSource();
@@ -2356,9 +2469,16 @@ void tst_QXmppFileSharingManager::sendUploadedEncryptionMismatch()
     client->expectNoPacket();
 }
 
+void tst_QXmppFileSharingManager::cancel_data()
+{
+    cancelData();
+}
+
 void tst_QXmppFileSharingManager::cancel()
 {
+    QFETCH(bool, cancelWithError);
     httpProvider->autoFinish = false;
+    httpProvider->cancelWithError = cancelWithError;
     auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } });
     auto task = sending.result();
     QCOMPARE(httpProvider->pending.size(), 2);
@@ -2912,9 +3032,16 @@ void tst_QXmppFileSharingManager::attachSourcesNotSent()
     QCOMPARE(takeMessage(*client).body(), u"Even later"_s);
 }
 
+void tst_QXmppFileSharingManager::attachSourcesCancel_data()
+{
+    cancelData();
+}
+
 void tst_QXmppFileSharingManager::attachSourcesCancel()
 {
+    QFETCH(bool, cancelWithError);
     httpProvider->autoFinish = false;
+    httpProvider->cancelWithError = cancelWithError;
 
     // before the message has been sent
     auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
@@ -3084,9 +3211,16 @@ void tst_QXmppFileSharingManager::uploadFileName()
     QCOMPARE(upload(Original), u"test.svg"_s);
 }
 
+void tst_QXmppFileSharingManager::uploadCancel_data()
+{
+    cancelData();
+}
+
 void tst_QXmppFileSharingManager::uploadCancel()
 {
+    QFETCH(bool, cancelWithError);
     httpProvider->autoFinish = false;
+    httpProvider->cancelWithError = cancelWithError;
     auto upload = manager->uploadFile(RESOURCE_FILE, FileSharing::Encryption::None);
     auto task = upload.result();
     QTRY_COMPARE(httpProvider->pending.size(), 1);

@@ -578,14 +578,19 @@ float QXmppFileUpload::progress() const
 /*! \brief Cancels the file transfer. finished() will be emitted. */
 void QXmppFileUpload::cancel()
 {
-    if (d->providerUpload) {
-        d->providerUpload->cancel();
+    if (d->finished) {
+        return;
+    }
+    // The provider may report an error for the aborted upload, which is cancelled nevertheless.
+    d->cancelled = true;
+    // the provider may report its result while cancelling, which releases its upload
+    if (auto providerUpload = d->providerUpload) {
+        providerUpload->cancel();
     }
     d->hashesFuture.cancel();
 
     // The handlers of cancelled futures are not called and those of the metadata may take long.
     if ((!d->providerUpload || d->uploaded) && !d->finished) {
-        d->cancelled = true;
         reportFinished();
     }
 }
@@ -617,11 +622,11 @@ QXmppFileUpload::Result QXmppFileUpload::result() const
 {
     Q_ASSERT(d->finished);
 
-    if (d->error) {
-        return *d->error;
-    }
     if (d->cancelled) {
         return Cancelled();
+    }
+    if (d->error) {
+        return *d->error;
     }
     if (d->success) {
         QXmppFileShare fs;
@@ -3342,12 +3347,13 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
         }
 
         // nothing has been sent yet, so no file is sent if one could not be uploaded
-        if (auto failed = std::ranges::find_if(files, Steps::isFailed); failed != files.end()) {
-            fail(Steps::failure(*failed));
-            co_return;
-        }
+        // A cancelled upload may have failed while it was being aborted.
         if (sending->cancelled) {
             fail(Cancelled());
+            co_return;
+        }
+        if (auto failed = std::ranges::find_if(files, Steps::isFailed); failed != files.end()) {
+            fail(Steps::failure(*failed));
             co_return;
         }
     }

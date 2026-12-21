@@ -160,11 +160,12 @@ struct QXmppHttpUploadPrivate {
     QXmppHttpUpload::Result result() const
     {
         // assumes finished = true
-        if (error) {
-            return *error;
-        }
+        // aborting the reply reports QNetworkReply::OperationCanceledError
         if (cancelled) {
             return Cancelled();
+        }
+        if (error) {
+            return *error;
         }
         return getUrl;
     }
