@@ -225,8 +225,8 @@ public:
 #endif
 
 protected:
-    void onRegistered(QXmppClient *client);
-    void onUnregistered(QXmppClient *client);
+    void onRegistered(QXmppClient *client) override;
+    void onUnregistered(QXmppClient *client) override;
 
 private:
     friend class QXmppDiscoInfoWatch;
