@@ -107,6 +107,13 @@ struct MucParticipantData {
     void setPresence(const QXmppPresence &newPresence) { presence = newPresence; }
 };
 
+// XEP-0045 §8.1: "A message with a <subject/> and a <body/> or a <subject/> and a <thread/> is a
+// legitimate message, but it SHALL NOT be interpreted as a subject change."
+static bool isSubjectChange(const QXmppMessage &message)
+{
+    return message.hasSubject() && message.body().isEmpty() && message.thread().isEmpty();
+}
+
 enum class MucRoomState {
     NotJoined,
     JoiningOccupantPresences,
@@ -179,6 +186,11 @@ struct MucRoomData {
     std::unordered_map<QString, PendingMessage> pendingMessages;
     std::optional<QXmppPromise<Result<>>> nickChangePromise;
     std::unique_ptr<QTimer, DeleteLaterDeleter> nickChangeTimer;
+    // setSubject() waits for the subject change of the own occupant, the room creates a new
+    // message (XEP-0045 §8.1), or for an error with the ID of the sent message
+    std::optional<QXmppPromise<Result<>>> subjectPromise;
+    std::unique_ptr<QTimer, DeleteLaterDeleter> subjectTimer;
+    QString subjectMessageId;
     std::optional<QXmppPromise<Result<>>> leavePromise;
     std::unique_ptr<QTimer, DeleteLaterDeleter> leaveTimer;
     // The presences joining, changing the nickname and leaving: only errors with their IDs from
@@ -381,6 +393,8 @@ struct MucRoomData {
         leavePromise.reset();
         destroying = false;
         nickChangePromise.reset();
+        subjectPromise.reset();
+        subjectTimer.reset();
         joinTimer.reset();
         historyTimer.reset();
         leaveTimer.reset();
@@ -462,7 +476,8 @@ struct MucSessionRequests {
                 joinPromises.push_back(std::move(*taken));
             }
         }
-        for (auto *promise : { &data.leavePromise, &data.nickChangePromise }) {
+        data.subjectTimer.reset();
+        for (auto *promise : { &data.leavePromise, &data.nickChangePromise, &data.subjectPromise }) {
             if (auto taken = std::exchange(*promise, {})) {
                 otherPromises.push_back(std::move(*taken));
             }
@@ -1210,8 +1225,14 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
         return uncheckedMessage;
     }();
 
-    // Error responses to sent messages are handled by resolveSender().
+    // Error responses to sent messages are handled by resolveSender(), the ones to subject
+    // changes here.
     if (message.type() == QXmppMessage::Error) {
+        if (data.subjectPromise && !message.id().isEmpty() && message.id() == data.subjectMessageId && message.from() == data.roomJid) {
+            auto error = message.error();
+            d->finishSubjectChange(data, QXmppError { error.text(), std::move(error) });
+            return true;
+        }
         return false;
     }
 
@@ -1250,7 +1271,7 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
 
     switch (data.state) {
     case MucRoomState::JoiningRoomHistory:
-        if (message.hasSubject() && message.body().isEmpty() && !encrypted) {
+        if (isSubjectChange(message) && !encrypted) {
             // The subject message is the last stanza of the join (XEP-0045 §7.2.15).
             data.subject = message.subject();
             d->finishRoomHistory(bareFrom, data);
@@ -1273,9 +1294,12 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
             data.lastMessageTime = sentTime(message);
         }
         // Reflections of sent messages and moderations are handled by resolveSender().
-        const auto isSubjectChange = !encrypted && message.hasSubject() && message.body().isEmpty();
-        if (isSubjectChange) {
+        const auto subjectChange = !encrypted && isSubjectChange(message);
+        if (subjectChange) {
             data.subject = message.subject();
+            if (data.subjectPromise && message.from() == data.roomJid + u'/' + data.nickname.value()) {
+                d->finishSubjectChange(data, Success());
+            }
         }
         const auto fromRoom = jidResource(message.from()).isEmpty();
         const auto userQuery = encrypted ? std::nullopt : message.mucUserQuery();
@@ -1296,7 +1320,7 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
         // here, like subject changes. All other messages are delivered by the client.
         const auto isStatusNotification = userQuery && !userQuery->statusCodes().isEmpty() &&
             message.body().isEmpty() && fromRoom;
-        return isSubjectChange || isStatusNotification;
+        return subjectChange || isStatusNotification;
     }
     default:
         return false;
@@ -2420,6 +2444,16 @@ void QXmppMucManagerV2Private::fetchRoomConfigSubscribed(const QString &roomJid)
     });
 }
 
+void QXmppMucManagerV2Private::finishSubjectChange(MucRoomData &data, Result<> &&result)
+{
+    auto promise = std::exchange(data.subjectPromise, {});
+    data.subjectTimer.reset();
+    data.subjectMessageId.clear();
+    if (promise) {
+        promise->finish(std::move(result));
+    }
+}
+
 // The discussion history has been received, the join finishes with the disco#info result.
 void QXmppMucManagerV2Private::finishRoomHistory(const QString &roomJid, MucRoomData &data)
 {
@@ -2953,7 +2987,8 @@ QXmppTask<void> QXmppMucManagerV2Private::confirmDelivery(const Messages::Outgoi
     auto *data = sendingRoom(outgoing.message());
     const auto originId = outgoing.message().originId();
     const auto stanzaId = outgoing.message().id();
-    if (!data || originId.isEmpty() || data->pendingMessages.contains(originId)) {
+    // the room creates a new message for subject changes (XEP-0045 §8.1), see setSubject()
+    if (!data || originId.isEmpty() || data->pendingMessages.contains(originId) || isSubjectChange(outgoing.message())) {
         co_return;
     }
 
@@ -3582,9 +3617,11 @@ QXmppTask<SendResult> QXmppMucRoomV2::sendPrivateMessage(const QXmppMucParticipa
 
     Changes the room subject to \a subject.
 
-    Sends a subject-only groupchat message. The returned task completes when
-    the MUC service reflects the subject change, or with an error if the
-    service rejects it or the request times out.
+    Sends a groupchat message with only the subject, which is not end-to-end encrypted: the room
+    must read it. The returned task finishes when the room announces the subject change by the
+    own occupant (\xep{0045}{Multi-User Chat} §8.1), or with an error if the room rejects it or
+    does not announce it in time. A subject that is already set is not sent again, rooms do not
+    announce unchanged subjects. A running change is cancelled by a new one.
 
     \sa subject()
 */
@@ -3594,14 +3631,44 @@ QXmppTask<Result<>> QXmppMucRoomV2::setSubject(const QString &subject)
         return makeReadyTask<Result<>>(QXmppError { u"Room is not joined."_s });
     }
 
+    if (subject == m_data->subject.value()) {
+        return makeReadyTask<Result<>>(Success());
+    }
+
+    auto *d = m_data->manager->d.get();
+    if (m_data->subjectPromise) {
+        d->finishSubjectChange(*m_data, QXmppError { u"Superseded by a new subject change."_s });
+    }
+
     QXmppMessage message;
+    message.setId(QXmppUtils::generateStanzaUuid());
     message.setTo(m_data->roomJid);
     message.setType(QXmppMessage::GroupChat);
     message.setSubject(subject);
-    // the message pipeline waits for the reflection, see QXmppMucManagerV2Private::confirmDelivery()
-    return m_data->manager->client()->sendMessage(std::move(message)).then(m_data->manager, [](Result<Messages::Sent> &&result) {
-        return mapToSuccess(std::move(result));
+
+    QXmppPromise<Result<>> promise;
+    auto task = promise.task();
+    m_data->subjectPromise = std::move(promise);
+    m_data->subjectMessageId = message.id();
+    auto *timer = new QTimer();
+    timer->setSingleShot(true);
+    QObject::connect(timer, &QTimer::timeout, m_data->manager, [data = std::weak_ptr(m_data)]() {
+        if (auto room = data.lock(); room && room->subjectPromise) {
+            room->manager->d->finishSubjectChange(*room, QXmppError { u"Changing the subject timed out."_s });
+        }
     });
+    m_data->subjectTimer.reset(timer);
+    timer->start(d->timeout);
+
+    QXmppSendStanzaParams params;
+    params.setForcedEncryption(QString());
+    m_data->manager->client()->sendMessage(std::move(message), params).then(m_data->manager, [data = std::weak_ptr(m_data), id = m_data->subjectMessageId](Result<Messages::Sent> &&result) {
+        auto room = data.lock();
+        if (auto *error = std::get_if<QXmppError>(&result); error && room && room->subjectPromise && room->subjectMessageId == id) {
+            room->manager->d->finishSubjectChange(*room, std::move(*error));
+        }
+    });
+    return task;
 }
 
 /*!

@@ -109,6 +109,7 @@ private:
     Q_SLOT void moderationSpoofedInArchive();
     Q_SLOT void canModerateMessages();
     Q_SLOT void setSubject();
+    Q_SLOT void setSubjectError();
     Q_SLOT void changeNickname();
     Q_SLOT void changeNicknameTimeout();
     Q_SLOT void changeNicknamePresenceError();
@@ -2432,33 +2433,75 @@ void tst_QXmppMuc::setSubject()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
-
+    test.addNewExtension<MucTestE2eeManager>();
     auto room = joinedRoom(test, muc);
     QCOMPARE(room.subject().value(), u"Test"_s);
 
-    // Change subject
-    auto subjectTask = room.setSubject(u"New Spells"_s);
-    QVERIFY(!subjectTask.isFinished());
+    // also if the application encrypts all messages to the room, the room must read the subject
+    QObject owner;
+    test.hooks(&owner).add<QXmpp::Messages::SelectEncryption>([](QXmpp::Messages::EncryptionSelection &selection) {
+        selection.setEncryption(MucTestE2eeManager::Encryption);
+    });
 
-    // Verify the sent XML
-    auto sent = test.takePacket();
+    auto subjectTask = room.setSubject(u"New Spells"_s);
     QXmppMessage sentMsg;
-    parsePacket(sentMsg, sent.toUtf8());
+    parsePacket(sentMsg, test.takePacket().toUtf8());
     QCOMPARE(sentMsg.type(), QXmppMessage::GroupChat);
     QCOMPARE(sentMsg.subject(), u"New Spells"_s);
     QVERIFY(sentMsg.body().isEmpty());
-    QVERIFY(!sentMsg.originId().isEmpty());
+    QVERIFY(sentMsg.encryptionMethodNs().isEmpty());
+    QVERIFY(!subjectTask.isFinished());
 
-    // Inject reflected subject message with same origin-id
-    test.injectMessage(QStringLiteral("<message from='coven@chat.shakespeare.lit/thirdwitch' type='groupchat'>"
-                                      "<subject>New Spells</subject>"
-                                      "<origin-id xmlns='urn:xmpp:sid:0' id='%1'/>"
-                                      "</message>")
-                           .arg(sentMsg.originId()));
+    // a message with a thread is no subject change (XEP-0045 §8.1)
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit/thirdwitch' type='groupchat'>"
+                       "<subject>New Spells</subject><thread>t1</thread>"
+                       "</message>"_s);
+    QVERIFY(!subjectTask.isFinished());
+    QCOMPARE(room.subject().value(), u"Test"_s);
 
-    QVERIFY(subjectTask.isFinished());
-    expectVariant<QXmpp::Success>(subjectTask.result());
+    // the room creates a new message without the IDs of the sent one
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit/thirdwitch' type='groupchat'>"
+                       "<subject>New Spells</subject>"
+                       "</message>"_s);
+    expectFutureVariant<QXmpp::Success>(subjectTask);
     QCOMPARE(room.subject().value(), u"New Spells"_s);
+
+    // rooms do not announce unchanged subjects
+    auto unchangedTask = room.setSubject(u"New Spells"_s);
+    expectFutureVariant<QXmpp::Success>(unchangedTask);
+    test.expectNoPacket();
+}
+
+void tst_QXmppMuc::setSubjectError()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinedRoom(test, muc);
+
+    // the subject change of another occupant does not finish it
+    auto subjectTask = room.setSubject(u"New Spells"_s);
+    QXmppMessage sentMsg;
+    parsePacket(sentMsg, test.takePacket().toUtf8());
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit/firstwitch' type='groupchat'>"
+                       "<subject>Other</subject>"
+                       "</message>"_s);
+    QVERIFY(!subjectTask.isFinished());
+
+    test.injectMessage(u"<message id='"_s + sentMsg.id() +
+                       u"' from='coven@chat.shakespeare.lit' type='error'>"
+                       "<error type='auth'><forbidden xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
+                       "</message>"_s);
+    QCOMPARE(expectFutureVariant<QXmppError>(subjectTask).value<QXmppStanza::Error>()->condition(), QXmppStanza::Error::Forbidden);
+    QCOMPARE(room.subject().value(), u"Other"_s);
+
+    // without an answer
+    muc->d->timeout = std::chrono::milliseconds(50);
+    auto timeoutTask = room.setSubject(u"Ignored"_s);
+    test.takePacket();
+    QTRY_VERIFY_WITH_TIMEOUT(timeoutTask.isFinished(), 5000);
+    expectFutureVariant<QXmppError>(timeoutTask);
 }
 
 void tst_QXmppMuc::changeNickname()
