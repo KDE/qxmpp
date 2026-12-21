@@ -26,7 +26,10 @@ class QXmppBookmarkSet;
     defined in \xep{0227}{Portable Import/Export Format for XMPP-IM Servers}. Empty bookmarks are
     not exported, storing them could remove the \xep{0402}{PEP Native Bookmarks} on servers
     synchronizing both. On import, all elements of the private XML storage in the data are
-    stored, also the ones of other namespaces, e.g. from exports of servers.
+    stored, also the ones of other namespaces, e.g. from exports of servers. If the data contains
+    PEP Native Bookmarks, the bookmarks of the private XML storage are not imported, they could
+    replace the PEP Native Bookmarks on servers synchronizing both. Errors are reported via
+    QXmppAccountMigrationManager::errorOccurred() and do not abort the export or import.
 
     \include hook-usage.qdocinc QXmppBookmarkManager
 */

@@ -2,12 +2,20 @@
 //
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
+#ifndef QXMPPPEP_P_H
+#define QXMPPPEP_P_H
+
 #include <QXmppPubSubEvent.h>
 #include <QXmppPubSubManager.h>
 
 #include "StringLiterals.h"
 
+class QXmppExportData;
+
 namespace QXmpp::Private::Pep {
+
+// Whether the account migration data contains items of the own PEP node.
+bool hasExportedItems(const QXmppExportData &data, QStringView node);
 
 template<typename T>
 using GetResult = std::variant<T, QXmppError>;
@@ -55,3 +63,5 @@ inline QXmpp::HookResult handlePubSubEvent(const QDomElement &element, const QXm
 }
 
 }  // namespace QXmpp::Private::Pep
+
+#endif  // QXMPPPEP_P_H

@@ -107,6 +107,12 @@ struct QXmppPepBookmarkManagerPrivate;
     });
 \endcode
 
+    \section1 Account migration
+
+    The bookmarks are exported and imported with QXmppAccountMigrationManager by
+    QXmppPubSubManager, together with the other PEP nodes and with the access model
+    \c whitelist, see the section about the account migration of QXmppPubSubManager.
+
     \include hook-usage.qdocinc QXmppPepBookmarkManager
 
     \ingroup qxmpp-managers
