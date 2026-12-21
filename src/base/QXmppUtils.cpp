@@ -17,7 +17,9 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDebug>
+#include <QDomDocument>
 #include <QDomElement>
+#include <QDomNamedNodeMap>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QStringList>
@@ -426,6 +428,59 @@ QDomElement QXmpp::Private::nextSiblingElement(const QDomElement &el, QStringVie
         }
     }
     return {};
+}
+
+QDomElement QXmpp::Private::copyDomElement(const QDomElement &el)
+{
+    QDomDocument document;
+    auto copy = document.importNode(el, true).toElement();
+    document.appendChild(copy);
+    return copy;
+}
+
+static void writeDomElement(QXmlStreamWriter *writer, const QDomElement &el, const QString &parentXmlns)
+{
+    writer->writeStartElement(el.tagName());
+    if (const auto xmlns = el.namespaceURI(); xmlns != parentXmlns) {
+        writer->writeDefaultNamespace(xmlns);
+    }
+
+    const auto attributes = el.attributes();
+    for (int i = 0; i < attributes.size(); i++) {
+        const auto attribute = attributes.item(i).toAttr();
+        if (attribute.namespaceURI().isEmpty()) {
+            const auto name = attribute.name();
+            if (name.startsWith(u"xmlns:")) {
+                // prefix declarations are attributes when the element was parsed from the stream,
+                // needed for prefixed attributes
+                writer->writeNamespace(attribute.value(), name.mid(6));
+            } else if (name != u"xmlns") {
+                writer->writeAttribute(name, attribute.value());
+            }
+        } else if (attribute.namespaceURI() != u"http://www.w3.org/2000/xmlns/") {
+            // e.g. xml:lang, keeps the original prefix
+            if (const auto prefix = attribute.prefix(); !prefix.isEmpty() && prefix != u"xml") {
+                writer->writeNamespace(attribute.namespaceURI(), prefix);
+            }
+            writer->writeAttribute(attribute.namespaceURI(), attribute.localName(), attribute.value());
+        }
+    }
+
+    for (auto child = el.firstChild(); !child.isNull(); child = child.nextSibling()) {
+        if (child.isElement()) {
+            writeDomElement(writer, child.toElement(), el.namespaceURI());
+        } else if (child.isText()) {
+            // also CDATA sections
+            writer->writeCharacters(child.toText().data());
+        }
+    }
+    writer->writeEndElement();
+}
+
+void QXmpp::Private::writeDomElement(QXmlStreamWriter *writer, const QDomElement &el)
+{
+    // The namespace of the parent is unknown, the namespace of the element is always written.
+    ::writeDomElement(writer, el, {});
 }
 
 QByteArray QXmpp::Private::serializeXmlWriter(std::function<void(XmlWriter &)> toXml)

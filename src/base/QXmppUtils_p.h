@@ -180,6 +180,12 @@ struct DomChildElements {
     EndIterator end() const { return {}; }
 };
 
+// Deep copy as the only element of a new document. Elements that outlive their document keep
+// dangling pointers to their freed siblings in Qt, the copy has no siblings.
+QXMPP_EXPORT QDomElement copyDomElement(const QDomElement &el);
+// Writes a DOM element with its attributes, namespaces and mixed content.
+QXMPP_EXPORT void writeDomElement(QXmlStreamWriter *writer, const QDomElement &el);
+
 inline DomChildElements iterChildElements(const QDomElement &el, QStringView tagName = {}, QStringView namespaceUri = {}) { return DomChildElements { el, tagName, namespaceUri }; }
 
 template<typename T>
