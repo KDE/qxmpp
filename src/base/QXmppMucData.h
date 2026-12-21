@@ -7,6 +7,7 @@
 
 #include "QXmppConstants_p.h"
 #include "QXmppGlobal.h"
+#include "QXmppJid.h"
 
 #include <optional>
 
@@ -268,6 +269,45 @@ struct QXMPP_EXPORT Avatar {
     QString contentType;
     /*! Raw image data. */
     QByteArray data;
+};
+
+/*!
+    \struct QXmpp::Muc::Subject
+    \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
+
+    \brief The subject of a \xep{0045}{Multi-User Chat} room, with who set it and when.
+
+    \since QXmpp 1.18
+*/
+struct QXMPP_EXPORT Subject {
+    /*! The text of the subject, empty if no subject is set. */
+    QString text;
+    /*!
+        The occupant ID (\xep{0421}{Anonymous unique occupant identifiers for MUCs}) of the occupant
+        who set the subject, if the room provides it. Unlike the nickname, it stays the same when
+        the occupant changes their nickname, so it can be used to find the current participant,
+        see QXmppMucParticipant::occupantId().
+    */
+    QString occupantId;
+    /*!
+        The nickname of the occupant who set the subject at that time, empty if the room set it.
+    */
+    QString nickname;
+    /*!
+        The real bare JID of the occupant who set the subject, if known, e.g. in non-anonymous
+        rooms while the occupant is in the room.
+    */
+    QXmpp::Jid jid;
+    /*!
+        When the subject was set: the time announced by the room while joining (\xep{0203}{Delayed
+        Delivery}), otherwise the time it has been received.
+    */
+    QDateTime stamp;
+
+    /*! \cond */
+    bool operator==(const Subject &) const = default;
+    /*! \endcond */
 };
 
 /*!

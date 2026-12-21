@@ -172,7 +172,7 @@ protected:
     void onUnregistered(QXmppClient *client) override;
 
 private:
-    bool handleMessage(const QXmppMessage &, bool encrypted = false);
+    bool handleMessage(const QXmppMessage &, bool encrypted = false, const QXmpp::Jid &senderJid = {});
     QXmppTask<QXmpp::Result<QString>> requestUniqueRoomId(QString serviceJid);
     QXmppTask<QXmpp::Result<QXmppMucRoomV2>> createRoomAtJid(const QString &roomJid, const QString &nickname);
 
@@ -247,7 +247,7 @@ public:
     QXmppMucRoomV2 &operator=(const QXmppMucRoomV2 &) = default;
     QXmppMucRoomV2 &operator=(QXmppMucRoomV2 &&) = default;
 
-    QBindable<QString> subject() const;
+    QBindable<QXmpp::Muc::Subject> subject() const;
     QBindable<QString> nickname() const;
     QBindable<bool> joined() const;
     QBindable<bool> joining() const;

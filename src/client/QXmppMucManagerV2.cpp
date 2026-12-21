@@ -114,6 +114,19 @@ static bool isSubjectChange(const QXmppMessage &message)
     return message.hasSubject() && message.body().isEmpty() && message.thread().isEmpty();
 }
 
+// The subject announced by a message, the sender JID is resolved by resolveSender().
+static Muc::Subject subjectFromMessage(const QXmppMessage &message, const Jid &senderJid)
+{
+    const auto roomJid = jidBare(message.from());
+    return Muc::Subject {
+        .text = message.subject(),
+        .occupantId = message.mucOccupantId(),
+        .nickname = jidResource(message.from()),
+        .jid = senderJid.isNull() || senderJid == jidOrNull(roomJid) ? Jid() : senderJid,
+        .stamp = message.stamp().isValid() ? message.stamp() : QDateTime::currentDateTimeUtc(),
+    };
+}
+
 enum class MucRoomState {
     NotJoined,
     JoiningOccupantPresences,
@@ -171,7 +184,7 @@ struct MucRoomData {
     QXmppMucManagerV2 *manager = nullptr;
     QString roomJid;
     MucRoomState state = MucRoomState::NotJoined;
-    QProperty<QString> subject;
+    QProperty<Muc::Subject> subject;
     QProperty<QString> nickname;
     QProperty<bool> joined = QProperty<bool> { false };
     QProperty<bool> joining = QProperty<bool> { false };
@@ -811,7 +824,7 @@ QXmppMucManagerV2::QXmppMucManagerV2()
 {
     // after the handlers of applications, like the deprecated QXmppMessageHandler
     hooks().add<Messages::Received>([this](Messages::Context &context) {
-        return handleMessage(context.message(), !context.encryptionNamespace().isEmpty()) ? HookResult::Stop : HookResult::Continue;
+        return handleMessage(context.message(), !context.encryptionNamespace().isEmpty(), context.senderJid()) ? HookResult::Stop : HookResult::Continue;
     },
                                     HookSequence::Late);
     hooks().add<Disco::CollectInfo>([](QList<QString> &features, auto &) {
@@ -1180,7 +1193,7 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoomAtJid(const QStri
 
 // Room-authoritative elements, like the subject and status codes, are not accepted from end-to-end
 // encrypted messages: they may come from the encrypted content, which the room can not check.
-bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool encrypted)
+bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool encrypted, const Jid &senderJid)
 {
     const auto type = uncheckedMessage.type();
     if (type != QXmppMessage::GroupChat && type != QXmppMessage::Error && type != QXmppMessage::Normal) {
@@ -1273,7 +1286,7 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
     case MucRoomState::JoiningRoomHistory:
         if (isSubjectChange(message) && !encrypted) {
             // The subject message is the last stanza of the join (XEP-0045 §7.2.15).
-            data.subject = message.subject();
+            data.subject = subjectFromMessage(message, senderJid);
             d->finishRoomHistory(bareFrom, data);
         } else {
             // The history contains all kinds of messages (XEP-0045 §7.2.13), e.g. also
@@ -1296,7 +1309,7 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
         // Reflections of sent messages and moderations are handled by resolveSender().
         const auto subjectChange = !encrypted && isSubjectChange(message);
         if (subjectChange) {
-            data.subject = message.subject();
+            data.subject = subjectFromMessage(message, senderJid);
             if (data.subjectPromise && message.from() == data.roomJid + u'/' + data.nickname.value()) {
                 d->finishSubjectChange(data, Success());
             }
@@ -3053,9 +3066,15 @@ QXmppMucManagerV2 *QXmppMucRoomV2::manager() const
 }
 
 /*!
-    Returns the room subject as a bindable property.
+    Returns the subject of the room, with the occupant who set it and when, as a bindable
+    property.
+
+    It is announced by the room while joining and on each change (\xep{0045}{Multi-User Chat}
+    §8.1). Subjects of end-to-end encrypted messages are ignored, the room can not check them.
+
+    \sa setSubject()
 */
-QBindable<QString> QXmppMucRoomV2::subject() const
+QBindable<Muc::Subject> QXmppMucRoomV2::subject() const
 {
     return &std::as_const(m_data->subject);
 }
@@ -3631,7 +3650,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setSubject(const QString &subject)
         return makeReadyTask<Result<>>(QXmppError { u"Room is not joined."_s });
     }
 
-    if (subject == m_data->subject.value()) {
+    if (subject == m_data->subject.value().text) {
         return makeReadyTask<Result<>>(Success());
     }
 

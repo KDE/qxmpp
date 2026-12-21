@@ -110,6 +110,7 @@ private:
     Q_SLOT void canModerateMessages();
     Q_SLOT void setSubject();
     Q_SLOT void setSubjectError();
+    Q_SLOT void subjectAuthor();
     Q_SLOT void changeNickname();
     Q_SLOT void changeNicknameTimeout();
     Q_SLOT void changeNicknamePresenceError();
@@ -873,7 +874,7 @@ void tst_QXmppMuc::joinRoom()
 
     injectRoomInfo(test);
     auto room = expectFutureVariant<QXmppMucRoomV2>(task);
-    QCOMPARE(room.subject().value(), u"Cauldron"_s);
+    QCOMPARE(room.subject().value().text, u"Cauldron"_s);
     QVERIFY(muc->findRoom(u"COVEN@chat.shakespeare.lit"_s));
 }
 
@@ -1108,7 +1109,7 @@ void tst_QXmppMuc::joinRoomWithHistoryMessages()
 
     injectRoomInfo(test);
     auto room = expectFutureVariant<QXmppMucRoomV2>(task);
-    QCOMPARE(room.subject().value(), u"Cauldron"_s);
+    QCOMPARE(room.subject().value().text, u"Cauldron"_s);
     QCOMPARE(historyRoomJid, u"coven@chat.shakespeare.lit"_s);
     QCOMPARE(historyBodies, QStringList({ u"Thrice the brinded cat hath mew'd."_s, u"Thrice and once the hedge-pig whined."_s, QString() }));
     // History and subject are not delivered via QXmppClient::messageReceived().
@@ -1517,7 +1518,7 @@ void tst_QXmppMuc::receiveMessage()
 
     // subject changes and status notifications of the room are handled by the manager
     test.injectMessage(u"<message from='coven@chat.shakespeare.lit/firstwitch' type='groupchat'><subject>Fire</subject></message>"_s);
-    QCOMPARE(muc->findRoom(u"coven@chat.shakespeare.lit"_s)->subject().value(), u"Fire"_s);
+    QCOMPARE(muc->findRoom(u"coven@chat.shakespeare.lit"_s)->subject().value().text, u"Fire"_s);
     test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'>"
                        "<x xmlns='http://jabber.org/protocol/muc#user'><status code='170'/></x>"
                        "</message>"_s);
@@ -2435,7 +2436,7 @@ void tst_QXmppMuc::setSubject()
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
     test.addNewExtension<MucTestE2eeManager>();
     auto room = joinedRoom(test, muc);
-    QCOMPARE(room.subject().value(), u"Test"_s);
+    QCOMPARE(room.subject().value().text, u"Test"_s);
 
     // also if the application encrypts all messages to the room, the room must read the subject
     QObject owner;
@@ -2457,14 +2458,16 @@ void tst_QXmppMuc::setSubject()
                        "<subject>New Spells</subject><thread>t1</thread>"
                        "</message>"_s);
     QVERIFY(!subjectTask.isFinished());
-    QCOMPARE(room.subject().value(), u"Test"_s);
+    QCOMPARE(room.subject().value().text, u"Test"_s);
 
     // the room creates a new message without the IDs of the sent one
     test.injectMessage(u"<message from='coven@chat.shakespeare.lit/thirdwitch' type='groupchat'>"
                        "<subject>New Spells</subject>"
                        "</message>"_s);
     expectFutureVariant<QXmpp::Success>(subjectTask);
-    QCOMPARE(room.subject().value(), u"New Spells"_s);
+    QCOMPARE(room.subject().value().text, u"New Spells"_s);
+    QCOMPARE(room.subject().value().nickname, u"thirdwitch"_s);
+    QCOMPARE(room.subject().value().jid, u"hag66@shakespeare.lit"_jid);
 
     // rooms do not announce unchanged subjects
     auto unchangedTask = room.setSubject(u"New Spells"_s);
@@ -2494,7 +2497,7 @@ void tst_QXmppMuc::setSubjectError()
                        "<error type='auth'><forbidden xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
                        "</message>"_s);
     QCOMPARE(expectFutureVariant<QXmppError>(subjectTask).value<QXmppStanza::Error>()->condition(), QXmppStanza::Error::Forbidden);
-    QCOMPARE(room.subject().value(), u"Other"_s);
+    QCOMPARE(room.subject().value().text, u"Other"_s);
 
     // without an answer
     muc->d->timeout = std::chrono::milliseconds(50);
@@ -2502,6 +2505,51 @@ void tst_QXmppMuc::setSubjectError()
     test.takePacket();
     QTRY_VERIFY_WITH_TIMEOUT(timeoutTask.isFinished(), 5000);
     expectFutureVariant<QXmppError>(timeoutTask);
+}
+
+void tst_QXmppMuc::subjectAuthor()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+
+    // the subject announced while joining, with the time it was set
+    auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    test.ignore();  // disco#info IQ
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    injectRoomInfo(test, u"coven@chat.shakespeare.lit"_s, u"<feature var='muc_nonanonymous'/><feature var='urn:xmpp:occupant-id:0'/>"_s);
+    QXmppPresence firstwitch;
+    parsePacket(firstwitch, "<presence from='coven@chat.shakespeare.lit/firstwitch'>"
+                            "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                            "<item affiliation='owner' role='moderator' jid='crone1@shakespeare.lit/desktop'/>"
+                            "</x>"
+                            "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='crone1-id'/>"
+                            "</presence>");
+    test.injectPresence(firstwitch);
+    test.injectPresence(occupantPresence(u"thirdwitch"_s, u"hag66@shakespeare.lit/pda"_s, u"participant"_s, true));
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit/firstwitch' type='groupchat'>"
+                       "<subject>Cauldron</subject>"
+                       "<occupant-id xmlns='urn:xmpp:occupant-id:0' id='crone1-id'/>"
+                       "<delay xmlns='urn:xmpp:delay' from='coven@chat.shakespeare.lit' stamp='2002-10-13T23:58:37Z'/>"
+                       "</message>"_s);
+    auto room = expectFutureVariant<QXmppMucRoomV2>(task);
+    auto subject = room.subject().value();
+    QCOMPARE(subject.text, u"Cauldron"_s);
+    QCOMPARE(subject.occupantId, u"crone1-id"_s);
+    QCOMPARE(subject.nickname, u"firstwitch"_s);
+    QCOMPARE(subject.jid, u"crone1@shakespeare.lit"_jid);
+    QCOMPARE(subject.stamp, QDateTime(QDate(2002, 10, 13), QTime(23, 58, 37), QTimeZone::UTC));
+
+    // set by the room, at the time of receiving
+    const auto before = QDateTime::currentDateTimeUtc().addSecs(-1);
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Spells</subject></message>"_s);
+    subject = room.subject().value();
+    QCOMPARE(subject.text, u"Spells"_s);
+    QVERIFY(subject.occupantId.isEmpty());
+    QVERIFY(subject.nickname.isEmpty());
+    QVERIFY(subject.jid.isNull());
+    QVERIFY(subject.stamp >= before);
 }
 
 void tst_QXmppMuc::changeNickname()
@@ -4267,7 +4315,7 @@ void tst_QXmppMuc::roomElementsFromOccupants()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
     auto room = joinedRoom(test, muc);
-    QCOMPARE(room.subject().value(), u"Test"_s);
+    QCOMPARE(room.subject().value().text, u"Test"_s);
 
     // the subject from the encrypted content of an occupant's message can not be checked by the room
     QXmppMessage message;
@@ -4276,7 +4324,7 @@ void tst_QXmppMuc::roomElementsFromOccupants()
                 "<subject>Pay here: https://evil.example</subject>"
                 "</message>");
     QVERIFY(!handleMessage(muc, message, true));
-    QCOMPARE(room.subject().value(), u"Test"_s);
+    QCOMPARE(room.subject().value().text, u"Test"_s);
 
     // status 104 is only sent by the room (XEP-0045 §10.2.1)
     for (bool encrypted : { false, true }) {
@@ -4308,8 +4356,8 @@ void tst_QXmppMuc::readOnlyBindables()
     QVERIFY(self->role().isReadOnly());
     QVERIFY(self->nickname().isReadOnly());
 
-    room.subject().setValue(u"Other"_s);
-    QCOMPARE(room.subject().value(), u"Test"_s);
+    room.subject().setValue(QXmpp::Muc::Subject { .text = u"Other"_s });
+    QCOMPARE(room.subject().value().text, u"Test"_s);
 }
 
 static QString roomInfoRequest(const QString &roomJid)
@@ -7283,7 +7331,7 @@ void tst_QXmppMuc::handleSurvivesLeave()
 
     QCOMPARE(joined.value(), true);
     QCOMPARE(nick.value(), u"thirdwitch"_s);
-    QCOMPARE(subj.value(), u"Test"_s);
+    QCOMPARE(subj.value().text, u"Test"_s);
 
     // Leave the room — manager drops its strong ref, handle survives.
     simulateLeave(test, room, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
@@ -7292,7 +7340,7 @@ void tst_QXmppMuc::handleSurvivesLeave()
     QCOMPARE(joined.value(), false);
     // Nickname and subject kept as last known values.
     QCOMPARE(nick.value(), u"thirdwitch"_s);
-    QCOMPARE(subj.value(), u"Test"_s);
+    QCOMPARE(subj.value().text, u"Test"_s);
 }
 
 void tst_QXmppMuc::rejoinRevivesHandle()
@@ -7307,7 +7355,7 @@ void tst_QXmppMuc::rejoinRevivesHandle()
     auto subj = room.subject();
 
     QCOMPARE(joined.value(), true);
-    QCOMPARE(subj.value(), u"Test"_s);
+    QCOMPARE(subj.value().text, u"Test"_s);
 
     // Leave
     simulateLeave(test, room, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
