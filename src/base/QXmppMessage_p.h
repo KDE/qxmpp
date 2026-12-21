@@ -11,6 +11,8 @@
 
 namespace QXmpp::Private {
 
+bool isReplyQuoteMarker(const QXmppMessage &message, const QXmppFallback &marker);
+
 template<>
 struct Enums::Data<QXmppMessage::Type> {
     using enum QXmppMessage::Type;

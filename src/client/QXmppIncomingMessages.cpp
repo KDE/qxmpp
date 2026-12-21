@@ -10,9 +10,9 @@
 #include "QXmppHooks_p.h"
 #include "QXmppIncomingMessages_p.h"
 #include "QXmppJid_p.h"
-#include "QXmppMessage.h"
 #include "QXmppMessageContext_p.h"
 #include "QXmppMessageHandler.h"
+#include "QXmppMessage_p.h"
 #include "QXmppMessages.h"
 #include "QXmppTrustMessageElement.h"
 #include "QXmppUtils.h"
@@ -111,13 +111,10 @@ static void applyDecrypted(Context &context, E2ee::Decrypted &&decrypted, const 
     if (provider.contentEncryption == E2ee::ContentEncryption::BodyOnly) {
         // The other elements are sent in the clear and have been parsed completely. Only the
         // body is replaced, the one of the public part is the fallback body. Fallback markers
-        // of other elements (e.g. replies) refer to the decrypted body.
+        // of other elements (e.g. replies) refer to the decrypted body, they are checked below.
         if (message.e2eeFallbackBody().isEmpty()) {
             message.setE2eeFallbackBody(message.body());
         }
-        auto markers = message.fallbackMarkers();
-        markers.removeIf([&](const QXmppFallback &marker) { return marker.forNamespace() == provider.encryption; });
-        message.setFallbackMarkers(markers);
         // A trust message is only valid if it is encrypted (XEP-0434). It would be used with the
         // authenticated key of the sender, but anyone on the path (e.g. a server) can add one in
         // the clear next to an authentic encrypted body.
@@ -129,6 +126,13 @@ static void applyDecrypted(Context &context, E2ee::Decrypted &&decrypted, const 
         message.setFallbackMarkers({});
     }
     message.parseExtensions(decrypted.content(), SceSensitive);
+    if (provider.contentEncryption == E2ee::ContentEncryption::BodyOnly) {
+        // Fallback markers in the clear are not authenticated, anyone on the path (e.g. a server)
+        // could add them to remove parts of the decrypted body. Only quotes of replies are kept.
+        auto markers = message.fallbackMarkers();
+        markers.removeIf([&](const QXmppFallback &marker) { return !isReplyQuoteMarker(message, marker); });
+        message.setFallbackMarkers(markers);
+    }
     // for applications still using the deprecated QXmppStanza::e2eeMetadata()
     QT_WARNING_PUSH
     QT_WARNING_DISABLE_DEPRECATED

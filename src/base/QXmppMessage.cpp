@@ -37,6 +37,7 @@
 
 #include "XmlWriter.h"
 
+#include <algorithm>
 #include <ranges>
 
 #include <QDateTime>
@@ -1902,6 +1903,27 @@ std::optional<QXmpp::Reply> QXmppMessage::reply() const
 void QXmppMessage::setReply(const std::optional<QXmpp::Reply> &reply)
 {
     d->reply = reply;
+}
+
+// Whether marker marks the quote of a reply at the start of the body (XEP-0461, section 3.1),
+// i.e. whole lines starting with ">". The message must contain a reply.
+bool QXmpp::Private::isReplyQuoteMarker(const QXmppMessage &message, const QXmppFallback &marker)
+{
+    if (!message.reply() || marker.forNamespace() != ns_reply || marker.references().isEmpty()) {
+        return false;
+    }
+    const auto body = message.body();
+    return std::ranges::all_of(marker.references(), [&](const QXmppFallback::Reference &reference) {
+        if (reference.element != QXmppFallback::Body || !reference.range || reference.range->start != 0) {
+            return false;
+        }
+        const auto end = qsizetype(reference.range->end);
+        if (end <= 0 || end > body.size() || (end < body.size() && body.at(end - 1) != u'\n')) {
+            return false;
+        }
+        const auto quote = QStringView(body).first(end);
+        return std::ranges::all_of(quote.split(u'\n', Qt::SkipEmptyParts), [](QStringView line) { return line.startsWith(u'>'); });
+    });
 }
 
 /*!

@@ -6595,6 +6595,8 @@ private:
     Q_SLOT void iqIncoming();
     Q_SLOT void iqIncomingNotDecrypted();
     Q_SLOT void bodyOnlyDecrypt();
+    Q_SLOT void bodyOnlyFallbackMarkers_data();
+    Q_SLOT void bodyOnlyFallbackMarkers();
     Q_SLOT void decryptContentEncryption_data();
     Q_SLOT void decryptContentEncryption();
     Q_SLOT void bodyOnlyClearTrustMessage();
@@ -7744,11 +7746,61 @@ void tst_QXmppMessages::bodyOnlyDecrypt()
     // the other elements are sent in the clear
     QCOMPARE(received->replaceId(), u"old"_s);
     QVERIFY(received->publicExtensions().isEmpty());
-    // only the fallback marker of the encryption refers to the fallback body
-    QCOMPARE(received->fallbackMarkers().size(), 1);
-    QCOMPARE(received->fallbackMarkers().at(0).forNamespace(), u"urn:xmpp:reply:0"_s);
+    // the fallback marker of the encryption refers to the fallback body, the one of the reply
+    // does not mark a quote
+    QVERIFY(received->fallbackMarkers().isEmpty());
     QCOMPARE(metadata->encryptionNamespace(), TestBodyEncryption);
     QCOMPARE(metadata->contentEncryption(), E2ee::ContentEncryption::BodyOnly);
+}
+
+void tst_QXmppMessages::bodyOnlyFallbackMarkers_data()
+{
+    QTest::addColumn<QString>("markers");
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<bool>("withReply");
+
+    const auto quote = u"<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:reply:0'><body start='0' end='19'/></fallback>"_s;
+    QTest::newRow("reply-quote") << quote << u"Great"_s << true;
+    QTest::newRow("quote-without-reply") << quote << u"> Anna wrote:\n> hi\nGreat"_s << false;
+    QTest::newRow("reply-part-of-quote") << u"<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:reply:0'><body start='0' end='14'/></fallback>"_s << u"> hi\nGreat"_s << true;
+    // anyone on the path could add markers in the clear
+    QTest::newRow("reply-not-at-start") << u"<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:reply:0'><body start='14' end='19'/></fallback>"_s << u"> Anna wrote:\n> hi\nGreat"_s << true;
+    QTest::newRow("reply-text") << u"<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:reply:0'><body start='0' end='22'/></fallback>"_s << u"> Anna wrote:\n> hi\nGreat"_s << true;
+    QTest::newRow("reply-within-line") << u"<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:reply:0'><body start='0' end='5'/></fallback>"_s << u"> Anna wrote:\n> hi\nGreat"_s << true;
+    QTest::newRow("reply-whole-body") << u"<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:reply:0'><body/></fallback>"_s << u"> Anna wrote:\n> hi\nGreat"_s << true;
+    QTest::newRow("reply-without-children") << u"<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:reply:0'/>"_s << u"> Anna wrote:\n> hi\nGreat"_s << true;
+    QTest::newRow("other-namespace") << u"<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:sfs:0'><body start='0' end='19'/></fallback>"_s << u"> Anna wrote:\n> hi\nGreat"_s << true;
+    QTest::newRow("reply-and-other") << quote + u"<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:sfs:0'><body start='19' end='24'/></fallback>"_s << u"Great"_s << true;
+}
+
+// Only fallback markers of reply quotes in the clear are applied to the decrypted body.
+void tst_QXmppMessages::bodyOnlyFallbackMarkers()
+{
+    QFETCH(QString, markers);
+    QFETCH(QString, text);
+    QFETCH(bool, withReply);
+
+    TestClient client;
+    client.configuration().setJid(u"me@example.org/res"_s);
+    client.addNewExtension<TestBodyE2eeManager>();
+
+    QObject owner;
+    std::optional<QXmppMessage> received;
+    client.hooks(&owner).add<Received>([&](Context &context) {
+        received = context.message();
+        return HookResult::Continue;
+    });
+
+    // decrypted: "> Anna wrote:\n> hi\nGreat"
+    client.injectMessage(u"<message from='alice@example.org/phone' to='me@example.org/res' type='chat' id='1'>"
+                         "<body>fallback</body>"
+                         "<encrypted xmlns='urn:test:body-e2ee' data='taerG&#10;ih &gt;&#10;:etorw annA &gt;'/>"_s +
+                         (withReply ? u"<reply xmlns='urn:xmpp:reply:0' to='alice@example.org/phone' id='old'/>"_s : QString()) +
+                         markers + u"</message>"_s);
+
+    QVERIFY(received);
+    QCOMPARE(received->body(), u"> Anna wrote:\n> hi\nGreat"_s);
+    QCOMPARE(received->readFallbackRemovedText(QXmppFallback::Body, { u"urn:xmpp:reply:0"_s, u"urn:xmpp:sfs:0"_s }), text);
 }
 
 void tst_QXmppMessages::decryptContentEncryption_data()
