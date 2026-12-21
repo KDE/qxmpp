@@ -2043,6 +2043,7 @@ private:
     Q_SLOT void sendUploadedEncryptionMismatch();
     Q_SLOT void cancel_data();
     Q_SLOT void cancel();
+    Q_SLOT void uploadFailure_data();
     Q_SLOT void uploadFailure();
     Q_SLOT void uploadQueue();
     Q_SLOT void generateMetadataQueue();
@@ -2499,19 +2500,32 @@ void tst_QXmppFileSharingManager::cancel()
     client->expectNoPacket();
 }
 
+void tst_QXmppFileSharingManager::uploadFailure_data()
+{
+    cancelData();
+}
+
 void tst_QXmppFileSharingManager::uploadFailure()
 {
+    QFETCH(bool, cancelWithError);
     httpProvider->autoFinish = false;
+    httpProvider->cancelWithError = cancelWithError;
     auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } });
     auto task = sending.result();
 
     // the other upload is cancelled
-    httpProvider->finish(1, QXmppError { u"Upload failed"_s, {} });
+    httpProvider->finish(1, QXmppError { u"Upload failed"_s, QNetworkReply::ContentNotFoundError });
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<QXmpp::FileSharing::TransferError>(task).description, u"Upload failed"_s);
     QCOMPARE(sending.state().value(), Sending::State::Failed);
     QVERIFY(!httpProvider->pending.at(0).reportFinished);
     client->expectNoPacket();
+
+    // the other file failed because of it, not because of being cancelled
+    for (const auto &file : sending.files()) {
+        QCOMPARE(file.state().value(), SendingFile::State::Failed);
+        QCOMPARE(unwrap(file.error()).type, TransferError::Type::NotFound);
+    }
 }
 
 void tst_QXmppFileSharingManager::uploadQueue()
@@ -2532,11 +2546,14 @@ void tst_QXmppFileSharingManager::uploadQueue()
 
     // the waiting files are not uploaded anymore
     QTRY_VERIFY(task.isFinished());
-    expectFutureVariant<QXmpp::FileSharing::TransferError>(task);
+    QCOMPARE(expectFutureVariant<QXmpp::FileSharing::TransferError>(task).description, u"Upload failed"_s);
     QCOMPARE(httpProvider->pending.size(), size_t(4));
+    // all files failed because of the failed upload, whether uploaded, uploading or waiting
     for (const auto &file : sending.files()) {
-        QVERIFY(file.state().value() == SendingFile::State::Failed || file.state().value() == SendingFile::State::Cancelled);
+        QCOMPARE(file.state().value(), SendingFile::State::Failed);
+        QCOMPARE(unwrap(file.error()).description, u"Upload failed"_s);
     }
+    QVERIFY(sending.files().at(1).uploaded().value());
 
     // the queue is free again
     auto upload = manager->uploadFile(RESOURCE_FILE, FileSharing::Encryption::None);

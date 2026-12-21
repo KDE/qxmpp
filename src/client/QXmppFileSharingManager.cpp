@@ -833,6 +833,7 @@ struct FileSharing::Sending::Data {
             return;
         }
         // The states are set before the results are reported, so handlers of the results see them.
+        // Files that have not failed themselves get the error of the result.
         for (const auto &file : std::as_const(files)) {
             std::visit(
                 overloaded {
@@ -843,6 +844,12 @@ struct FileSharing::Sending::Data {
                     [&](const TransferError &error) { file.d->finish(SendingFile::State::Failed, TransferError(error)); },
                 },
                 value);
+        }
+        // Not needed anymore. Their results do not change the states set above.
+        for (const auto &file : std::as_const(files)) {
+            if (file.d->upload && !file.d->upload->isFinished()) {
+                file.d->upload->cancel();
+            }
         }
         const auto newState = std::visit(
             overloaded {
@@ -1599,9 +1606,11 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
     \endcode
 
     Errors are reported once by result(). Cancelled and failed results mean that nothing has been
-    sent. With Sent or PartiallySent, the message with the files has been sent. In the second case,
-    the sources of some files are missing: SendingFile::state() and SendingFile::error() of files()
-    tell which files and why. They can be attached via QXmppFileSharingManager::attachFiles(),
+    sent. The files are SendingFile::State::Cancelled then if sending has been cancelled, otherwise
+    SendingFile::State::Failed with their own error if their upload failed, or with the error of
+    result(). With Sent or PartiallySent, the message with the files has been sent. In the second
+    case, the sources of some files are missing: SendingFile::state() and SendingFile::error() of
+    files() tell which files and why. They can be attached via QXmppFileSharingManager::attachFiles(),
     without uploading them again if SendingFile::uploaded() is set.
 
     \since QXmpp 1.18
@@ -1641,8 +1650,10 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
     \value Uploading The file is being uploaded.
     \value Uploaded The file has been uploaded, its sources have not been sent yet.
     \value Sent The sources of the file have been sent.
-    \value Cancelled Sending has been cancelled before the sources have been sent.
-    \value Failed Uploading the file or sending its sources failed, see error().
+    \value Cancelled Sending has been cancelled via Sending::cancel() before the sources have been
+    sent.
+    \value Failed Uploading the file or sending its sources failed, or nothing has been sent because
+    of another error, see error().
 
     A file that has been uploaded but not sent has a value in uploaded(), also if sending it has
     been cancelled or failed. It can be sent again without uploading it.
@@ -3242,11 +3253,6 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
     };
     // takes a FileSharing::Sending::Result or a QXmppError
     auto fail = [&](auto &&result) {
-        for (const auto &file : files) {
-            if (file.d->upload && !file.d->upload->isFinished()) {
-                file.d->upload->cancel();
-            }
-        }
         sending->finish(std::forward<decltype(result)>(result));
     };
     auto wait = [events] {
