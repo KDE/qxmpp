@@ -6,6 +6,12 @@ Draft of end-to-end encryption for 1:1 chats and MUC rooms with Messaging Layer 
 
 The protocol is not specified in a XEP and uses the namespace `urn:qxmpp:mls:0`.
 
+Drafts of the planned specifications are in `spec/`: an E2EE device directory shared by all
+encryption methods (`e2ee-device-directory.md`), MLS in XMPP (`mls.md`) and a delivery service
+implemented by servers (`mls-delivery-service.md`). They differ from this prototype: they require
+a delivery service ordering the commits instead of the decentralized fork resolution below, store
+the ratchet tree at the delivery service and mix MLS with OMEMO per device.
+
 ## Protocol
 
 Each device publishes one key package in the PEP node `urn:qxmpp:mls:0:devices`. The item ID is
