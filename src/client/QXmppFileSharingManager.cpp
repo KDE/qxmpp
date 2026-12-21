@@ -1958,6 +1958,8 @@ static std::optional<QXmppError> checkEncryption(const QXmppFileShare &fileShare
     return {};
 }
 
+static FileSharing::ReceivedFiles receivedFileShares(const QXmppMessage &message, bool bodyOnlyEncrypted);
+
 /*!
     \struct QXmpp::FileSharing::ReceivedFiles
     \inmodule QXmpp
@@ -1979,13 +1981,31 @@ static std::optional<QXmppError> checkEncryption(const QXmppFileShare &fileShare
 */
 
 /*!
-    Returns the files of the received \a message.
+    \variable QXmpp::FileSharing::ReceivedFiles::text
+    \brief The text of the message to be shown.
 
-    Those are the files shared via \xep{0447}{Stateless file sharing}
+    It is the body without the fallbacks for clients not supporting stateless file sharing, i.e.
+    without the URLs of files. Other fallbacks, e.g. the quotes of replies
+    (QXmppMessage::readFallbackRemovedText()), are not removed. Empty if bodyIsUrl is set.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::ReceivedFiles::attachedSources
+    \brief Sources attached to the files of an earlier message, see acceptedSources().
+
+    The message refers to the earlier one via QXmppMessage::attachId(). Such a message only has a
+    fallback body, so it has no text to be shown.
+*/
+
+/*!
+    Returns the files of the received \a message and its text to be shown.
+
+    The files are those shared via \xep{0447}{Stateless file sharing}
     (QXmppMessage::sharedFiles()). Otherwise, the HTTP URLs of \xep{0066}{Out of Band Data} are
     returned as files, unless the sender supports stateless file sharing and shares them in another
     message. Applications should therefore use this function instead of
-    QXmppMessage::sharedFiles().
+    QXmppMessage::sharedFiles(), and show QXmpp::FileSharing::ReceivedFiles::text instead of the
+    body.
 
     \a bodyOnlyEncrypted is whether the message has been encrypted with an encryption protecting
     only its body (e.g. OMEMO 0, QXmpp::E2ee::ContentEncryption::BodyOnly in
@@ -1999,6 +2019,21 @@ static std::optional<QXmppError> checkEncryption(const QXmppFileShare &fileShare
     \since QXmpp 1.18
 */
 FileSharing::ReceivedFiles FileSharing::receivedFiles(const QXmppMessage &message, bool bodyOnlyEncrypted)
+{
+    auto received = receivedFileShares(message, bodyOnlyEncrypted);
+    if (!received.bodyIsUrl) {
+        // Fallback markers in the clear next to a body-only encryption are not authenticated, they
+        // could hide the text.
+        received.text = bodyOnlyEncrypted ? message.body() : message.readFallbackRemovedText(QXmppFallback::Body, { ns_sfs.toString() });
+    }
+    if (!bodyOnlyEncrypted) {
+        received.attachedSources = message.fileSourcesAttachments();
+    }
+    return received;
+}
+
+// The files of a received message, see FileSharing::receivedFiles().
+static FileSharing::ReceivedFiles receivedFileShares(const QXmppMessage &message, bool bodyOnlyEncrypted)
 {
     // Elements in the clear next to a body-only encryption are not authenticated, only an URL in
     // the body is.

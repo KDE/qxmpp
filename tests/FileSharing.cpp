@@ -3946,6 +3946,7 @@ void tst_QXmppFileSharingManager::receiveOutOfBandData()
     QVERIFY(received);
     QCOMPARE(received->files.size(), 1);
     QVERIFY(received->bodyIsUrl);
+    QVERIFY(received->text.isEmpty());
     const auto file = received->files.constFirst();
     QCOMPARE(file.metadata().filename(), u"photo.jpg"_s);
     QCOMPARE(unwrap(file.metadata().mediaType()).name(), u"image/jpeg"_s);
@@ -3965,6 +3966,7 @@ void tst_QXmppFileSharingManager::receiveOutOfBandData()
     QCOMPARE(received->files.size(), 1);
     QVERIFY(!received->files.constFirst().metadata().description());
     QVERIFY(!received->bodyIsUrl);
+    QCOMPARE(received->text, u"Look at this"_s);
 
     // files shared via stateless file sharing
     received.reset();
@@ -3976,6 +3978,35 @@ void tst_QXmppFileSharingManager::receiveOutOfBandData()
     QCOMPARE(received->files.size(), 1);
     QCOMPARE(received->files.constFirst().id(), u"file"_s);
     QVERIFY(!received->bodyIsUrl);
+    QVERIFY(received->text.isEmpty());
+
+    // the URL of the file as fallback, with a text
+    received.reset();
+    client->injectMessage(u"<message from='alice@example.org/phone' to='me@example.org/res' type='chat' id='4'>"
+                          "<body>Look at this&#10;https://upload.example.org/a.txt</body>"
+                          "<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:sfs:0'><body start='13' end='45'/></fallback>"
+                          "<file-sharing xmlns='urn:xmpp:sfs:0' id='file'><file xmlns='urn:xmpp:file:metadata:0'><name>a.txt</name></file>"
+                          "<sources><url-data xmlns='http://jabber.org/protocol/url-data' target='https://upload.example.org/a.txt'/></sources></file-sharing>"
+                          "</message>"_s);
+    QVERIFY(received);
+    QCOMPARE(received->files.size(), 1);
+    QCOMPARE(received->text, u"Look at this\n"_s);
+    QVERIFY(received->attachedSources.isEmpty());
+
+    // sources attached to an earlier message with a fallback body
+    received.reset();
+    client->injectMessage(u"<message from='alice@example.org/phone' to='me@example.org/res' type='chat' id='5'>"
+                          "<body>https://upload.example.org/a.txt</body>"
+                          "<x xmlns='jabber:x:oob'><url>https://upload.example.org/a.txt</url></x>"
+                          "<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:sfs:0'><body/></fallback>"
+                          "<attach-to xmlns='urn:xmpp:message-attaching:1' id='3'/>"
+                          "<sources xmlns='urn:xmpp:sfs:0' id='file'><url-data xmlns='http://jabber.org/protocol/url-data' target='https://upload.example.org/a.txt'/></sources>"
+                          "</message>"_s);
+    QVERIFY(received);
+    QVERIFY(received->files.isEmpty());
+    QVERIFY(received->text.isEmpty());
+    QCOMPARE(received->attachedSources.size(), 1);
+    QCOMPARE(received->attachedSources.constFirst().id(), u"file"_s);
 }
 
 void tst_QXmppFileSharingManager::receiveOutOfBandDataIgnored()
@@ -4038,6 +4069,7 @@ void tst_QXmppFileSharingManager::receiveOutOfBandDataBodyOnly()
 
     // a URL only in the clear
     QVERIFY(receive(u"Hello"_s).files.isEmpty());
+    QCOMPARE(receive(u"Hello"_s).text, u"Hello"_s);
 }
 
 static QXmppHash hash(HashAlgorithm algorithm)

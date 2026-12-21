@@ -373,6 +373,8 @@ struct SourcesTarget {
 struct ReceivedFiles {
     QList<QXmppFileShare> files;
     bool bodyIsUrl = false;
+    QString text;
+    QList<QXmppFileSourcesAttachment> attachedSources;
 };
 
 QXMPP_EXPORT ReceivedFiles receivedFiles(const QXmppMessage &message, bool bodyOnlyEncrypted);
