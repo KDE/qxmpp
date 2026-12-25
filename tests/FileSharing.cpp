@@ -2004,7 +2004,7 @@ static QXmpp::FileSharing::Uploaded uploadedFile(QList<QXmppHttpFileSource> http
     fileShare.setId(u"uploaded-file"_s);
     fileShare.setMetadata(metadata);
     fileShare.setHttpSources(httpSources);
-    fileShare.setEncryptedSourecs(encryptedSources);
+    fileShare.setEncryptedSources(encryptedSources);
     return { fileShare, {} };
 }
 
@@ -3858,13 +3858,13 @@ void tst_QXmppFileSharingManager::fetchSize()
     encryptedSource.setCipher(Aes256GcmNoPad);
     encryptedSource.setHttpSources({ QXmppHttpFileSource(server.url()) });
     QXmppFileShare encryptedFileShare;
-    encryptedFileShare.setEncryptedSourecs({ encryptedSource });
+    encryptedFileShare.setEncryptedSources({ encryptedSource });
     task = manager->fetchSize(encryptedFileShare);
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<quint64>(task), 12345 - 16);
 
     encryptedSource.setCipher(Aes256CbcPkcs7);
-    encryptedFileShare.setEncryptedSourecs({ encryptedSource });
+    encryptedFileShare.setEncryptedSources({ encryptedSource });
     task = manager->fetchSize(encryptedFileShare);
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<quint64>(task), 12345);

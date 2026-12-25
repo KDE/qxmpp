@@ -83,7 +83,11 @@ public:
     void setHttpSources(const QList<QXmppHttpFileSource> &newHttpSources);
 
     const QList<QXmppEncryptedFileSource> &encryptedSources() const;
+    void setEncryptedSources(const QList<QXmppEncryptedFileSource> &newEncryptedSources);
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use setEncryptedSources()")]]
     void setEncryptedSourecs(const QList<QXmppEncryptedFileSource> &newEncryptedSources);
+#endif
 
     static constexpr std::tuple XmlTag = { u"file-sharing", QXmpp::Private::ns_sfs };
     bool parse(const QDomElement &el);

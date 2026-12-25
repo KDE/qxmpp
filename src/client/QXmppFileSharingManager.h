@@ -446,14 +446,14 @@ public:
     /*!
         \brief Register a provider for automatic downloads.
 
-        \a manager is a shared_ptr to a QXmppFileSharingProvider subclass.
+        \a provider is a shared_ptr to a QXmppFileSharingProvider subclass.
         The provider must define SourceType to the type of the accepted file source.
     */
     template<typename ProviderType>
-    void registerProvider(std::shared_ptr<ProviderType> manager)
+    void registerProvider(std::shared_ptr<ProviderType> provider)
     {
         std::type_index index(typeid(typename ProviderType::SourceType));
-        internalRegisterProvider(index, manager);
+        internalRegisterProvider(index, provider);
     }
 
 #if QXMPP_DEPRECATED_SINCE(1, 18)

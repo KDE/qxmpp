@@ -316,10 +316,24 @@ const QList<QXmppEncryptedFileSource> &QXmppFileShare::encryptedSources() const
     Sets the encrypted sources for this file.
 
     \a newEncryptedSources.
+
+    \since QXmpp 1.18
+*/
+void QXmppFileShare::setEncryptedSources(const QList<QXmppEncryptedFileSource> &newEncryptedSources)
+{
+    d->sources.encryptedSources = newEncryptedSources;
+}
+
+/*!
+    Sets the encrypted sources for this file.
+
+    \a newEncryptedSources.
+
+    \deprecated [1.18] Use setEncryptedSources().
 */
 void QXmppFileShare::setEncryptedSourecs(const QList<QXmppEncryptedFileSource> &newEncryptedSources)
 {
-    d->sources.encryptedSources = newEncryptedSources;
+    setEncryptedSources(newEncryptedSources);
 }
 
 void QXmppFileShare::visitSources(std::function<bool(const std::any &)> &&visitor) const
