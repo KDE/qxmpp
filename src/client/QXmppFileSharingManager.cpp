@@ -2756,7 +2756,7 @@ static std::optional<QXmppError> checkEncryption(const QXmppMessage &message, bo
     for (const auto &attachment : attachments) {
         QXmppFileShare file;
         file.setHttpSources(attachment.httpSources());
-        file.setEncryptedSourecs(attachment.encryptedSources());
+        file.setEncryptedSources(attachment.encryptedSources());
         files.append(file);
     }
     for (const auto &file : std::as_const(files)) {

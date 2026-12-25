@@ -1753,7 +1753,7 @@ void tst_QXmppFileEncryption::downloadAesGcmHash()
     }
     QXmppFileShare file;
     file.setMetadata(metadata);
-    file.setEncryptedSourecs({ source });
+    file.setEncryptedSources({ source });
 
     auto encrypted = process(data, Aes256GcmNoPad, Encode, source.key(), source.iv());
     if (!tag) {
@@ -1852,7 +1852,7 @@ void tst_QXmppFileEncryption::downloadCutOff()
     metadata.setHashes({ hash });
     QXmppFileShare file;
     file.setMetadata(metadata);
-    file.setEncryptedSourecs({ source });
+    file.setEncryptedSources({ source });
 
     auto encrypted = process(data + QByteArray(padding, '\0'), cipher, Encode, source.key(), source.iv());
     if (!tag) {
@@ -1910,7 +1910,7 @@ void tst_QXmppFileEncryption::downloadCutOffLarge()
     }
     QXmppFileShare file;
     file.setMetadata(metadata);
-    file.setEncryptedSourecs({ source });
+    file.setEncryptedSources({ source });
 
     QXmppFileSharingManager manager;
     auto httpProvider = std::make_shared<FakeHttpProvider>(process(data + QByteArray(padding, '\0'), Aes256GcmNoPad, Encode, source.key(), source.iv()));
@@ -1978,7 +1978,7 @@ void tst_QXmppFileEncryption::downloadAbortTooLarge()
     }
     QXmppFileShare file;
     file.setMetadata(metadata);
-    file.setEncryptedSourecs({ source });
+    file.setEncryptedSources({ source });
 
     QNetworkAccessManager network;
     QXmppFileSharingManager manager;

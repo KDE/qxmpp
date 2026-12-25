@@ -8052,7 +8052,7 @@ static QXmppFileShare encryptedFileShare(Cipher cipher, const QString &url)
     source.setIv(QByteArray(12, 'i'));
     source.setHttpSources({ QXmppHttpFileSource(QUrl(url)) });
     QXmppFileShare file;
-    file.setEncryptedSourecs({ source });
+    file.setEncryptedSources({ source });
     return file;
 }
 
