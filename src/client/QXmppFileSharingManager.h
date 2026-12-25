@@ -246,6 +246,8 @@ public:
     QBindable<quint64> bytesTotal() const;
     QBindable<std::optional<Uploaded>> uploaded() const;
 
+    bool cancel();
+
 private:
     friend class ::QXmppFileSharingManager;
     friend class Sending;

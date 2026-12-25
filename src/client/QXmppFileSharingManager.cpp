@@ -39,6 +39,7 @@
 #include <chrono>
 #include <deque>
 #include <functional>
+#include <ranges>
 #include <unordered_map>
 #include <utility>
 
@@ -816,6 +817,12 @@ struct FileSharing::SendingFile::Data {
     QString id;
     // set while uploading and afterwards
     std::shared_ptr<QXmppFileUpload> upload;
+    // cancelled via SendingFile::cancel()
+    bool cancelled = false;
+    // the sources are being sent, so the file can not be cancelled anymore
+    bool sourcesSending = false;
+    // implements SendingFile::cancel(), set while the files are being sent
+    std::function<bool()> cancel;
 
     void finish(State value, std::optional<TransferError> &&newError = {})
     {
@@ -837,6 +844,8 @@ struct FileSharing::Sending::Data {
     bool cancelled = false;
     // finish() has been called, its handlers may still be running
     bool finished = false;
+    // the message with the files is being sent or has been sent
+    bool messageStarted = false;
 
     void finishMessage(std::optional<Messages::Sent> &&value) { sentMessage.finish(std::move(value)); }
 
@@ -1696,8 +1705,8 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
     \value Uploading The file is being uploaded.
     \value Uploaded The file has been uploaded, its sources have not been sent yet.
     \value Sent The sources of the file have been sent.
-    \value Cancelled Sending has been cancelled via Sending::cancel() before the sources have been
-    sent.
+    \value Cancelled Sending the file has been cancelled via cancel() or Sending::cancel() before
+    its sources have been sent.
     \value Failed Uploading the file or sending its sources failed, or nothing has been sent because
     of another error, see error().
 
@@ -1882,6 +1891,25 @@ QBindable<quint64> FileSharing::SendingFile::bytesTotal() const
 QBindable<std::optional<FileSharing::Uploaded>> FileSharing::SendingFile::uploaded() const
 {
     return &d->uploaded;
+}
+
+/*!
+    Cancels uploading and sending this file, the other files are still sent.
+
+    If the message has not been sent yet, the file is not contained in it. Otherwise, the message
+    contains the file, but its sources are not sent and the result is
+    QXmpp::FileSharing::PartiallySent. Applications may then correct the message.
+
+    Returns \c false if nothing has been cancelled, because the sources of the file are already
+    being sent or sending has finished. Without a text in the message, the last file that would be
+    contained in the message can not be cancelled, Sending::cancel() cancels sending the message
+    then.
+
+    \since QXmpp 1.18
+*/
+bool FileSharing::SendingFile::cancel()
+{
+    return d->cancel && d->cancel();
 }
 
 FileSharing::Sending::Sending()
@@ -2306,17 +2334,50 @@ struct QXmpp::Private::FileSharingManagerImpl {
 
     static bool isFinished(const SendingFile &file)
     {
-        return !file.d->upload || file.d->upload->isFinished();
+        return file.d->cancelled || !file.d->upload || file.d->upload->isFinished();
     }
 
     static bool isFailed(const SendingFile &file)
     {
-        return file.d->upload && file.d->upload->isFinished() && !file.d->uploaded.value();
+        return !file.d->cancelled && file.d->upload && file.d->upload->isFinished() && !file.d->uploaded.value();
     }
 
     static bool isUploaded(const SendingFile &file)
     {
-        return file.d->uploaded.value().has_value();
+        return !file.d->cancelled && file.d->uploaded.value().has_value();
+    }
+
+    // Implements SendingFile::cancel() for the files of sending.
+    static void enableCancellingFiles(const std::shared_ptr<Sending::Data> &sending, const std::shared_ptr<SendingEvents> &events, bool hasText)
+    {
+        for (const auto &file : std::as_const(sending->files)) {
+            file.d->cancel = [weakSending = std::weak_ptr(sending), weakFile = std::weak_ptr(file.d), weakEvents = std::weak_ptr(events), hasText] {
+                auto sending = weakSending.lock();
+                auto file = weakFile.lock();
+                if (!sending || !file || sending->finished || sending->cancelled || file->cancelled || file->sourcesSending) {
+                    return false;
+                }
+                if (const auto state = file->state.value();
+                    state != SendingFile::State::Queued && state != SendingFile::State::Uploading && state != SendingFile::State::Uploaded) {
+                    return false;
+                }
+                // The message would be empty.
+                if (!sending->messageStarted && !hasText &&
+                    std::ranges::all_of(sending->files, [&](const SendingFile &other) { return other.d == file || other.d->cancelled; })) {
+                    return false;
+                }
+                file->cancelled = true;
+                // before cancelling the upload, so its result does not change the state
+                file->finish(SendingFile::State::Cancelled);
+                if (file->upload && !file->upload->isFinished()) {
+                    file->upload->cancel();
+                }
+                if (auto events = weakEvents.lock()) {
+                    events->notify();
+                }
+                return true;
+            };
+        }
     }
 
     // The result of a failed upload.
@@ -2370,7 +2431,9 @@ struct QXmpp::Private::FileSharingManagerImpl {
                         fileResult->fileShare.setId(file->id);
                         fileResult->fileShare.setDisposition(file->disposition);
                         file->uploaded = std::move(*fileResult);
-                        file->state = SendingFile::State::Uploaded;
+                        if (!file->cancelled) {
+                            file->state = SendingFile::State::Uploaded;
+                        }
                     } else if (auto *error = std::get_if<QXmppError>(&result)) {
                         file->finish(SendingFile::State::Failed, transferError(std::move(*error)));
                     } else {
@@ -2428,8 +2491,20 @@ struct QXmpp::Private::FileSharingManagerImpl {
     // The message with the files, the sources of uploaded ones included. A body can only contain the
     // URL of one file without any text, the others are sent in additional messages with the sources of
     // the file (XEP-0447). Sets handled for the files whose sources do not need to be attached.
-    static QXmppMessage createFileMessage(const QXmppMessage &message, const SendingFiles &files, bool fallbacksEnabled, std::vector<bool> &handled)
+    static QXmppMessage createFileMessage(const QXmppMessage &message, const SendingFiles &allFiles, bool fallbacksEnabled, std::vector<bool> &handled)
     {
+        // Cancelled files are not contained in the message.
+        SendingFiles files;
+        std::vector<size_t> indexes;
+        for (size_t i = 0; i < size_t(allFiles.size()); i++) {
+            if (allFiles.at(i).d->cancelled) {
+                handled[i] = true;
+            } else {
+                files.append(allFiles.at(i));
+                indexes.push_back(i);
+            }
+        }
+
         const auto fileShares = transform<QList<QXmppFileShare>>(files, [](const SendingFile &file) {
             if (const auto &uploaded = file.d->uploaded.value()) {
                 return uploaded->fileShare;
@@ -2458,7 +2533,7 @@ struct QXmpp::Private::FileSharingManagerImpl {
             if (url && urlInBody) {
                 setFallbackBody(fileMessage, *url, fileShare.metadata().description());
             }
-            handled[size_t(i)] = !url || urlInBody;
+            handled[indexes.at(size_t(i))] = !url || urlInBody;
         }
         addFiles(fileMessage, fileShares, dataBlobs);
         return fileMessage;
@@ -3513,6 +3588,8 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
         fail(QXmppError { u"No files to send"_s, {} });
         co_return;
     }
+    sending->messageStarted = messageSent;
+    Steps::enableCancellingFiles(sending, events, !message.body().isEmpty());
     if (messageSent && attachToId(message).isEmpty()) {
         fail(messageError(QXmppError { u"The message to attach the files to has no ID, or no stanza ID of the group chat"_s, {} }));
         co_return;
@@ -3613,7 +3690,7 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
         }
     }
 
-    if (std::ranges::all_of(files, Steps::isUploaded)) {
+    if (std::ranges::all_of(files, [](const SendingFile &file) { return Steps::isUploaded(file) || file.d->cancelled; })) {
         sending->state = State::Sending;
     }
 
@@ -3625,11 +3702,17 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
     // files whose sources are contained in the message, so attaching them is only a fallback
     std::vector<bool> inMessage(fileCount, false);
 
+    // files cancelled before the message has been sent, which it does not contain
+    std::vector<bool> removed(fileCount, false);
+
     if (!messageSent) {
         setReflectionIds(message);
         for (size_t i = 0; i < fileCount; i++) {
             inMessage[i] = Steps::isUploaded(files.at(i));
+            removed[i] = files.at(i).d->cancelled;
+            files.at(i).d->sourcesSending = inMessage[i];
         }
+        sending->messageStarted = true;
         manager->client()->sendMessage(Steps::createFileMessage(message, files, fallbacksEnabled, handled), params).then(manager, onMessageResult);
         while (!events->messageResult) {
             co_await wait().withContext(manager);
@@ -3661,7 +3744,7 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
                 continue;
             }
             handled[i] = true;
-            if (const auto &uploaded = file.d->uploaded.value()) {
+            if (const auto &uploaded = file.d->uploaded.value(); uploaded && !file.d->cancelled) {
                 if (attachToId(message).isEmpty()) {
                     // Without a stanza ID of the group chat, only the fallback of a file contained in
                     // the message is missing.
@@ -3672,6 +3755,7 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
                     }
                     continue;
                 }
+                file.d->sourcesSending = true;
                 attachmentTasks[i] = manager->client()->sendMessage(createAttachment(message, uploaded->fileShare, fallbacksEnabled), params);
             }
             // otherwise the upload failed or has been cancelled, which is the state of the file
@@ -3709,7 +3793,7 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
     if (!messageSent) {
         sentMessage = *sending->sentMessage.get();
     }
-    if (std::ranges::all_of(files, isSent)) {
+    if (std::ranges::all_of(std::views::iota(size_t(0), fileCount), [&](size_t i) { return removed[i] || isSent(files.at(i)); })) {
         sending->finish(FileSharing::Sent { std::move(sentMessage) });
     } else {
         sending->finish(FileSharing::PartiallySent { std::move(sentMessage) });

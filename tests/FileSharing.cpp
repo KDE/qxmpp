@@ -2067,6 +2067,9 @@ private:
     Q_SLOT void attachSourcesNotSent();
     Q_SLOT void attachSourcesCancel_data();
     Q_SLOT void attachSourcesCancel();
+    Q_SLOT void cancelFile();
+    Q_SLOT void cancelFileWithoutText();
+    Q_SLOT void cancelFileAttachSources();
     Q_SLOT void attachFiles();
     Q_SLOT void attachFilesInvalid();
     Q_SLOT void attachFilesChanged();
@@ -3171,6 +3174,105 @@ void tst_QXmppFileSharingManager::attachSourcesCancel()
     QVERIFY(messageTask.takeResult().has_value());
     QCOMPARE(sending2.state().value(), Sending::State::PartiallySent);
     QCOMPARE(sending2.files().constFirst().state().value(), SendingFile::State::Cancelled);
+    client->expectNoPacket();
+}
+
+// A cancelled file is not contained in the message, the others are still sent.
+void tst_QXmppFileSharingManager::cancelFile()
+{
+    httpProvider->autoFinish = false;
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Holidays"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } });
+    auto task = sending.result();
+    auto files = sending.files();
+
+    QVERIFY(files[0].cancel());
+    QCOMPARE(files.at(0).state().value(), SendingFile::State::Cancelled);
+    QVERIFY(!files[0].cancel());
+    QCOMPARE(sending.state().value(), Sending::State::Uploading);
+
+    // an uploaded file that has not been sent yet
+    httpProvider->finish(1, std::any(HttpProvider::createSource(1)));
+    QCOMPARE(files.at(1).state().value(), SendingFile::State::Uploaded);
+    QVERIFY(files[1].cancel());
+    QCOMPARE(files.at(1).state().value(), SendingFile::State::Cancelled);
+    QVERIFY(files.at(1).uploaded().value());
+
+    httpProvider->finish(2, std::any(HttpProvider::createSource(2)));
+    QTRY_VERIFY(client->hasPacket());
+    auto message = takeMessage(*client);
+    QCOMPARE(message.body(), u"Holidays"_s);
+    QCOMPARE(message.sharedFiles().size(), 1);
+    QCOMPARE(message.sharedFiles().constFirst().id(), files.at(2).id());
+    // the sources are being sent
+    QVERIFY(!files[2].cancel());
+    acknowledge(*client, 1);
+    // the fallback for clients without stateless file sharing
+    QTRY_VERIFY(client->hasPacket());
+    QCOMPARE(takeMessage(*client).body(), u"https://upload.example.org/file2"_s);
+    acknowledge(*client, 2);
+
+    // the message contains all files that have not been cancelled
+    QTRY_VERIFY(task.isFinished());
+    expectFutureVariant<Sent>(task);
+    QCOMPARE(files.at(0).state().value(), SendingFile::State::Cancelled);
+    QCOMPARE(files.at(1).state().value(), SendingFile::State::Cancelled);
+    QCOMPARE(files.at(2).state().value(), SendingFile::State::Sent);
+    QVERIFY(!files[2].cancel());
+
+    // all files of a message with a text
+    auto textOnly = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Holidays"_s), { FileToSend { RESOURCE_FILE } });
+    auto textOnlyTask = textOnly.result();
+    QVERIFY(textOnly.files().first().cancel());
+    QTRY_VERIFY(client->hasPacket());
+    message = takeMessage(*client);
+    QCOMPARE(message.body(), u"Holidays"_s);
+    QVERIFY(message.sharedFiles().isEmpty());
+    acknowledge(*client, 3);
+    expectFutureVariant<Sent>(textOnlyTask);
+}
+
+// Without a text, the message would be empty, so it is cancelled via Sending::cancel().
+void tst_QXmppFileSharingManager::cancelFileWithoutText()
+{
+    httpProvider->autoFinish = false;
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } });
+    auto task = sending.result();
+    auto files = sending.files();
+
+    QVERIFY(files[0].cancel());
+    QVERIFY(!files[1].cancel());
+    QCOMPARE(files.at(1).state().value(), SendingFile::State::Uploading);
+
+    QVERIFY(sending.cancel());
+    QTRY_VERIFY(task.isFinished());
+    expectFutureVariant<Cancelled>(task);
+    client->expectNoPacket();
+}
+
+// After the message has been sent, the sources of a cancelled file are missing.
+void tst_QXmppFileSharingManager::cancelFileAttachSources()
+{
+    httpProvider->autoFinish = false;
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } }, SendMode::AttachSources);
+    auto task = sending.result();
+    auto files = sending.files();
+    httpProvider->reportSlowProgress();
+    QTRY_VERIFY(client->hasPacket());
+    QCOMPARE(takeMessage(*client).sharedFiles().size(), 2);
+    acknowledge(*client, 1);
+
+    // also the last file, since the message has been sent
+    QVERIFY(files[0].cancel());
+    httpProvider->finish(1, std::any(HttpProvider::createSource(1)));
+    QTRY_VERIFY(client->hasPacket());
+    QCOMPARE(takeMessage(*client).fileSourcesAttachments().constFirst().id(), files.at(1).id());
+    acknowledge(*client, 2);
+
+    QTRY_VERIFY(task.isFinished());
+    QVERIFY(expectFutureVariant<PartiallySent>(task).message);
+    QCOMPARE(files.at(0).state().value(), SendingFile::State::Cancelled);
+    QVERIFY(!files.at(0).error());
+    QCOMPARE(files.at(1).state().value(), SendingFile::State::Sent);
     client->expectNoPacket();
 }
 
