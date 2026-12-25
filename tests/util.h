@@ -405,11 +405,62 @@ int runTests(int argc, char *argv[])
 // run, e.g.:
 //
 //     QXMPP_TEST_MAIN(tst_QXmppFoo, Bar::tst_QXmppBar)
-#define QXMPP_TEST_MAIN(...)                      \
-    int main(int argc, char *argv[])              \
-    {                                             \
-        QCoreApplication app(argc, argv);         \
-        return runTests<__VA_ARGS__>(argc, argv); \
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <execinfo.h>
+#include <initializer_list>
+#include <signal.h>
+#include <unistd.h>
+
+// temporary: debug flaky macOS crash
+inline void qxmppDebugWrite(const char *s)
+{
+    ::write(STDERR_FILENO, s, strlen(s));
+}
+
+inline void qxmppDebugCrashHandler(int sig)
+{
+    char buf[128];
+    snprintf(buf, sizeof(buf), "\n===== QXMPP DEBUG: received signal %d (%s), backtrace:\n", sig, strsignal(sig));
+    qxmppDebugWrite(buf);
+    void *frames[128];
+    int n = backtrace(frames, 128);
+    backtrace_symbols_fd(frames, n, STDERR_FILENO);
+    qxmppDebugWrite("===== QXMPP DEBUG: end of backtrace\n");
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+inline void qxmppDebugInstallCrashHandler()
+{
+    static char altStack[256 * 1024];
+    stack_t ss {};
+    ss.ss_sp = altStack;
+    ss.ss_size = sizeof(altStack);
+    sigaltstack(&ss, nullptr);
+    struct sigaction sa {};
+    sa.sa_handler = qxmppDebugCrashHandler;
+    sa.sa_flags = SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    for (int sig : { SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE }) {
+        sigaction(sig, &sa, nullptr);
+    }
+    atexit([] { qxmppDebugWrite("===== QXMPP DEBUG: atexit handler\n"); });
+}
+
+#define QXMPP_TEST_MAIN(...)                                                \
+    int main(int argc, char *argv[])                                        \
+    {                                                                       \
+        qxmppDebugInstallCrashHandler();                                    \
+        int status = 0;                                                     \
+        {                                                                   \
+            QCoreApplication app(argc, argv);                               \
+            status = runTests<__VA_ARGS__>(argc, argv);                     \
+            qxmppDebugWrite("===== QXMPP DEBUG: runTests returned\n");      \
+        }                                                                   \
+        qxmppDebugWrite("===== QXMPP DEBUG: QCoreApplication destroyed\n"); \
+        return status;                                                      \
     }
 
 #endif  // TESTS_UTIL_H
