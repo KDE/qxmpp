@@ -1736,6 +1736,79 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
 */
 
 /*!
+    \struct QXmpp::FileSharing::AttachTarget
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+
+    \brief The message that QXmppFileSharingManager::attachFiles() attaches the sources of files
+    to.
+
+    It is created from the sent message via fromSent(), e.g. via
+    QXmpp::FileSharing::Sending::sentMessage(). Applications store its members to continue
+    attaching the sources after a restart.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \variable QXmpp::FileSharing::AttachTarget::chat
+    \brief The JID of the chat, i.e. the recipient of the message or the group chat.
+
+    Null for messages to the own account.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::AttachTarget::groupChat
+    \brief Whether the message has been sent to a group chat (QXmppMessage::GroupChat).
+*/
+
+/*!
+    \variable QXmpp::FileSharing::AttachTarget::id
+    \brief The ID that the sources are attached to (\xep{0367}{Message Attaching}).
+
+    In group chats, it is the stanza ID assigned by the group chat
+    (QXmpp::Messages::Sent::archiveId()), which QXmppMucManagerV2 and QXmppMixManager report once
+    the message is reflected. Otherwise, it is the origin ID of the message or, without one, its
+    ID.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::AttachTarget::encryption
+    \brief The namespace of the end-to-end encryption of the message, empty if it has not been
+    encrypted.
+
+    The sources are attached with the same encryption, so keys of encrypted files are never sent
+    unencrypted and the recipients accept the sources.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::AttachTarget::files
+    \brief The files as they have been sent in the message (QXmppMessage::sharedFiles()).
+
+    Files uploaded again must have the sizes and hashes sent in the message, since the recipients
+    could not verify them otherwise. If empty, this is not checked.
+*/
+
+/*!
+    Returns the target for attaching the sources of the files of the \a sent message.
+
+    In group chats, QXmpp::FileSharing::AttachTarget::id is empty if the group chat has not
+    assigned a stanza ID to the message.
+*/
+FileSharing::AttachTarget FileSharing::AttachTarget::fromSent(const Messages::Sent &sent)
+{
+    const auto &message = sent.message();
+    const bool groupChat = message.type() == QXmppMessage::GroupChat;
+    QString id;
+    if (groupChat) {
+        id = sent.archiveId() ? sent.archiveId()->id : QString();
+    } else {
+        id = message.originId().isEmpty() ? message.id() : message.originId();
+    }
+    return { jidOrNull(message.to()), groupChat, id, sent.encryption(), message.sharedFiles() };
+}
+
+/*!
     \typedef QXmpp::FileSharing::Sending::Result
 
     Contains QXmpp::FileSharing::Sent, QXmpp::FileSharing::PartiallySent, QXmpp::Cancelled or
@@ -3271,6 +3344,8 @@ void QXmpp::Private::FileSharingManagerImpl::downloadNextSource(QXmppFileSharing
     have been uploaded. With QXmpp::FileSharing::SendMode::AttachSources, it is sent before and the
     sources of the files are attached to it once they have been uploaded. If the application is
     closed in the meantime, attachFiles() uploads the remaining files and attaches their sources.
+    For this, applications store QXmpp::FileSharing::AttachTarget::fromSent() of the message
+    reported by QXmpp::FileSharing::Sending::sentMessage().
 
     Files of an earlier upload that have been uploaded without encryption are not sent in an
     end-to-end encrypted message. Encrypted files can be sent in unencrypted messages, but only
@@ -3285,37 +3360,39 @@ FileSharing::Sending QXmppFileSharingManager::sendFiles(QXmppMessage message, QL
 }
 
 /*!
-    Uploads \a files and attaches their sources to \a message, which has already been sent with
-    the files, e.g. via sendFiles() with QXmpp::FileSharing::SendMode::AttachSources before the
-    application was closed.
+    Uploads \a files and attaches their sources to the message of \a target, which has already
+    been sent with the files, e.g. via sendFiles() with QXmpp::FileSharing::SendMode::AttachSources
+    before the application was closed.
 
-    The recipient, the type and the ID of \a message are used. For groupchat messages, \a message
-    must contain the stanza ID assigned by the group chat (QXmppMessage::stanzaIds(), see
-    QXmpp::Messages::Sent::archiveId()), which the sources are attached to (\xep{0367}{Message
-    Attaching}). The IDs of the files
-    (QXmpp::FileSharing::FileToSend::id) must be the ones in \a message. \a params should force
-    the encryption of \a message (QXmppSendStanzaParams::setForcedEncryption()), otherwise it is
-    selected again via QXmpp::Messages::SelectEncryption. Without an encryption, files already
-    uploaded with encryption are attached with their keys unencrypted.
+    The IDs of the files (QXmpp::FileSharing::FileToSend::id) must be the ones in the message. The
+    sources are sent with the encryption of the message (QXmpp::FileSharing::AttachTarget::encryption),
+    a forced encryption of \a params is replaced by it.
 
-    Only the sources of the files are sent, their metadata has been sent with \a message.
+    Only the sources of the files are sent, their metadata has been sent with the message.
     QXmpp::FileSharing::GenerateMetadata is not run for them and their descriptions and names
     (QXmpp::FileSharing::FileToSend::description, QXmpp::FileSharing::FileToSend::fileName) are
-    ignored. If \a message contains the files (QXmppMessage::sharedFiles()), files uploaded again
-    must still have the sizes and hashes in it. Otherwise they fail with
+    ignored. Files uploaded again must still have the sizes and hashes in
+    QXmpp::FileSharing::AttachTarget::files. Otherwise they fail with
     QXmpp::FileSharing::TransferError::Type::FileError, since the recipients could not verify them.
 
     \since QXmpp 1.18
 */
-FileSharing::Sending QXmppFileSharingManager::attachFiles(const QXmppMessage &message, QList<FileSharing::FileToSend> files, QXmppSendStanzaParams params)
+FileSharing::Sending QXmppFileSharingManager::attachFiles(const FileSharing::AttachTarget &target, QList<FileSharing::FileToSend> files, QXmppSendStanzaParams params)
 {
+    // The reference only carries what the attachments need (see attachToId()).
     QXmppMessage reference;
-    reference.setTo(message.to());
-    reference.setType(message.type());
-    reference.setId(message.id());
-    reference.setOriginId(message.originId());
-    reference.setStanzaIds(message.stanzaIds());
-    return QXmpp::Private::FileSharingManagerImpl::startSending(this, std::move(reference), std::move(files), std::move(params), FileSharing::SendMode::AttachSources, true, message.sharedFiles());
+    reference.setTo(target.chat.toString());
+    if (target.groupChat) {
+        reference.setType(QXmppMessage::GroupChat);
+        if (!target.id.isEmpty()) {
+            reference.setStanzaIds({ QXmppStanzaId { target.id, target.chat.bare().toString() } });
+        }
+    } else {
+        reference.setType(QXmppMessage::Chat);
+        reference.setId(target.id);
+    }
+    params.setForcedEncryption(target.encryption);
+    return QXmpp::Private::FileSharingManagerImpl::startSending(this, std::move(reference), std::move(files), std::move(params), FileSharing::SendMode::AttachSources, true, target.files);
 }
 
 FileSharing::Sending QXmpp::Private::FileSharingManagerImpl::startSending(QXmppFileSharingManager *manager, QXmppMessage &&message, QList<FileSharing::FileToSend> &&files, QXmppSendStanzaParams &&params, FileSharing::SendMode mode, bool messageSent, const QList<QXmppFileShare> &sentFiles)

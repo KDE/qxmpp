@@ -263,6 +263,16 @@ struct PartiallySent {
     std::optional<QXmpp::Messages::Sent> message;
 };
 
+struct QXMPP_EXPORT AttachTarget {
+    QXmpp::Jid chat;
+    bool groupChat = false;
+    QString id;
+    QString encryption;
+    QList<QXmppFileShare> files;
+
+    static AttachTarget fromSent(const QXmpp::Messages::Sent &sent);
+};
+
 class QXMPP_EXPORT Sending
 {
 public:
@@ -459,7 +469,7 @@ public:
     QXmppTask<std::variant<quint64, QXmpp::FileSharing::TransferError>> fetchSize(const QXmppFileShare &fileShare);
 
     QXmpp::FileSharing::Sending sendFiles(QXmppMessage message, QList<QXmpp::FileSharing::FileToSend> files, QXmpp::FileSharing::SendMode mode = QXmpp::FileSharing::SendMode::UploadFirst, QXmppSendStanzaParams params = {});
-    QXmpp::FileSharing::Sending attachFiles(const QXmppMessage &message, QList<QXmpp::FileSharing::FileToSend> files, QXmppSendStanzaParams params = {});
+    QXmpp::FileSharing::Sending attachFiles(const QXmpp::FileSharing::AttachTarget &target, QList<QXmpp::FileSharing::FileToSend> files, QXmppSendStanzaParams params = {});
 
 private:
     friend class QXmppEncryptedFileSharingProvider;

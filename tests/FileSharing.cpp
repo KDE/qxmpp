@@ -2801,9 +2801,20 @@ void tst_QXmppFileSharingManager::attachSources()
     QVERIFY(!messageTask.isFinished());
     acknowledge(*client, 3);
     QVERIFY(messageTask.isFinished());
-    QCOMPARE(unwrap(messageTask.takeResult()).message().id(), u"message-id"_s);
+    const auto sentMessage = unwrap(messageTask.takeResult());
+    QCOMPARE(sentMessage.message().id(), u"message-id"_s);
     QVERIFY(!task.isFinished());
     QCOMPARE(sending.state().value(), Sending::State::Uploading);
+
+    // what applications store for attachFiles()
+    const auto target = AttachTarget::fromSent(sentMessage);
+    QCOMPARE(target.chat.toString(), u"alice@example.org"_s);
+    QVERIFY(!target.groupChat);
+    QCOMPARE(target.id, u"message-id"_s);
+    QVERIFY(target.encryption.isEmpty());
+    QCOMPARE(target.files.size(), 2);
+    QCOMPARE(target.files.at(0).id(), u"file-a"_s);
+    QCOMPARE(target.files.at(0).metadata().hashes().size(), 2);
     client->expectNoPacket();
 
     // the sources are attached in the order of the uploads
@@ -2873,7 +2884,10 @@ void tst_QXmppFileSharingManager::attachSourcesGroupChat()
     acknowledge(*client, 2);
 
     QVERIFY(task.isFinished());
-    expectFutureVariant<Sent>(task);
+    const auto target = AttachTarget::fromSent(unwrap(expectFutureVariant<Sent>(task).message));
+    QCOMPARE(target.chat.toString(), ROOM_JID.toString());
+    QVERIFY(target.groupChat);
+    QCOMPARE(target.id, u"room-id-0"_s);
 }
 
 void tst_QXmppFileSharingManager::attachSourcesGroupChatWithoutStanzaId()
@@ -3155,17 +3169,16 @@ void tst_QXmppFileSharingManager::attachSourcesCancel()
 
 void tst_QXmppFileSharingManager::attachFiles()
 {
-    QXmppMessage message({}, u"alice@example.org"_s, u"Holidays"_s);
-    message.setId(u"message-id"_s);
+    const AttachTarget target { .chat = unwrap(Jid::fromString(u"alice@example.org")), .id = u"message-id"_s };
     auto uploaded = uploadedFile({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/earlier"_s)) });
 
     // a missing file does not affect the others
-    auto sending = manager->attachFiles(message, { FileToSend { uploaded }, FileToSend { RESOURCE_FILE, {}, u"file-b"_s }, FileToSend { u":/missing"_s, {}, u"file-c"_s } });
+    auto sending = manager->attachFiles(target, { FileToSend { uploaded }, FileToSend { RESOURCE_FILE, {}, u"file-b"_s }, FileToSend { u":/missing"_s, {}, u"file-c"_s } });
     auto task = sending.result();
 
     auto attachment = takeMessage(*client);
     QCOMPARE(attachment.to(), u"alice@example.org"_s);
-    QCOMPARE(attachment.type(), message.type());
+    QCOMPARE(attachment.type(), QXmppMessage::Chat);
     QCOMPARE(attachment.attachId(), u"message-id"_s);
     QVERIFY(attachment.sharedFiles().isEmpty());
     QCOMPARE(attachment.fileSourcesAttachments().constFirst().id(), u"uploaded-file"_s);
@@ -3184,11 +3197,21 @@ void tst_QXmppFileSharingManager::attachFiles()
     QVERIFY(!messageTask.takeResult());
 
     // nothing has been attached
-    auto failing = manager->attachFiles(message, { FileToSend { u":/missing"_s, {}, u"file-c"_s } });
+    auto failing = manager->attachFiles(target, { FileToSend { u":/missing"_s, {}, u"file-c"_s } });
     auto failingTask = failing.result();
     QTRY_VERIFY(failingTask.isFinished());
     expectFutureVariant<QXmpp::FileSharing::TransferError>(failingTask);
     QCOMPARE(failing.state().value(), Sending::State::Failed);
+    client->expectNoPacket();
+
+    // the encryption of the message is used, not the one of the parameters
+    auto encryptedTarget = target;
+    encryptedTarget.encryption = TestEncryption.toString();
+    QXmppSendStanzaParams params;
+    params.setForcedEncryption(QString());
+    auto encryptedTask = manager->attachFiles(encryptedTarget, { FileToSend { uploaded } }, params).result();
+    QVERIFY(encryptedTask.isFinished());
+    QCOMPARE(expectFutureVariant<QXmpp::FileSharing::TransferError>(encryptedTask).type, TransferError::Type::UnencryptedUpload);
     client->expectNoPacket();
 }
 
@@ -3219,21 +3242,23 @@ void tst_QXmppFileSharingManager::attachFilesChanged()
         fileShare.setMetadata(metadata);
         return fileShare;
     };
-    QXmppMessage message({}, u"alice@example.org"_s, u"Holidays"_s);
-    message.setId(u"message-id"_s);
-    message.setSharedFiles({
-        sentFile(u"unchanged"_s, RESOURCE_FILE_SIZE, { sha256, otherAlgorithm }),
-        sentFile(u"other-size"_s, RESOURCE_FILE_SIZE + 1, { sha256 }),
-        sentFile(u"other-hash"_s, RESOURCE_FILE_SIZE, { wrongHash }),
-    });
+    const AttachTarget target {
+        .chat = unwrap(Jid::fromString(u"alice@example.org")),
+        .id = u"message-id"_s,
+        .files = {
+            sentFile(u"unchanged"_s, RESOURCE_FILE_SIZE, { sha256, otherAlgorithm }),
+            sentFile(u"other-size"_s, RESOURCE_FILE_SIZE + 1, { sha256 }),
+            sentFile(u"other-hash"_s, RESOURCE_FILE_SIZE, { wrongHash }),
+        },
+    };
 
-    auto sending = manager->attachFiles(message, {
-                                                     FileToSend { RESOURCE_FILE, {}, u"unchanged"_s },
-                                                     FileToSend { RESOURCE_FILE, {}, u"other-size"_s },
-                                                     FileToSend { RESOURCE_FILE, {}, u"other-hash"_s },
-                                                     // not contained in the message
-                                                     FileToSend { RESOURCE_FILE, {}, u"unknown"_s },
-                                                 });
+    auto sending = manager->attachFiles(target, {
+                                                    FileToSend { RESOURCE_FILE, {}, u"unchanged"_s },
+                                                    FileToSend { RESOURCE_FILE, {}, u"other-size"_s },
+                                                    FileToSend { RESOURCE_FILE, {}, u"other-hash"_s },
+                                                    // not contained in the message
+                                                    FileToSend { RESOURCE_FILE, {}, u"unknown"_s },
+                                                });
     auto task = sending.result();
     const auto files = sending.files();
     // the size is checked before uploading
@@ -3254,13 +3279,13 @@ void tst_QXmppFileSharingManager::attachFilesChanged()
 void tst_QXmppFileSharingManager::attachFilesInvalid()
 {
     // no message ID
-    auto task = manager->attachFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE, {}, u"file"_s } }).result();
+    AttachTarget target { .chat = unwrap(Jid::fromString(u"alice@example.org")) };
+    auto task = manager->attachFiles(target, { FileToSend { RESOURCE_FILE, {}, u"file"_s } }).result();
     expectFutureVariant<QXmpp::FileSharing::TransferError>(task);
 
     // no file ID
-    QXmppMessage message({}, u"alice@example.org"_s);
-    message.setId(u"message-id"_s);
-    auto task2 = manager->attachFiles(message, { FileToSend { RESOURCE_FILE } }).result();
+    target.id = u"message-id"_s;
+    auto task2 = manager->attachFiles(target, { FileToSend { RESOURCE_FILE } }).result();
     expectFutureVariant<QXmpp::FileSharing::TransferError>(task2);
 
     QVERIFY(httpProvider->pending.empty());
@@ -3269,18 +3294,16 @@ void tst_QXmppFileSharingManager::attachFilesInvalid()
 
 void tst_QXmppFileSharingManager::attachFilesGroupChat()
 {
-    QXmppMessage message({}, ROOM_JID.toString(), u"Holidays"_s);
-    message.setType(QXmppMessage::GroupChat);
-    message.setId(u"message-id"_s);
+    AttachTarget target { .chat = unwrap(Jid::fromString(ROOM_JID)), .groupChat = true };
     auto uploaded = uploadedFile({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/earlier"_s)) });
 
     // the stanza ID assigned by the room is needed
-    auto task = manager->attachFiles(message, { FileToSend { uploaded } }).result();
+    auto task = manager->attachFiles(target, { FileToSend { uploaded } }).result();
     expectFutureVariant<QXmpp::FileSharing::TransferError>(task);
     client->expectNoPacket();
 
-    message.setStanzaIds({ QXmppStanzaId { u"other-id"_s, u"me@example.org"_s }, QXmppStanzaId { u"room-id"_s, ROOM_JID.toString() } });
-    auto task2 = manager->attachFiles(message, { FileToSend { uploaded } }).result();
+    target.id = u"room-id"_s;
+    auto task2 = manager->attachFiles(target, { FileToSend { uploaded } }).result();
     auto attachment = takeMessage(*client);
     QCOMPARE(attachment.type(), QXmppMessage::GroupChat);
     QCOMPARE(attachment.attachId(), u"room-id"_s);
