@@ -934,8 +934,8 @@ struct FileSharing::Sending::Data {
     because no device of the recipients is trusted (QXmpp::SendError::NoEncryptionRecipients), or
     no key could be generated for encrypting a file.
     \value UnencryptedUpload A file uploaded without encryption (QXmpp::FileSharing::Uploaded) was
-    to be sent in an end-to-end encrypted message, which would not protect it. Uploading the file
-    again succeeds, it is encrypted then.
+    to be sent in an end-to-end encrypted message, which would not protect it. Only reported without
+    QXmpp::FileSharing::FileToSend::filePath, otherwise the file is uploaded again with encryption.
     \value Other Any other error, e.g. an untrusted certificate, an invalid response of the
     service or invalid parameters.
 
@@ -1599,10 +1599,17 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
 */
 
 /*!
-    \variable QXmpp::FileSharing::FileToSend::file
+    \variable QXmpp::FileSharing::FileToSend::filePath
 
-    The path of the file to upload or the result of an earlier upload, see
-    QXmpp::FileSharing::SendingFile::uploaded().
+    The path of the file to upload. With an earlier upload (uploaded), it is only uploaded if the
+    earlier upload can not be used, e.g. because it is unencrypted, but the message is encrypted.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::FileToSend::uploaded
+
+    The result of an earlier upload, see QXmpp::FileSharing::SendingFile::uploaded(). The file is
+    sent without uploading it again if possible.
 */
 
 /*!
@@ -3455,7 +3462,8 @@ void QXmpp::Private::FileSharingManagerImpl::downloadNextSource(QXmppFileSharing
     reported by QXmpp::FileSharing::Sending::sentMessage().
 
     Files of an earlier upload that have been uploaded without encryption are not sent in an
-    end-to-end encrypted message. Encrypted files can be sent in unencrypted messages, but only
+    end-to-end encrypted message, they are uploaded again from
+    QXmpp::FileSharing::FileToSend::filePath if set. Encrypted files can be sent in unencrypted messages, but only
     clients supporting \xep{0448}{Encryption for stateless file sharing} can download them then
     and their keys are visible to the servers.
 
@@ -3509,14 +3517,14 @@ FileSharing::Sending QXmpp::Private::FileSharingManagerImpl::startSending(QXmppF
         FileSharing::SendingFile sendingFile;
         auto &data = *sendingFile.d;
         data.id = std::move(file.id);
-        if (auto *uploaded = std::get_if<FileSharing::Uploaded>(&file.file)) {
-            if (data.id.isEmpty()) {
-                data.id = uploaded->fileShare.id();
-            }
-        } else {
-            data.filePath = std::get<QString>(file.file);
-            data.description = std::move(file.description);
-            data.fileName = std::move(file.fileName);
+        if (data.id.isEmpty() && file.uploaded) {
+            data.id = file.uploaded->fileShare.id();
+        }
+        // also for uploading the file again if the earlier upload can not be used
+        data.filePath = std::move(file.filePath);
+        data.description = file.description;
+        data.fileName = file.fileName;
+        if (!file.uploaded) {
             data.bytesTotal = quint64(std::max<qint64>(QFileInfo(data.filePath).size(), 0));
         }
         // the ID in a message sent before can not be generated
@@ -3529,7 +3537,7 @@ FileSharing::Sending QXmpp::Private::FileSharingManagerImpl::startSending(QXmppF
             data.sentMetadata = sentFile == sentFiles.end() ? QXmppFileMetadata() : sentFile->metadata();
         }
         data.disposition = file.disposition;
-        if (auto *uploaded = std::get_if<FileSharing::Uploaded>(&file.file)) {
+        if (auto &uploaded = file.uploaded) {
             uploaded->fileShare.setId(data.id);
             if (file.disposition) {
                 uploaded->fileShare.setDisposition(file.disposition);
@@ -3628,8 +3636,14 @@ QXmppTask<void> QXmpp::Private::FileSharingManagerImpl::sendFilesTask(QXmppFileS
     for (const auto &file : files) {
         if (const auto &uploaded = file.d->uploaded.value()) {
             if (auto error = checkEncryption(uploaded->fileShare, encrypted)) {
-                fail(std::move(*error));
-                co_return;
+                if (file.d->filePath.isEmpty()) {
+                    fail(std::move(*error));
+                    co_return;
+                }
+                // uploaded again with the encryption of the message
+                file.d->uploaded = std::nullopt;
+                file.d->state = SendingFile::State::Queued;
+                file.d->bytesTotal = quint64(std::max<qint64>(QFileInfo(file.d->filePath).size(), 0));
             }
         }
     }

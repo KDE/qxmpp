@@ -219,8 +219,8 @@ enum class SendMode {
 };
 
 struct FileToSend {
-    // path of the file to upload or the result of an earlier upload
-    std::variant<QString, Uploaded> file;
+    QString filePath;
+    std::optional<Uploaded> uploaded;
     std::optional<QString> description;
     QString id;
     std::optional<QString> fileName;
