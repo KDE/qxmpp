@@ -62,3 +62,8 @@ if(BUILD_OMEMO)
     add_simple_test(OmemoData)
     add_simple_test(OmemoManager)
 endif()
+
+# temporary: debug flaky macOS crash
+foreach(i RANGE 1 15)
+    add_test(NAME tst_ManagersUserInfo_rep${i} COMMAND tst_ManagersUserInfo)
+endforeach()
