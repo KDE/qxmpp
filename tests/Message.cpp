@@ -66,6 +66,7 @@ private:
     Q_SLOT void testFallbackIndication();
     Q_SLOT void fallbackBodies();
     Q_SLOT void fallbackWithoutChildren();
+    Q_SLOT void fallbackInvalidRanges();
     Q_SLOT void testStanzaIds();
     Q_SLOT void testSlashMe_data();
     Q_SLOT void testSlashMe();
@@ -1186,6 +1187,30 @@ void tst_QXmppMessage::fallbackWithoutChildren()
     QCOMPARE(message.readFallbackText(QXmppFallback::Subject, u"urn:example:0"), u"Example subject"_s);
     QCOMPARE(message.readFallbackText(QXmppFallback::Body, u"urn:example:1"), QString());
     QCOMPARE(message.readFallbackText(QXmppFallback::Subject, u"urn:example:1"), QString());
+}
+
+void tst_QXmppMessage::fallbackInvalidRanges()
+{
+    // ranges beyond the body, reversed ranges and ranges within other ranges
+    const QByteArray xml = QByteArrayLiteral(
+        "<message to='anna@example.com' id='message-id1' type='chat'>"
+        "<body>> Hi\nGreat</body>"
+        "<fallback xmlns='urn:xmpp:fallback:0' for='urn:example:0'>"
+        "<body start='0' end='100'/>"
+        "<body start='4' end='2'/>"
+        "</fallback>"
+        "<fallback xmlns='urn:xmpp:fallback:0' for='urn:example:1'>"
+        "<body start='0' end='5'/>"
+        "<body start='1' end='3'/>"
+        "</fallback>"
+        "</message>");
+
+    QXmppMessage message;
+    parsePacket(message, xml);
+
+    QCOMPARE(message.readFallbackText(QXmppFallback::Body, u"urn:example:0"), QString());
+    QCOMPARE(message.readFallbackRemovedText(QXmppFallback::Body, { u"urn:example:0"_s }), u"> Hi\nGreat"_s);
+    QCOMPARE(message.readFallbackRemovedText(QXmppFallback::Body, { u"urn:example:1"_s }), u"Great"_s);
 }
 
 void tst_QXmppMessage::testStanzaIds()
