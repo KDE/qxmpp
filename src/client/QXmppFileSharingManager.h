@@ -231,6 +231,7 @@ class QXMPP_EXPORT SendingFile
 {
 public:
     enum class State {
+        Queued,
         Uploading,
         Uploaded,
         Sent,
@@ -312,6 +313,7 @@ class QXMPP_EXPORT Upload
 {
 public:
     enum class State {
+        Queued,
         Uploading,
         Finished,
         Cancelled,

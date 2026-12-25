@@ -378,6 +378,10 @@ public:
     std::vector<std::function<void()>> metadataHandlers;
     // the metadata is being generated, not only queued
     bool metadataStarted = false;
+    // the file is being uploaded, not only queued
+    bool uploadStarted = false;
+    // called once the upload has started
+    std::vector<std::function<void()>> uploadStartedHandlers;
     // held while uploading, or generating the metadata
     std::shared_ptr<JobQueue::Slot> uploadSlot;
     std::shared_ptr<JobQueue::Slot> metadataSlot;
@@ -799,7 +803,7 @@ struct FileSharing::SendingFile::Data {
     QProperty<quint64> bytesTransferred { 0 };
     QProperty<quint64> bytesTotal { 0 };
     QProperty<std::optional<FileSharing::Uploaded>> uploaded;
-    QProperty<State> state { State::Uploading };
+    QProperty<State> state { State::Queued };
     std::optional<TransferError> error;
     // input
     QString filePath;
@@ -815,7 +819,7 @@ struct FileSharing::SendingFile::Data {
 
     void finish(State value, std::optional<TransferError> &&newError = {})
     {
-        if (state.value() != State::Uploading && state.value() != State::Uploaded) {
+        if (state.value() != State::Queued && state.value() != State::Uploading && state.value() != State::Uploaded) {
             return;
         }
         error = std::move(newError);
@@ -1199,7 +1203,9 @@ QXmppTask<FileSharing::Download::Result> FileSharing::Download::result() const
 /*!
     \enum QXmpp::FileSharing::Upload::State
 
-    \value Uploading The file is being uploaded or its metadata is being generated.
+    \value Queued The file waits for other uploads to finish, at most three files are uploaded at
+    the same time. Its hashes and metadata may already be generated.
+    \value Uploading The file is being uploaded. Its metadata may still be generated.
     \value Finished The file has been uploaded, see result().
     \value Cancelled The upload has been cancelled.
     \value Failed The file could not be uploaded, see result().
@@ -1212,7 +1218,7 @@ QXmppTask<FileSharing::Download::Result> FileSharing::Download::result() const
 */
 
 struct FileSharing::Upload::Data {
-    QProperty<State> state { State::Uploading };
+    QProperty<State> state { State::Queued };
     QProperty<quint64> bytesTransferred { 0 };
     QProperty<quint64> bytesTotal { 0 };
     SharedResult<Result> result;
@@ -1685,6 +1691,8 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
 /*!
     \enum QXmpp::FileSharing::SendingFile::State
 
+    \value Queued The file waits for other uploads to finish, at most three files are uploaded at
+    the same time. Its hashes and metadata may already be generated.
     \value Uploading The file is being uploaded.
     \value Uploaded The file has been uploaded, its sources have not been sent yet.
     \value Sent The sources of the file have been sent.
@@ -2342,6 +2350,16 @@ struct QXmpp::Private::FileSharingManagerImpl {
             };
             // progress may have been reported while starting the upload
             updateProgress();
+            auto startUpload = [weakFile] {
+                if (auto file = weakFile.lock(); file && file->state.value() == SendingFile::State::Queued) {
+                    file->state = SendingFile::State::Uploading;
+                }
+            };
+            if (upload->d->uploadStarted) {
+                startUpload();
+            } else {
+                upload->d->uploadStartedHandlers.push_back(startUpload);
+            }
             QObject::connect(upload.get(), &QXmppFileUpload::progressChanged, context, updateProgress);
             auto finishUpload = [weakFile, events] {
                 if (auto file = weakFile.lock()) {
@@ -2740,6 +2758,16 @@ FileSharing::Upload QXmppFileSharingManager::uploadFile(const QString &filePath,
         }
     });
     connect(transfer.get(), &QXmppFileUpload::finished, this, finish);
+    auto startUpload = [data] {
+        if (data->state.value() == FileSharing::Upload::State::Queued) {
+            data->state = FileSharing::Upload::State::Uploading;
+        }
+    };
+    if (transfer->d->uploadStarted) {
+        startUpload();
+    } else {
+        transfer->d->uploadStartedHandlers.push_back(startUpload);
+    }
     return upload;
 }
 
@@ -2991,6 +3019,10 @@ void QXmpp::Private::FileSharingManagerImpl::startUploading(QXmppFileSharingMana
         // cancelled or failed while waiting
         if (upload->d->finished) {
             return;
+        }
+        upload->d->uploadStarted = true;
+        for (auto &handler : std::exchange(upload->d->uploadStartedHandlers, {})) {
+            handler();
         }
         auto device = std::make_unique<QFile>(upload->d->filePath);
         if (!device->open(QIODevice::ReadOnly)) {

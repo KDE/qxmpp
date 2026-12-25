@@ -2607,8 +2607,14 @@ void tst_QXmppFileSharingManager::uploadQueue()
 
     // only some files are uploaded at the same time
     QCOMPARE(httpProvider->pending.size(), size_t(3));
+    auto states = [&] {
+        return transform<QList<SendingFile::State>>(sending.files(), [](const SendingFile &file) { return file.state().value(); });
+    };
+    using enum SendingFile::State;
+    QCOMPARE(states(), (QList { Uploading, Uploading, Uploading, Queued, Queued }));
     httpProvider->finish(1, std::any(HttpProvider::createSource(1)));
     QCOMPARE(httpProvider->pending.size(), size_t(4));
+    QCOMPARE(states(), (QList { Uploading, Uploaded, Uploading, Uploading, Queued }));
     httpProvider->finish(0, QXmppError { u"Upload failed"_s, {} });
 
     // the waiting files are not uploaded anymore
@@ -2625,6 +2631,7 @@ void tst_QXmppFileSharingManager::uploadQueue()
     // the queue is free again
     auto upload = manager->uploadFile(RESOURCE_FILE, FileSharing::Encryption::None);
     QCOMPARE(httpProvider->pending.size(), size_t(5));
+    QCOMPARE(upload.state().value(), FileSharing::Upload::State::Uploading);
     upload.cancel();
 }
 
