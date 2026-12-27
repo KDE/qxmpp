@@ -397,6 +397,32 @@ public:
     /*! Sets the optional human-readable \a reason. */
     void setReason(const QString &reason) { m_reason = reason; }
 
+    /*!
+        Returns whether the room continues a one-to-one chat (\xep{0045}{Multi-User Chat} §7.9).
+
+        \since QXmpp 1.18
+    */
+    bool isContinue() const { return m_continue; }
+    /*!
+        Sets whether the room continues a one-to-one chat to \a isContinue.
+
+        \since QXmpp 1.18
+    */
+    void setIsContinue(bool isContinue) { m_continue = isContinue; }
+    /*!
+        Returns the thread ID of the continued one-to-one chat.
+
+        \since QXmpp 1.18
+    */
+    QString thread() const { return m_thread; }
+    /*!
+        Sets the \a thread ID of the continued one-to-one chat, it is only sent if isContinue() is
+        \c true.
+
+        \since QXmpp 1.18
+    */
+    void setThread(const QString &thread) { m_thread = thread; }
+
     static constexpr std::tuple XmlTag = { u"invite", QStringView {} };
     static std::optional<Invite> fromDom(const QDomElement &el);
     void toXml(QXmlStreamWriter *writer) const;
@@ -405,6 +431,8 @@ private:
     QString m_to;
     QString m_from;
     QString m_reason;
+    QString m_thread;
+    bool m_continue = false;
 };
 
 /*!

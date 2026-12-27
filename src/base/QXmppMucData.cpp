@@ -123,6 +123,10 @@ std::optional<Invite> Invite::fromDom(const QDomElement &el)
     invite.m_from = el.attribute(u"from"_s);
     invite.m_to = el.attribute(u"to"_s);
     invite.m_reason = el.firstChildElement(u"reason"_s).text();
+    if (const auto continueElement = el.firstChildElement(u"continue"_s); !continueElement.isNull()) {
+        invite.m_continue = true;
+        invite.m_thread = continueElement.attribute(u"thread"_s);
+    }
     return invite;
 }
 
@@ -133,6 +137,7 @@ void Invite::toXml(QXmlStreamWriter *writer) const
         OptionalAttribute { u"to", m_to },
         OptionalAttribute { u"from", m_from },
         OptionalTextElement { u"reason", m_reason },
+        OptionalContent { m_continue, Element { u"continue", OptionalAttribute { u"thread", m_thread } } },
     });
 }
 

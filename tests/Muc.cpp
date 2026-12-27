@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #include "QXmppAsync_p.h"
+#include "QXmppCarbonManagerV2.h"
 #include "QXmppConstants_p.h"
 #include "QXmppDiscoveryManager.h"
 #include "QXmppE2eeProvider.h"
@@ -6226,6 +6227,21 @@ void tst_QXmppMuc::sendMediatedInvitation()
     QVERIFY(!task.isFinished());
     acknowledgeSent(test);
     QCOMPARE(expectFutureVariant<QXmppMessage>(task).mucUserQuery()->invite()->reason(), u"Hey Hecate!"_s);
+
+    // continuing a one-to-one chat (XEP-0045 §7.9)
+    invite.setIsContinue(true);
+    invite.setThread(u"e0ffe42b28561960c6b12b944a092794b9683a38"_s);
+    task = room.sendMediatedInvitation(invite);
+    expectInvitation(test, u"<message to='coven@chat.shakespeare.lit' type='normal'>"
+                           u"<x xmlns='http://jabber.org/protocol/muc#user'>"
+                           u"<invite to='hecate@shakespeare.lit'>"
+                           u"<reason>Hey Hecate!</reason>"
+                           u"<continue thread='e0ffe42b28561960c6b12b944a092794b9683a38'/>"
+                           u"</invite>"
+                           u"</x>"
+                           u"</message>"_s);
+    acknowledgeSent(test);
+    expectFutureVariant<QXmppMessage>(task);
 }
 
 void tst_QXmppMuc::invitationReceived()
@@ -6238,43 +6254,45 @@ void tst_QXmppMuc::invitationReceived()
     joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
 
     QSignalSpy spy(muc, &QXmppMucManagerV2::invitationReceived);
+    QSignalSpy directSpy(muc, &QXmppMucManagerV2::directInvitationReceived);
 
+    auto invitation = [](const QString &roomJid) {
+        return u"<message from='"_s + roomJid + u"' to='hecate@shakespeare.lit'>"
+                                                u"<x xmlns='http://jabber.org/protocol/muc#user'>"
+                                                u"<invite from='crone1@shakespeare.lit/desktop'>"
+                                                u"<reason>Hey Hecate!</reason>"
+                                                u"<continue thread='e0ffe42b28561960c6b12b944a092794b9683a38'/>"
+                                                u"</invite>"
+                                                u"<password>cauldronburn</password>"
+                                                u"</x>"
+                                                // services may add the element of direct invitations
+                                                // (implementation note of XEP-0045 §7.8.2)
+                                                u"<x xmlns='jabber:x:conference' jid='"_s +
+            roomJid + u"'>Hey Hecate!</x></message>"_s;
+    };
+
+    // XEP-0249 §5: invitations to joined rooms are discarded
     QXmppMessage msg;
-    parsePacket(msg,
-                "<message from='coven@chat.shakespeare.lit' to='hecate@shakespeare.lit'>"
-                "<x xmlns='http://jabber.org/protocol/muc#user'>"
-                "<invite from='crone1@shakespeare.lit/desktop'>"
-                "<reason>Hey Hecate!</reason>"
-                "</invite>"
-                "<password>cauldronburn</password>"
-                "</x>"
-                "</message>");
-    tst_QXmppMuc::handleMessage(muc, msg);
+    parsePacket(msg, invitation(u"coven@chat.shakespeare.lit"_s).toUtf8());
+    QVERIFY(tst_QXmppMuc::handleMessage(muc, msg));
+    test.expectNoPacket();
+    QCOMPARE(spy.count(), 0);
+    QCOMPARE(directSpy.count(), 0);
 
+    parsePacket(msg, invitation(u"darkcave@chat.shakespeare.lit"_s).toUtf8());
+    tst_QXmppMuc::handleMessage(muc, msg);
+    test.expect(u"<iq id='qx1' to='darkcave@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
+    injectRoomInfo(test, u"darkcave@chat.shakespeare.lit"_s, u"<feature var='http://jabber.org/protocol/muc'/>"_s);
+
+    QCOMPARE(directSpy.count(), 0);
     QCOMPARE(spy.count(), 1);
-    QCOMPARE(spy.at(0).at(0).toString(), u"coven@chat.shakespeare.lit");
+    QCOMPARE(spy.at(0).at(0).toString(), u"darkcave@chat.shakespeare.lit");
     auto invite = spy.at(0).at(1).value<QXmpp::Muc::Invite>();
     QCOMPARE(invite.from(), u"crone1@shakespeare.lit/desktop");
     QCOMPARE(invite.reason(), u"Hey Hecate!");
+    QVERIFY(invite.isContinue());
+    QCOMPARE(invite.thread(), u"e0ffe42b28561960c6b12b944a092794b9683a38");
     QCOMPARE(spy.at(0).at(2).toString(), u"cauldronburn");
-
-    // services may add the element of direct invitations (implementation note of XEP-0045 §7.8.2)
-    QSignalSpy directSpy(muc, &QXmppMucManagerV2::directInvitationReceived);
-    parsePacket(msg,
-                "<message from='coven@chat.shakespeare.lit' to='hecate@shakespeare.lit'>"
-                "<x xmlns='http://jabber.org/protocol/muc#user'>"
-                "<invite from='crone1@shakespeare.lit/desktop'>"
-                "<reason>Hey Hecate!</reason>"
-                "</invite>"
-                "<password>cauldronburn</password>"
-                "</x>"
-                "<x xmlns='jabber:x:conference' jid='coven@chat.shakespeare.lit'>Hey Hecate!</x>"
-                "</message>");
-    tst_QXmppMuc::handleMessage(muc, msg);
-    QCOMPARE(directSpy.count(), 0);
-    QCOMPARE(spy.count(), 2);
-    QCOMPARE(spy.at(1).at(1).value<QXmpp::Muc::Invite>().from(), u"crone1@shakespeare.lit/desktop");
-    QCOMPARE(spy.at(1).at(2).toString(), u"cauldronburn");
 
     // occupants can not fake invitations of the room
     parsePacket(msg,
@@ -6284,7 +6302,7 @@ void tst_QXmppMuc::invitationReceived()
                 "</x>"
                 "</message>");
     tst_QXmppMuc::handleMessage(muc, msg);
-    QCOMPARE(spy.count(), 2);
+    QCOMPARE(spy.count(), 1);
 }
 
 void tst_QXmppMuc::invitationReceivedUnknownRoom()
@@ -6404,6 +6422,7 @@ void tst_QXmppMuc::directInvitationReceived()
     test.configuration().setJid(u"hecate@shakespeare.lit/broom"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    test.addNewExtension<QXmppCarbonManagerV2>();
 
     QSignalSpy spy(muc, &QXmppMucManagerV2::directInvitationReceived);
 
@@ -6427,6 +6446,32 @@ void tst_QXmppMuc::directInvitationReceived()
     QVERIFY(invitation.isContinue());
     QCOMPARE(invitation.thread(), u"e0ffe42b28561960c6b12b944a092794b9683a38");
     QCOMPARE(spy.at(0).at(1).toString(), u"crone1@shakespeare.lit/desktop");
+
+    // any type except groupchat and error (XEP-0249 does not define one)
+    auto direct = [&](const QString &from, const QString &type, const QString &roomJid = u"darkcave@macbeth.shakespeare.lit"_s) {
+        test.injectMessage(u"<message from='"_s + from + u"' to='hecate@shakespeare.lit/broom' type='"_s + type + u"'>"
+                                                                                                                  u"<x xmlns='jabber:x:conference' jid='"_s +
+                           roomJid + u"'/></message>"_s);
+    };
+    direct(u"crone1@shakespeare.lit/desktop"_s, u"chat"_s);
+    QCOMPARE(spy.count(), 2);
+    direct(u"crone1@shakespeare.lit/desktop"_s, u"groupchat"_s);
+    direct(u"crone1@shakespeare.lit/desktop"_s, u"error"_s);
+    QCOMPARE(spy.count(), 2);
+
+    // invitations sent by other own devices
+    direct(u"hecate@shakespeare.lit/cauldron"_s, u"normal"_s);
+    test.injectMessage(u"<message from='hecate@shakespeare.lit' to='hecate@shakespeare.lit/broom'>"
+                       "<sent xmlns='urn:xmpp:carbons:2'><forwarded xmlns='urn:xmpp:forward:0'>"
+                       "<message from='hecate@shakespeare.lit/cauldron' to='crone1@shakespeare.lit' type='normal'>"
+                       "<x xmlns='jabber:x:conference' jid='darkcave@macbeth.shakespeare.lit'/>"
+                       "</message></forwarded></sent></message>"_s);
+    QCOMPARE(spy.count(), 2);
+
+    // XEP-0249 §5: invitations to joined rooms are discarded
+    joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    direct(u"crone1@shakespeare.lit/desktop"_s, u"normal"_s, u"coven@chat.shakespeare.lit"_s);
+    QCOMPARE(spy.count(), 2);
 }
 
 // Joins coven@chat.shakespeare.lit as thirdwitch with the affiliation, disco#info content and password.

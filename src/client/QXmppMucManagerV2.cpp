@@ -794,9 +794,11 @@ static QDateTime sentTime(const QXmppMessage &message)
 
     Received direct invitations are reported via directInvitationReceived() and mediated ones via
     invitationReceived(). Clients may send both for the same room, only one of them should be
-    shown. Accept an invitation by joining the room with joinRoom() and the password of the
-    invitation, if any. Mediated invitations can be declined with
-    declineInvitation(); the inviting user is notified via invitationDeclined().
+    shown. Invitations to rooms that are joined or being joined are discarded (\xep{0249}{Direct
+    MUC Invitations} §4), like the copies of invitations sent by other own devices. Accept an
+    invitation by joining the room with joinRoom() and the password of the invitation, if any.
+    Mediated invitations can be declined with declineInvitation(); the inviting user is notified
+    via invitationDeclined().
 
     \section1 Room configuration
 
@@ -846,6 +848,10 @@ QXmppMucManagerV2::QXmppMucManagerV2()
 {
     // after the handlers of applications, like the deprecated QXmppMessageHandler
     hooks().add<Messages::Received>([this](Messages::Context &context) {
+        // messages sent by other own devices, e.g. invitations
+        if (context.origin() == Messages::Origin::CarbonSent) {
+            return HookResult::Continue;
+        }
         return handleMessage(context.message(), !context.encryptionNamespace().isEmpty(), context.senderJid()) ? HookResult::Stop : HookResult::Continue;
     },
                                     HookSequence::Late);
@@ -1218,14 +1224,10 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoomAtJid(const QStri
 bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool encrypted, const Jid &senderJid)
 {
     const auto type = uncheckedMessage.type();
-    if (type != QXmppMessage::GroupChat && type != QXmppMessage::Error && type != QXmppMessage::Normal) {
-        return false;
-    }
-
     auto bareFrom = jidBare(uncheckedMessage.from());
 
-    // Handle invitations from users we haven't joined a room with.
-    if (type == QXmppMessage::Normal) {
+    // Invitations, any type is allowed (XEP-0249 does not define one), but not groupchat and error.
+    if (type != QXmppMessage::GroupChat && type != QXmppMessage::Error) {
         // XEP-0045 §7.8.2: Mediated invitations, only from the room itself, not from occupants.
         // Checked first: services may also include the jabber:x:conference element of direct
         // invitations for compatibility (implementation note of §7.8.2).
@@ -1236,9 +1238,17 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
         }
         // XEP-0249: Direct MUC Invitations
         if (auto inv = uncheckedMessage.mucDirectInvitation(); inv && !inv->jid().isEmpty()) {
-            Q_EMIT directInvitationReceived(*inv, uncheckedMessage.from(), uncheckedMessage);
+            // XEP-0249 §4: "If a client receives an invitation to a room in which the user is
+            // already an occupant, the client SHOULD silently discard the invitation." Own
+            // invitations sent by other devices are discarded, too.
+            if (!d->activeRooms.contains(jidBare(inv->jid())) && bareFrom != client()->configuration().jidBare()) {
+                Q_EMIT directInvitationReceived(*inv, uncheckedMessage.from(), uncheckedMessage);
+            }
             return true;
         }
+    }
+    if (type != QXmppMessage::GroupChat && type != QXmppMessage::Error && type != QXmppMessage::Normal) {
+        return false;
     }
 
     auto itr = d->activeRooms.find(bareFrom);
@@ -1443,8 +1453,10 @@ void QXmppMucManagerV2Private::handleInvitation(const QXmppMessage &message)
         const auto userQuery = message.mucUserQuery();
         Q_EMIT q->invitationReceived(roomJid, *userQuery->invite(), userQuery->password(), message);
     };
+    // XEP-0249 §4 (the same applies to mediated invitations): "If a client receives an invitation
+    // to a room in which the user is already an occupant, the client SHOULD silently discard the
+    // invitation."
     if (activeRooms.contains(jidBare(message.from()))) {
-        emitInvitation();
         return;
     }
     disco()->info(jidBare(message.from())).then(q, [emitInvitation](auto &&result) {
