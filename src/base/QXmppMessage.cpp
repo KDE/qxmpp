@@ -171,6 +171,12 @@ QStringView QXmpp::E2ee::fromMethod(EncryptionMethod method)
     return Enums::toStringView(method);
 }
 
+// Whether range is a non-empty range within a text of the size textSize.
+static bool isValidFallbackRange(const QXmppFallback::Range &range, qsizetype textSize)
+{
+    return range.start < range.end && range.end <= textSize;
+}
+
 static bool checkElement(const QDomElement &element, QStringView tagName, QStringView xmlns)
 {
     return element.tagName() == tagName && element.namespaceURI() == xmlns;
@@ -1719,8 +1725,7 @@ QString QXmppMessage::readFallbackRemovedText(QXmppFallback::Element element, co
     QString output;
     qsizetype index = 0;
     for (const auto &range : std::as_const(references)) {
-        if (!(range.start < fullText.size()) || !(range.end > 0 && range.end <= fullText.size())) {
-            // skip markers with invalid start/begin
+        if (!isValidFallbackRange(range, fullText.size())) {
             continue;
         }
 
@@ -1730,7 +1735,8 @@ QString QXmppMessage::readFallbackRemovedText(QXmppFallback::Element element, co
         if (index < range.start) {
             output.append(QStringView(fullText.data() + index, fullText.data() + range.start));
         }
-        index = range.end;
+        // a range within a previous one must not move the index back
+        index = std::max(index, qsizetype(range.end));
     }
     // append rest of the string (after the last fallback marker)
     if (index < fullText.size()) {
@@ -1781,7 +1787,9 @@ QString QXmppMessage::readFallbackText(QXmppFallback::Element element, QStringVi
 
     QString output;
     for (const auto &range : references) {
-        output.append(QStringView(fullText.data() + range.start, fullText.data() + range.end));
+        if (isValidFallbackRange(range, fullText.size())) {
+            output.append(QStringView(fullText.data() + range.start, fullText.data() + range.end));
+        }
     }
     return output;
 }
