@@ -844,11 +844,9 @@ void tst_QXmppMuc::joinRoomTimeout()
     test.ignore();  // disco#info IQ
     test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
-    // Don't inject any response, let the timer expire
-    QTest::qWait(150);
-
-    // Task should fail with timeout error
-    QVERIFY(task.isFinished());
+    // Don't inject any response, let the timer expire. Timers may fire late
+    // (e.g. coalesced timers on macOS), so don't wait for a fixed time.
+    QTRY_VERIFY(task.isFinished());
     auto result = expectVariant<QXmppError>(task.result());
     QVERIFY(result.description.contains(u"timed out"_s));
 }
@@ -1633,9 +1631,7 @@ void tst_QXmppMuc::changeNicknameTimeout()
     QVERIFY(!nickTask.isFinished());
 
     // Wait for timeout
-    QTest::qWait(100);
-
-    QVERIFY(nickTask.isFinished());
+    QTRY_VERIFY(nickTask.isFinished());
     auto error = expectVariant<QXmppError>(nickTask.result());
     QVERIFY(error.description.contains(u"timed out"_s));
     // Room should still be valid after a nick-change timeout
@@ -2300,9 +2296,7 @@ void tst_QXmppMuc::leaveRoomTimeout()
     QVERIFY(!leaveTask.isFinished());
 
     // Wait for timeout
-    QTest::qWait(100);
-
-    QVERIFY(leaveTask.isFinished());
+    QTRY_VERIFY(leaveTask.isFinished());
     auto error = expectVariant<QXmppError>(leaveTask.result());
     QVERIFY(error.description.contains(u"timed out"_s));
 }
