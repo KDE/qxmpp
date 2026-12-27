@@ -171,10 +171,34 @@ QStringView QXmpp::E2ee::fromMethod(EncryptionMethod method)
     return Enums::toStringView(method);
 }
 
-// Whether range is a non-empty range within a text of the size textSize.
-static bool isValidFallbackRange(const QXmppFallback::Range &range, qsizetype textSize)
+// A range of UTF-16 indices in a QString.
+struct Utf16Range {
+    qsizetype start;
+    qsizetype end;
+};
+
+// Converts range, counted in characters (Unicode code points, XEP-0426), into the UTF-16 indices
+// of text. Returns nothing if the range is empty or not within text.
+static std::optional<Utf16Range> toUtf16Range(QStringView text, const QXmppFallback::Range &range)
 {
-    return range.start < range.end && range.end <= textSize;
+    if (range.start >= range.end) {
+        return {};
+    }
+    qsizetype index = 0;
+    qsizetype start = 0;
+    for (uint32_t character = 0;; ++character) {
+        if (character == range.start) {
+            start = index;
+        }
+        if (character == range.end) {
+            return Utf16Range { start, index };
+        }
+        if (index >= text.size()) {
+            return {};
+        }
+        const auto surrogatePair = text.at(index).isHighSurrogate() && index + 1 < text.size() && text.at(index + 1).isLowSurrogate();
+        index += surrogatePair ? 2 : 1;
+    }
 }
 
 static bool checkElement(const QDomElement &element, QStringView tagName, QStringView xmlns)
@@ -1699,8 +1723,10 @@ QString QXmppMessage::readFallbackRemovedText(QXmppFallback::Element element, co
         views::filter([&](const auto &marker) { return contains(supportedNamespaces, marker.forNamespace()); }) |
         views::transform([](auto &&marker) { return marker.references(); });
 
+    const QString fullText = element == QXmppFallback::Subject ? subject() : d->body;
+
     // collect references with correct namespace and element type (body or subject)
-    QList<QXmppFallback::Range> references;
+    QList<Utf16Range> references;
     for (const auto &markerReferences : markers) {
         // XEP-0428, section 2.2: a fallback element without children applies to every body and
         // subject in the message
@@ -1713,34 +1739,32 @@ QString QXmppMessage::readFallbackRemovedText(QXmppFallback::Element element, co
                 if (!ref.range) {
                     return {};
                 }
-                references.push_back(ref.range.value());
+                // invalid ranges are skipped
+                if (const auto range = toUtf16Range(fullText, *ref.range)) {
+                    references.push_back(*range);
+                }
             }
         }
     }
 
     // sort by begin of fallback
-    std::ranges::sort(references, {}, &QXmppFallback::Range::start);
+    std::ranges::sort(references, {}, &Utf16Range::start);
 
-    const QString fullText = element == QXmppFallback::Subject ? subject() : d->body;
     QString output;
     qsizetype index = 0;
     for (const auto &range : std::as_const(references)) {
-        if (!isValidFallbackRange(range, fullText.size())) {
-            continue;
-        }
-
         // fallback marker marks [start, end)
         // we want to copy the section before the marker: [index, start)
 
         if (index < range.start) {
-            output.append(QStringView(fullText.data() + index, fullText.data() + range.start));
+            output.append(QStringView(fullText).sliced(index, range.start - index));
         }
         // a range within a previous one must not move the index back
-        index = std::max(index, qsizetype(range.end));
+        index = std::max(index, range.end);
     }
     // append rest of the string (after the last fallback marker)
     if (index < fullText.size()) {
-        output.append(QStringView(fullText.data() + index, fullText.data() + fullText.size()));
+        output.append(QStringView(fullText).sliced(index));
     }
 
     return output;
@@ -1764,7 +1788,7 @@ QString QXmppMessage::readFallbackText(QXmppFallback::Element element, QStringVi
         views::transform([](auto &&marker) { return marker.references(); });
 
     // collect references with correct namespace and element type (body or subject)
-    QList<QXmppFallback::Range> references;
+    QList<Utf16Range> references;
     for (const auto &markerReferences : markers) {
         // XEP-0428, section 2.2: a fallback element without children applies to every body and
         // subject in the message
@@ -1777,19 +1801,20 @@ QString QXmppMessage::readFallbackText(QXmppFallback::Element element, QStringVi
                 if (!ref.range) {
                     return fullText;
                 }
-                references.push_back(ref.range.value());
+                // invalid ranges are skipped
+                if (const auto range = toUtf16Range(fullText, *ref.range)) {
+                    references.push_back(*range);
+                }
             }
         }
     }
 
     // sort by begin of fallback
-    std::ranges::sort(references, {}, &QXmppFallback::Range::start);
+    std::ranges::sort(references, {}, &Utf16Range::start);
 
     QString output;
-    for (const auto &range : references) {
-        if (isValidFallbackRange(range, fullText.size())) {
-            output.append(QStringView(fullText.data() + range.start, fullText.data() + range.end));
-        }
+    for (const auto &range : std::as_const(references)) {
+        output.append(QStringView(fullText).sliced(range.start, range.end - range.start));
     }
     return output;
 }
@@ -1925,11 +1950,11 @@ bool QXmpp::Private::isReplyQuoteMarker(const QXmppMessage &message, const QXmpp
         if (reference.element != QXmppFallback::Body || !reference.range || reference.range->start != 0) {
             return false;
         }
-        const auto end = qsizetype(reference.range->end);
-        if (end <= 0 || end > body.size() || (end < body.size() && body.at(end - 1) != u'\n')) {
+        const auto range = toUtf16Range(body, *reference.range);
+        if (!range || (range->end < body.size() && body.at(range->end - 1) != u'\n')) {
             return false;
         }
-        const auto quote = QStringView(body).first(end);
+        const auto quote = QStringView(body).first(range->end);
         return std::ranges::all_of(quote.split(u'\n', Qt::SkipEmptyParts), [](QStringView line) { return line.startsWith(u'>'); });
     });
 }
@@ -2621,6 +2646,10 @@ struct QXmppFallbackPrivate : QSharedData {
     \inheaderfile QXmppFallback.h
 
     A character range of a string, see \xep{0426}{Character counting in message bodies} for details.
+
+    The characters are counted in Unicode code points, not in UTF-16 code units like the indices of
+    QString: a character outside of the Basic Multilingual Plane (e.g. most emojis) is one character,
+    but two code units. Use QXmppFallback::characterCount() to convert QString indices.
 */
 
 /*!
@@ -2632,6 +2661,27 @@ struct QXmppFallbackPrivate : QSharedData {
 */
 
 QXMPP_PRIVATE_DEFINE_RULE_OF_SIX(QXmppFallback)
+
+/*!
+    Returns the number of characters in \a text as counted by \xep{0426}{Character counting in
+    message bodies}, i.e. its number of Unicode code points.
+
+    QString::size() counts UTF-16 code units instead, which differs for characters outside of the
+    Basic Multilingual Plane (e.g. most emojis). The character index of the QString index \c i is
+    \c {characterCount(QStringView(text).first(i))}.
+
+    \since QXmpp 1.18
+*/
+uint32_t QXmppFallback::characterCount(QStringView text)
+{
+    uint32_t count = 0;
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        if (!(text.at(i).isLowSurrogate() && i > 0 && text.at(i - 1).isHighSurrogate())) {
+            ++count;
+        }
+    }
+    return count;
+}
 
 /*! Creates a fallback marker. */
 QXmppFallback::QXmppFallback(const QString &forNamespace, const QList<Reference> &references)

@@ -10,6 +10,7 @@
 #include <optional>
 
 #include <QSharedDataPointer>
+#include <QStringView>
 
 class QDomElement;
 class QXmlStreamWriter;
@@ -25,9 +26,9 @@ public:
     };
 
     struct Range {
-        /*! Start index of the range */
+        /*! Start index of the range, in characters (Unicode code points) */
         uint32_t start;
-        /*! End index of the range */
+        /*! End index of the range (exclusive), in characters (Unicode code points) */
         uint32_t end;
     };
 
@@ -46,6 +47,8 @@ public:
 
     const QList<Reference> &references() const;
     void setReferences(const QList<Reference> &);
+
+    static uint32_t characterCount(QStringView text);
 
     static std::optional<QXmppFallback> fromDom(const QDomElement &);
     void toXml(QXmlStreamWriter *) const;

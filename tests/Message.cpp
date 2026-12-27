@@ -17,6 +17,7 @@
 #include "QXmppMessage.h"
 #include "QXmppMessageReaction.h"
 #include "QXmppMessageRetraction.h"
+#include "QXmppMessage_p.h"
 #include "QXmppMixInvitation.h"
 #include "QXmppMucForms.h"
 #include "QXmppOutOfBandUrl.h"
@@ -68,6 +69,8 @@ private:
     Q_SLOT void fallbackBodies();
     Q_SLOT void fallbackWithoutChildren();
     Q_SLOT void fallbackInvalidRanges();
+    Q_SLOT void fallbackCharacterCounting();
+    Q_SLOT void fallbackCharacterCount();
     Q_SLOT void testStanzaIds();
     Q_SLOT void testSlashMe_data();
     Q_SLOT void testSlashMe();
@@ -1268,6 +1271,48 @@ void tst_QXmppMessage::fallbackInvalidRanges()
     QCOMPARE(message.readFallbackText(QXmppFallback::Body, u"urn:example:0"), QString());
     QCOMPARE(message.readFallbackRemovedText(QXmppFallback::Body, { u"urn:example:0"_s }), u"> Hi\nGreat"_s);
     QCOMPARE(message.readFallbackRemovedText(QXmppFallback::Body, { u"urn:example:1"_s }), u"Great"_s);
+}
+
+// XEP-0426: ranges are counted in Unicode code points, not in UTF-16 code units
+void tst_QXmppMessage::fallbackCharacterCounting()
+{
+    const QByteArray xml = QByteArrayLiteral(
+        "<message to='anna@example.com' id='message-id2' type='chat'>"
+        "<body>> 👋 Anna\n> hi 👍\nGreat 🎉</body>"
+        "<reply to='anna@example.com' id='message-id1' xmlns='urn:xmpp:reply:0'/>"
+        "<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:reply:0'><body start='0' end='16'/></fallback>"
+        "<fallback xmlns='urn:xmpp:fallback:0' for='urn:example:0'><body start='16' end='21'/></fallback>"
+        "</message>");
+
+    QXmppMessage message;
+    parsePacket(message, xml);
+
+    QCOMPARE(message.readFallbackRemovedText(QXmppFallback::Body, { u"urn:xmpp:reply:0"_s }), u"Great 🎉"_s);
+    QCOMPARE(message.readFallbackRemovedText(QXmppFallback::Body, { u"urn:example:0"_s }), u"> 👋 Anna\n> hi 👍\n 🎉"_s);
+    QCOMPARE(message.readFallbackText(QXmppFallback::Body, u"urn:xmpp:reply:0"), u"> 👋 Anna\n> hi 👍\n"_s);
+    QCOMPARE(message.readFallbackText(QXmppFallback::Body, u"urn:example:0"), u"Great"_s);
+    QCOMPARE(message.readReplyQuoteFromBody(), u"👋 Anna\nhi 👍\n"_s);
+    QVERIFY(QXmpp::Private::isReplyQuoteMarker(message, message.fallbackMarkers().at(0)));
+
+    // counted in UTF-16 code units, the range ends within the text
+    const auto utf16Marker = QXmppFallback {
+        u"urn:xmpp:reply:0"_s,
+        { QXmppFallback::Reference { QXmppFallback::Body, QXmppFallback::Range { 0, 18 } } },
+    };
+    QVERIFY(!QXmpp::Private::isReplyQuoteMarker(message, utf16Marker));
+}
+
+void tst_QXmppMessage::fallbackCharacterCount()
+{
+    QCOMPARE(QXmppFallback::characterCount(u""), 0u);
+    QCOMPARE(QXmppFallback::characterCount(u"abc"), 3u);
+    QCOMPARE(QXmppFallback::characterCount(u"👋"), 1u);
+    QCOMPARE(QXmppFallback::characterCount(u"a👍b"), 3u);
+    QCOMPARE(QXmppFallback::characterCount(u"> 👋 Anna\n> hi 👍\n"), 16u);
+    // unpaired surrogates are counted as one character each
+    QCOMPARE(QXmppFallback::characterCount(QStringView(u"👋").first(1)), 1u);
+    const QChar unpaired[] = { QChar(0xDC00), QChar(0xD800) };
+    QCOMPARE(QXmppFallback::characterCount(QStringView(unpaired, 2)), 2u);
 }
 
 void tst_QXmppMessage::testStanzaIds()
