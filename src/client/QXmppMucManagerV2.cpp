@@ -676,6 +676,28 @@ static QDateTime sentTime(const QXmppMessage &message)
     });
     \endcode
 
+    \section2 Private messages
+
+    Private messages (\xep{0045}{Multi-User Chat} §7.5) are sent via QXmppClient::sendMessage()
+    to the occupant JID of the participant (QXmppMucParticipant::occupantJid()), with a type other
+    than QXmppMessage::GroupChat. The manager adds the \c muc#user element that marks them as
+    private messages. Sending fails if the room is not joined or there is no occupant with the
+    nickname. Private messages can not be end-to-end encrypted, sending them fails with
+    QXmpp::SendError::EncryptionError if an encryption is selected. If the real JID of the occupant
+    is known (QXmppMucParticipant::jid()), an encrypted message can be sent to it instead.
+
+    Received private messages and the ones sent by other devices (\xep{0280}{Message Carbons}, own
+    archive) of joined rooms have the occupant JID as QXmpp::Messages::Context::conversationJid().
+    The real JID of the sender is resolved like for group chat messages.
+
+    The nickname of an occupant who has left may be used by someone else. Compare
+    QXmppMucParticipant::occupantId() before sending a message to an occupant JID stored earlier.
+
+    Received private messages can be end-to-end encrypted by other clients. The encryption does not
+    protect the information that the message is private: the service can turn an encrypted group chat
+    message into a private one, both have the room as recipient (\xep{0420}{Stanza Content
+    Encryption} §3).
+
     \section1 Creating a room
 
     createRoom() creates a new reserved (locked) room. The task resolves once the server confirms
@@ -2561,6 +2583,22 @@ void QXmppMucManagerV2Private::handleNickChangeTimeout(const QString &roomJid)
     promise.finish(QXmppError { u"Changing nickname timed out."_s });
 }
 
+// The participant with the occupant ID, preferably the one with the nickname: a user with several
+// nicknames has the same occupant ID for all of them (XEP-0421 §4.1).
+static std::shared_ptr<MucParticipantData> participantByOccupantId(const MucRoomData &data, const QString &occupantId, const QString &nickname)
+{
+    std::shared_ptr<MucParticipantData> result;
+    for (const auto &[candidateNickname, candidate] : data.participants) {
+        if (candidate->occupantId == occupantId) {
+            result = candidate;
+            if (candidateNickname == nickname) {
+                break;
+            }
+        }
+    }
+    return result;
+}
+
 // Sets the real JID of the sender of messages from joined rooms, so they can be decrypted.
 // The nickname in 'from' is set by the room. Messages of occupants not known (anymore) keep the
 // room as sender.
@@ -2569,6 +2607,10 @@ QXmppTask<HookResult> QXmppMucManagerV2Private::resolveSender(Messages::Context 
     using enum HookResult;
 
     const auto &message = context.message();
+    if (message.type() == QXmppMessage::Chat || message.type() == QXmppMessage::Normal) {
+        resolvePrivateMessage(context);
+        co_return Continue;
+    }
     if (message.type() != QXmppMessage::GroupChat && message.type() != QXmppMessage::Error) {
         co_return Continue;
     }
@@ -2645,16 +2687,7 @@ QXmppTask<HookResult> QXmppMucManagerV2Private::resolveSender(Messages::Context 
     if (!nickname.isEmpty()) {
         if (const auto occupantId = message.mucOccupantId(); !occupantId.isEmpty()) {
             // The occupant ID stays the same across nickname changes and is kept in the archive.
-            // A user with several nicknames has the same occupant ID for all of them
-            // (XEP-0421 §4.1), the one with the nickname of the message is preferred.
-            for (const auto &[candidateNickname, candidate] : data->participants) {
-                if (candidate->occupantId == occupantId) {
-                    byOccupantId = candidate;
-                    if (candidateNickname == nickname) {
-                        break;
-                    }
-                }
-            }
+            byOccupantId = participantByOccupantId(*data, occupantId, nickname);
         }
         if (context.origin() != Messages::Origin::Mam && !message.stamp().isValid()) {
             // A nickname only identifies the current occupant: the nickname of an earlier
@@ -2709,6 +2742,70 @@ QXmppTask<HookResult> QXmppMucManagerV2Private::resolveSender(Messages::Context 
     co_return Continue;
 }
 
+// Sets the conversation of private messages of joined rooms (XEP-0045 §7.5) to the occupant JID and
+// the sender to the real JID of the occupant if known. The marker of private messages is not
+// required: "the receiving client MUST NOT rely on the existence of this element".
+void QXmppMucManagerV2Private::resolvePrivateMessage(Messages::Context &context)
+{
+    const auto &message = context.message();
+    const auto ownJid = jidOrNull(q->client()->configuration().jidBare());
+    // messages sent by other devices: carbons and the own archive
+    const auto sent = context.origin() == Messages::Origin::CarbonSent || jidOrNull(message.from()).bare() == ownJid;
+    const auto occupantJid = jidOrNull(sent ? message.to() : message.from());
+    if (!occupantJid.hasResource()) {
+        return;
+    }
+    auto roomItr = activeRooms.find(occupantJid.bare().toString());
+    if (roomItr == activeRooms.end()) {
+        return;
+    }
+    // private messages are only in the own archive, any other could claim to be from the room
+    if (context.origin() == Messages::Origin::Mam) {
+        const auto *archive = context.attachment<Messages::ArchiveInfo>();
+        if (!archive || !(archive->archiveJid().isNull() || archive->archiveJid() == ownJid)) {
+            return;
+        }
+    }
+    context.setConversationJid(occupantJid);
+    if (sent) {
+        return;
+    }
+
+    const auto &data = *roomItr->second;
+    const auto nickname = occupantJid.resource().toString();
+    std::shared_ptr<MucParticipantData> participant;
+    if (data.stripOccupantIds()) {
+        context.message().setMucOccupantId({});
+    }
+    if (const auto occupantId = message.mucOccupantId(); data.supportsOccupantIds && !occupantId.isEmpty()) {
+        participant = participantByOccupantId(data, occupantId, nickname);
+    } else if (context.origin() != Messages::Origin::Mam && !message.stamp().isValid()) {
+        // the nickname of an earlier message may belong to someone else by now
+        if (auto itr = data.participants.find(nickname); itr != data.participants.end()) {
+            participant = itr->second;
+        }
+    }
+    if (!participant) {
+        return;
+    }
+    if (participant == data.selfParticipant.value()) {
+        context.setSenderJid(ownJid);
+    } else if (const auto jid = participant->jid.value(); !jid.isEmpty()) {
+        context.setSenderJid(jidOrNull(jid).bare());
+    }
+}
+
+// The room a private message is sent to (XEP-0045 §7.5): a message that is not of type groupchat
+// to an occupant JID of a room that is joined or being joined.
+MucRoomData *QXmppMucManagerV2Private::privateMessageRoom(const QXmppMessage &message)
+{
+    if (message.type() == QXmppMessage::GroupChat || message.type() == QXmppMessage::Error || jidResource(message.to()).isEmpty()) {
+        return nullptr;
+    }
+    auto itr = activeRooms.find(jidBare(message.to()));
+    return itr == activeRooms.end() ? nullptr : itr->second.get();
+}
+
 // The room a groupchat message is sent to, if it is joined or the presence joining it has been
 // sent. The room processes the stanzas in order (RFC 6120 §10.1), so it accepts messages sent
 // after the join presence if the join succeeds, and rejects them otherwise.
@@ -2746,12 +2843,31 @@ HookResult QXmppMucManagerV2Private::prepareMessage(Messages::OutgoingMessage &o
         if (auto itr = activeRooms.find(jidBare(message.to())); itr != activeRooms.end()) {
             outgoing.setError(QXmppError { u"The room has not been joined yet."_s, SendError::Cancelled });
         }
+    } else if (auto *data = privateMessageRoom(message)) {
+        // The room would reject it with <item-not-found/> (XEP-0045 §7.5).
+        if (data->state == MucRoomState::NotJoined || data->state == MucRoomState::Creating) {
+            outgoing.setError(QXmppError { u"The room has not been joined yet."_s, SendError::Cancelled });
+        } else if (!data->participants.contains(jidResource(message.to()))) {
+            outgoing.setError(QXmppError { u"There is no occupant with the nickname in the room."_s, SendError::Cancelled });
+        } else if (!message.mucUserQuery()) {
+            // XEP-0045 §7.5: "the sending client SHOULD add an <x/> element qualified by the
+            // http://jabber.org/protocol/muc#user namespace"
+            message.setMucUserQuery(Muc::UserQuery());
+        }
     }
     return HookResult::Continue;
 }
 
 QXmppTask<void> QXmppMucManagerV2Private::resolveRecipients(Messages::OutgoingMessage &outgoing)
 {
+    // The SCE recipient of private messages is the room like for group chat messages
+    // (XEP-0420 §3), so the room could turn encrypted group chat messages into private messages.
+    // Encryption also requires the real JID, the message can be sent to it instead.
+    if (privateMessageRoom(outgoing.message())) {
+        outgoing.setError(QXmppError { u"Private messages in MUC rooms can not be encrypted, send the message to the real JID of the occupant instead"_s, SendError::EncryptionError });
+        co_return;
+    }
+
     auto *data = sendingRoom(outgoing.message());
     // recipients set by the sender are kept
     if (!data || outgoing.recipientJids() != QList<Jid> { jidOrNull(data->roomJid) }) {
@@ -3624,25 +3740,6 @@ QBindable<QStringList> QXmppMucRoomV2::contactJids() const
 
 /*!
 
-    Sends the private \a message to a room \a participant.
-
-    The message is addressed to the occupant's current room JID (room\@service/nick).
-    The returned task completes when the message has been sent to the server.
-*/
-QXmppTask<SendResult> QXmppMucRoomV2::sendPrivateMessage(const QXmppMucParticipant &participant, QXmppMessage message)
-{
-    if (m_data->state != MucRoomState::Joined) {
-        return makeReadyTask<SendResult>(QXmppError { u"Room is not joined."_s });
-    }
-
-    message.setTo(m_data->roomJid + u'/' + participant.m_data->nickname.value());
-    message.setType(QXmppMessage::Chat);
-
-    return m_data->manager->client()->send(std::move(message));
-}
-
-/*!
-
     Changes the room subject to \a subject.
 
     Sends a groupchat message with only the subject, which is not end-to-end encrypted: the room
@@ -4411,4 +4508,9 @@ QBindable<Muc::Affiliation> QXmppMucParticipant::affiliation() const
 QString QXmppMucParticipant::occupantId() const
 {
     return m_data->occupantId;
+}
+
+QXmpp::Jid QXmppMucParticipant::occupantJid() const
+{
+    return jidOrNull(m_data->presence.value().from());
 }

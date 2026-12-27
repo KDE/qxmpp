@@ -283,7 +283,6 @@ public:
     bool isWatchingAvatar() const;
     QXmppTask<QXmpp::Result<>> setAvatar(std::optional<QXmpp::Muc::Avatar> avatar);
 
-    QXmppTask<QXmpp::SendResult> sendPrivateMessage(const QXmppMucParticipant &participant, QXmppMessage message);
     QXmppTask<QXmpp::Result<>> setSubject(const QString &subject);
     QXmppTask<QXmpp::Result<>> setNickname(const QString &newNick);
     QXmppTask<QXmpp::SendResult> setPresence(QXmppPresence presence);
@@ -400,6 +399,13 @@ public:
         out not to support occupant IDs.
     */
     QString occupantId() const;
+    /*!
+        Returns the occupant JID of the participant (room\@service/nick), which private messages
+        are sent to (see QXmppMucManagerV2).
+
+        It changes with the nickname().
+    */
+    QXmpp::Jid occupantJid() const;
 
 private:
     explicit QXmppMucParticipant(std::shared_ptr<QXmpp::Private::MucParticipantData> data)

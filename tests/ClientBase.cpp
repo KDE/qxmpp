@@ -6569,6 +6569,7 @@ private:
     Q_SLOT void messagesNoEnvelope();
     Q_SLOT void messagesDecryptRecipientMismatch();
     Q_SLOT void messagesDecryptGroupChatWithoutRecipient();
+    Q_SLOT void messagesDecryptMucPrivateMessage();
     Q_SLOT void messagesDecryptWithoutContent();
     Q_SLOT void messagesUnsupported();
     Q_SLOT void messagesReceiptEncrypted();
@@ -6916,6 +6917,34 @@ void tst_QXmppMessages::messagesDecryptGroupChatWithoutRecipient()
     client.injectMessage(groupChatMessage(u"2"_s));
     e2ee->promises.at(1).finish(decrypted(u"secret"_s, {}, u"room@muc.example.org"_jid));
     QCOMPARE(state, DecryptionState::Decrypted);
+}
+
+void tst_QXmppMessages::messagesDecryptMucPrivateMessage()
+{
+    TestClient client;
+    auto *e2ee = client.addNewExtension<TestE2eeManager>();
+    QObject owner;
+
+    // like the MUC manager for private messages
+    client.hooks(&owner).add<ResolveSender>([&](Context &context) {
+        context.setConversationJid(u"room@muc.example.org/alice"_jid);
+        context.setSenderJid(u"alice@example.org"_jid);
+        return HookResult::Continue;
+    });
+    std::optional<DecryptionState> state;
+    client.hooks(&owner).add<Received>([&](Context &context) {
+        state = context.decryptionState();
+        return HookResult::Continue;
+    });
+
+    // the sender addressed the occupant JID (XEP-0420 §3)
+    client.injectMessage(encryptedMessage(u"room@muc.example.org/alice"_s, u"1"_s));
+    e2ee->promises.at(0).finish(decrypted(u"secret"_s, u"alice@example.org"_jid, u"room@muc.example.org"_jid));
+    QCOMPARE(state, DecryptionState::Decrypted);
+
+    client.injectMessage(encryptedMessage(u"room@muc.example.org/alice"_s, u"2"_s));
+    e2ee->promises.at(1).finish(decrypted(u"secret"_s, u"alice@example.org"_jid, u"carol@example.org"_jid));
+    QCOMPARE(state, DecryptionState::Failed);
 }
 
 void tst_QXmppMessages::messagesDecryptWithoutContent()

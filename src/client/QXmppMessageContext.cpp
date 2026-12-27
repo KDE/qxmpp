@@ -457,7 +457,10 @@ void Context::setSenderJid(Jid jid)
 }
 
 /*!
-    Returns the bare JID of the conversation, i.e. of the contact or the room.
+    Returns the JID of the conversation, i.e. the bare JID of the contact or the room.
+
+    For private messages of MUC rooms, it is the occupant JID (room\@service/nick), see
+    QXmppMucManagerV2.
 */
 const Jid &Context::conversationJid() const
 {
@@ -465,7 +468,7 @@ const Jid &Context::conversationJid() const
 }
 
 /*!
-    Sets the bare JID of the conversation to \a jid.
+    Sets the JID of the conversation to \a jid.
 */
 void Context::setConversationJid(Jid jid)
 {

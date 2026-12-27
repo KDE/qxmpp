@@ -104,6 +104,7 @@ private:
     Q_SLOT void sendMessageEncryptedOpenRoomError();
     Q_SLOT void sendMessageEncryptedAnonymous();
     Q_SLOT void sendPrivateMessage();
+    Q_SLOT void receivePrivateMessage();
     Q_SLOT void moderateMessage();
     Q_SLOT void retractionReceived();
     Q_SLOT void moderationSpoofed();
@@ -2413,59 +2414,84 @@ void tst_QXmppMuc::sendPrivateMessage()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto *e2ee = test.addNewExtension<MucTestE2eeManager>();
+    auto room = joinedRoom(test, muc);
+    injectOccupant(test, u"firstwitch"_s, u"crone1@shakespeare.lit/desktop"_s);
 
-    // Join the room — firstwitch is already in the room
-    auto joinTask = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
-    test.ignore();  // disco#info IQ
-    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
+    const auto participants = room.participants();
+    auto participant = std::ranges::find_if(participants, [](const auto &p) { return p.nickname().value() == u"firstwitch"; });
+    QCOMPARE(participant->occupantJid(), u"coven@chat.shakespeare.lit/firstwitch"_jid);
 
-    QXmppPresence firstWitchPresence;
-    parsePacket(firstWitchPresence,
-                "<presence from='coven@chat.shakespeare.lit/firstwitch'>"
-                "<x xmlns='http://jabber.org/protocol/muc#user'>"
-                "<item affiliation='member' role='participant'/>"
-                "</x>"
-                "</presence>");
-    test.injectPresence(firstWitchPresence);
+    auto privateMessage = [](const QString &to) {
+        QXmppMessage message;
+        message.setTo(to);
+        message.setBody(u"I'll give thee a wind."_s);
+        return message;
+    };
 
-    QXmppPresence selfPresence;
-    parsePacket(selfPresence,
-                "<presence from='coven@chat.shakespeare.lit/thirdwitch'>"
-                "<x xmlns='http://jabber.org/protocol/muc#user'>"
-                "<item affiliation='none' role='participant'/>"
-                "<status code='110'/>"
-                "</x>"
-                "</presence>");
-    test.injectPresence(selfPresence);
+    // XEP-0045 §7.5: marked as private message
+    auto task = test.sendMessage(privateMessage(participant->occupantJid().toString()));
+    QXmppMessage sent;
+    parsePacket(sent, test.takePacket().toUtf8());
+    QCOMPARE(sent.type(), QXmppMessage::Chat);
+    QCOMPARE(sent.to(), u"coven@chat.shakespeare.lit/firstwitch"_s);
+    QVERIFY(sent.mucUserQuery().has_value());
 
-    QXmppMessage subjectMsg;
-    parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Cauldron</subject></message>");
-    tst_QXmppMuc::handleMessage(muc, subjectMsg);
-    injectRoomInfo(test);
-    auto room = expectFutureVariant<QXmppMucRoomV2>(joinTask);
+    // no occupant with the nickname, the room would reject it
+    task = test.sendMessage(privateMessage(u"coven@chat.shakespeare.lit/fourthwitch"_s));
+    QCOMPARE(expectFutureVariant<QXmppError>(task).value<QXmpp::SendError>(), QXmpp::SendError::Cancelled);
+    // room not joined
+    task = test.sendMessage(privateMessage(u"other@chat.shakespeare.lit/firstwitch"_s));
+    QXmppMessage sentToOther;
+    parsePacket(sentToOther, test.takePacket().toUtf8());
+    QVERIFY(!sentToOther.mucUserQuery());
 
-    // Find firstwitch in participants
-    std::optional<QXmppMucParticipant> participant;
-    for (const auto &p : room.participants()) {
-        if (p.nickname().value() == u"firstwitch"_s) {
-            participant = p;
-            break;
-        }
-    }
-    QVERIFY(participant.has_value());
+    // not encrypted, also if the real JID is known
+    QObject owner;
+    test.hooks(&owner).add<QXmpp::Messages::SelectEncryption>([](QXmpp::Messages::EncryptionSelection &selection) {
+        selection.setEncryption(MucTestE2eeManager::Encryption);
+    });
+    task = test.sendMessage(privateMessage(u"coven@chat.shakespeare.lit/firstwitch"_s));
+    QCOMPARE(expectFutureVariant<QXmppError>(task).value<QXmpp::SendError>(), QXmpp::SendError::EncryptionError);
+    QVERIFY(e2ee->recipientJids.isEmpty());
+    test.expectNoPacket();
+}
 
-    // Send a private message
-    QXmppMessage pm;
-    pm.setBody(u"I'll give thee a wind."_s);
-    room.sendPrivateMessage(*participant, std::move(pm));
+void tst_QXmppMuc::receivePrivateMessage()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    joinedRoom(test, muc);
+    injectOccupant(test, u"firstwitch"_s, u"crone1@shakespeare.lit/desktop"_s);
 
-    // Verify the sent XML
-    auto sent = test.takePacket();
-    QXmppMessage sentMsg;
-    parsePacket(sentMsg, sent.toUtf8());
-    QCOMPARE(sentMsg.type(), QXmppMessage::Chat);
-    QCOMPARE(sentMsg.to(), u"coven@chat.shakespeare.lit/firstwitch"_s);
-    QCOMPARE(sentMsg.body(), u"I'll give thee a wind."_s);
+    QObject owner;
+    QStringList senders;
+    QStringList conversations;
+    test.hooks(&owner).add<QXmpp::Messages::Received>([&](QXmpp::Messages::Context &context) {
+        senders << context.senderJid();
+        conversations << context.conversationJid();
+        return QXmpp::HookResult::Continue;
+    });
+
+    // the marker is not required (XEP-0045 §7.5)
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit/firstwitch' to='hag66@shakespeare.lit/pda' type='chat'>"
+                       "<body>Hi</body><x xmlns='http://jabber.org/protocol/muc#user'/></message>"_s);
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit/firstwitch' to='hag66@shakespeare.lit/pda' type='normal'>"
+                       "<body>Hi</body></message>"_s);
+    // unknown occupant
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit/secondwitch' to='hag66@shakespeare.lit/pda' type='chat'>"
+                       "<body>Hi</body></message>"_s);
+    // room not joined
+    test.injectMessage(u"<message from='other@chat.shakespeare.lit/firstwitch' to='hag66@shakespeare.lit/pda' type='chat'>"
+                       "<body>Hi</body></message>"_s);
+    // offline message: the nickname may have belonged to someone else
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit/firstwitch' to='hag66@shakespeare.lit/pda' type='chat'>"
+                       "<body>Hi</body><delay xmlns='urn:xmpp:delay' stamp='2002-10-13T23:58:37Z'/></message>"_s);
+
+    QCOMPARE(senders, (QStringList { u"crone1@shakespeare.lit"_s, u"crone1@shakespeare.lit"_s, u"coven@chat.shakespeare.lit"_s, u"other@chat.shakespeare.lit"_s, u"coven@chat.shakespeare.lit"_s }));
+    QCOMPARE(conversations, (QStringList { u"coven@chat.shakespeare.lit/firstwitch"_s, u"coven@chat.shakespeare.lit/firstwitch"_s, u"coven@chat.shakespeare.lit/secondwitch"_s, u"other@chat.shakespeare.lit"_s, u"coven@chat.shakespeare.lit/firstwitch"_s }));
 }
 
 void tst_QXmppMuc::setSubject()

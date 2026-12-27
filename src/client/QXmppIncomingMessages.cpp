@@ -88,8 +88,10 @@ static void applyDecrypted(Context &context, E2ee::Decrypted &&decrypted, const 
         fail(context, DecryptionState::Failed, u"The sender of the encrypted content does not match the sender of the message"_s);
         return;
     }
+    // The affix is the bare JID of the recipient of the stanza (XEP-0420 §3), for private messages
+    // in MUCs (the conversation is the occupant JID) the room.
     const auto isGroupChat = message.type() == QXmppMessage::GroupChat;
-    const auto expectedRecipient = isGroupChat ? d.conversationJid : jidOrNull(message.to()).bare();
+    const auto expectedRecipient = isGroupChat || d.conversationJid.hasResource() ? d.conversationJid.bare() : jidOrNull(message.to()).bare();
     if (!decrypted.sceTo().isNull() && decrypted.sceTo() != expectedRecipient) {
         fail(context, DecryptionState::Failed, u"The recipient of the encrypted content does not match the recipient of the message"_s);
         return;
