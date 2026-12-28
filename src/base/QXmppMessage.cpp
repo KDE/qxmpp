@@ -1980,11 +1980,6 @@ bool QXmppMessage::parseExtension(const QDomElement &element, QXmpp::SceMode sce
             }
             return true;
         }
-        // XEP-0353: Jingle Message Initiation
-        if (QXmppJingleMessageInitiationElement::isJingleMessageInitiationElement(element)) {
-            d->jingleMessageInitiationElement = parseOptionalElement<QXmppJingleMessageInitiationElement>(element);
-            return true;
-        }
         // XEP-0359: Unique and Stable Stanza IDs
         if (checkElement(element, u"stanza-id", ns_sid)) {
             d->stanzaIds.push_back(QXmppStanzaId {
@@ -2219,6 +2214,13 @@ bool QXmppMessage::parseExtension(const QDomElement &element, QXmpp::SceMode sce
     }
 
     // read from both public and private extensions:
+
+    // XEP-0353: Jingle Message Initiation
+    // Serialized in the private part, but other clients may send it unencrypted.
+    if (QXmppJingleMessageInitiationElement::isJingleMessageInitiationElement(element)) {
+        d->jingleMessageInitiationElement = parseOptionalElement<QXmppJingleMessageInitiationElement>(element);
+        return true;
+    }
 
     // XEP-0428: Fallback Indication
     if (checkElement(element, u"fallback", ns_fallback_indication)) {

@@ -1719,6 +1719,28 @@ void tst_QXmppMessage::testJingleMessageInitiationElement()
     message2.addHint(QXmppMessage::Store);
     message2.setJingleMessageInitiationElement(QXmppJingleMessageInitiationElement());
     QVERIFY(message2.jingleMessageInitiationElement());
+
+    // The element is serialized into the encrypted part of end-to-end encrypted messages and
+    // must be parsed from there.
+    QXmppJingleMessageInitiationElement proceed;
+    proceed.setType(QXmppJingleMessageInitiationElement::Type::Proceed);
+    proceed.setId(u"ca3cf894-5325-482f-a412-a6e9f832298d"_s);
+
+    QXmppMessage message3;
+    message3.setJingleMessageInitiationElement(proceed);
+
+    QByteArray sceContent;
+    QXmlStreamWriter writer(&sceContent);
+    writer.writeStartElement(u"content"_s);
+    message3.serializeExtensions(&writer, QXmpp::SceSensitive);
+    writer.writeEndElement();
+    QVERIFY(sceContent.contains("proceed"));
+
+    QXmppMessage message4;
+    message4.parseExtensions(xmlToDom(sceContent), QXmpp::SceSensitive);
+    QVERIFY(message4.jingleMessageInitiationElement());
+    QCOMPARE(message4.jingleMessageInitiationElement()->type(), QXmppJingleMessageInitiationElement::Type::Proceed);
+    QCOMPARE(message4.jingleMessageInitiationElement()->id(), u"ca3cf894-5325-482f-a412-a6e9f832298d"_s);
 }
 
 void tst_QXmppMessage::testSubject()
