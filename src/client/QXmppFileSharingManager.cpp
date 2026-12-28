@@ -3528,6 +3528,11 @@ public:
     fails with QXmpp::FileSharing::TransferError::Type::FileError, since it would not match its
     size and hashes.
 
+    Sending a message with unencrypted file sources end-to-end encrypted fails with
+    QXmpp::SendError::EncryptionError, since the files would not be protected. This applies to all
+    messages sent via QXmppClient while the manager is added, except those encrypted via the
+    deprecated QXmppE2eeExtension. Encrypted file sources may be sent in unencrypted messages.
+
     \section1 Group chats
 
     The additional messages refer to the message with the files (\xep{0367}{Message Attaching}).
@@ -3668,6 +3673,26 @@ public:
     \since QXmpp 1.5
 */
 
+// Checks all files of a message, also if it is not sent via sendFiles(). Returns an error of sending
+// the message.
+static std::optional<QXmppError> checkEncryption(const QXmppMessage &message, bool encrypted)
+{
+    auto files = message.sharedFiles();
+    const auto attachments = message.fileSourcesAttachments();
+    for (const auto &attachment : attachments) {
+        QXmppFileShare file;
+        file.setHttpSources(attachment.httpSources());
+        file.setEncryptedSources(attachment.encryptedSources());
+        files.append(file);
+    }
+    for (const auto &file : std::as_const(files)) {
+        if (auto error = checkEncryption(file, encrypted)) {
+            return QXmppError { error->description, SendError::EncryptionError };
+        }
+    }
+    return {};
+}
+
 // The largest thumbnail sent in a body. XEP-0454 recommends about 5 KiB.
 constexpr qsizetype MaxBodyThumbnailSize = 8 * 1024;
 
@@ -3783,6 +3808,18 @@ QXmppFileSharingManager::QXmppFileSharingManager()
     d->uploadQueue = std::make_shared<JobQueue>(this, 3);
     d->metadataQueue = std::make_shared<JobQueue>(this, 2);
     d->downloadQueue = std::make_shared<JobQueue>(this, 3);
+
+    // after handlers of applications changing the message
+    hooks().add<Messages::Prepare>([this](Messages::OutgoingMessage &message) {
+        // The encryption of the deprecated encryption extension is not known before encrypting, its
+        // messages are not checked.
+        if (auto error = checkEncryption(message.message(), !message.encryption().isEmpty())) {
+            message.setError(std::move(*error));
+            return HookResult::Stop;
+        }
+        return HookResult::Continue;
+    },
+                                   HookSequence::Late);
 
     // before handlers of applications, so they can adapt the result
     hooks().add<Messages::PrepareBodyOnly>([this](Messages::BodyOnlyMessage &message) { d->prepareBodyOnly(message); }, HookSequence::Early);

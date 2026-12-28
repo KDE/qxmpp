@@ -215,6 +215,7 @@ Run by:
 Handlers are added by:
 \list
 \li QXmpp::MucManager
+\li QXmppFileSharingManager
 \li QXmppMixManager
 \endlist
 
@@ -527,6 +528,7 @@ Adds handlers to the hooks:
 Adds handlers to the hooks:
 \list
 \li QXmpp::Disco::CollectInfo
+\li QXmpp::Messages::Prepare
 \li QXmpp::Messages::PrepareBodyOnly
 \endlist
 
