@@ -21,7 +21,33 @@ template<typename T>
 class QFuture;
 class QXmppHash;
 
+namespace QXmpp::Private::Crypto {
+class DigestContext;
+}
+
 namespace QXmpp::Private {
+
+// Streaming hash calculation, via OpenSSL for SHA-2 if available, which uses the SHA instructions of
+// the CPU unlike QCryptographicHash.
+class QXMPP_EXPORT Hasher
+{
+public:
+    explicit Hasher(HashAlgorithm algorithm);
+    ~Hasher();
+
+    Hasher(const Hasher &) = delete;
+    Hasher &operator=(const Hasher &) = delete;
+    Hasher(Hasher &&) noexcept;
+    Hasher &operator=(Hasher &&) noexcept;
+
+    void addData(QByteArrayView data);
+    // empty if the algorithm is not supported
+    QByteArray result();
+
+private:
+    std::unique_ptr<Crypto::DigestContext> m_digest;
+    std::unique_ptr<QCryptographicHash> m_qtHash;
+};
 
 // XEP-0300 names, which include the IANA Hash Function Textual Names
 template<>
@@ -81,7 +107,7 @@ uint16_t hashPriority(HashAlgorithm algorithm);
 
 // The device is read in another thread without an event loop, so it must deliver its data without
 // one, like QFile or QBuffer (not QNetworkReply, QTcpSocket or QProcess). Afterwards, it has no
-// thread affinity.
+// thread affinity. A QFile that is not open yet is opened in that thread.
 // QXMPP_EXPORT for unit tests
 QXMPP_EXPORT QFuture<HashingResultPtr> calculateHashes(std::unique_ptr<QIODevice> data, std::vector<HashAlgorithm> hashes);
 QFuture<HashVerificationResultPtr> verifyHashes(std::unique_ptr<QIODevice> data, std::vector<QXmppHash> hashes);

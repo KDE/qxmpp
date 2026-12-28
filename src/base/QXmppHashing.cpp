@@ -20,10 +20,20 @@
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QFile>
 #include <QFuture>
 #include <QIODevice>
 #include <QPromise>
 #include <QThreadPool>
+
+#ifndef WITH_ENCRYPTION
+// Only used with encryption, but needed for destroying a Hasher.
+namespace QXmpp::Private::Crypto {
+class DigestContext
+{
+};
+}  // namespace QXmpp::Private::Crypto
+#endif
 
 using namespace QXmpp;
 using namespace QXmpp::Private;
@@ -207,55 +217,56 @@ private:
     std::unique_ptr<QThreadPool> m_pool;
 };
 
-class Hasher
-{
-public:
-    explicit Hasher(HashAlgorithm algorithm)
-    {
-#ifdef WITH_ENCRYPTION
-        if (Crypto::DigestContext::isSupported(algorithm)) {
-            m_hash = std::make_unique<Crypto::DigestContext>(algorithm);
-            return;
-        }
-#endif
-        if (const auto qtAlgorithm = toQCryptographicHashAlgorithm(algorithm)) {
-            m_hash = std::make_unique<QCryptographicHash>(*qtAlgorithm);
-        }
-    }
-
-    void addData(QByteArrayView data)
-    {
-        std::visit([&](auto &hash) {
-            if (hash) {
-                hash->addData(data);
-            }
-        },
-                   m_hash);
-    }
-
-    // empty if the algorithm is not supported
-    QByteArray result()
-    {
-        return std::visit([](auto &hash) { return hash ? hash->result() : QByteArray(); }, m_hash);
-    }
-
-private:
-    std::variant<
-        std::unique_ptr<QCryptographicHash>
-#ifdef WITH_ENCRYPTION
-        ,
-        std::unique_ptr<Crypto::DigestContext>
-#endif
-        >
-        m_hash;
-};
-
 }  // namespace
+
+QXmpp::Private::Hasher::Hasher(HashAlgorithm algorithm)
+{
+#ifdef WITH_ENCRYPTION
+    if (Crypto::DigestContext::isSupported(algorithm)) {
+        m_digest = std::make_unique<Crypto::DigestContext>(algorithm);
+        return;
+    }
+#endif
+    if (const auto qtAlgorithm = toQCryptographicHashAlgorithm(algorithm)) {
+        m_qtHash = std::make_unique<QCryptographicHash>(*qtAlgorithm);
+    }
+}
+
+QXmpp::Private::Hasher::~Hasher() = default;
+QXmpp::Private::Hasher::Hasher(Hasher &&) noexcept = default;
+QXmpp::Private::Hasher &QXmpp::Private::Hasher::operator=(Hasher &&) noexcept = default;
+
+void QXmpp::Private::Hasher::addData(QByteArrayView data)
+{
+#ifdef WITH_ENCRYPTION
+    if (m_digest) {
+        m_digest->addData(data);
+        return;
+    }
+#endif
+    if (m_qtHash) {
+        m_qtHash->addData(data);
+    }
+}
+
+QByteArray QXmpp::Private::Hasher::result()
+{
+#ifdef WITH_ENCRYPTION
+    if (m_digest) {
+        return m_digest->result();
+    }
+#endif
+    return m_qtHash ? m_qtHash->result() : QByteArray();
+}
 
 // Reads the data once and calculates all hashes at the same time.
 template<typename IsCancelled>
 static HashingResult::Result hashDevice(QIODevice &device, const std::vector<HashAlgorithm> &algorithms, IsCancelled isCancelled)
 {
+    // opened only now, so files waiting for a thread are not open
+    if (auto *file = dynamic_cast<QFile *>(&device); file && !file->isOpen() && !file->open(QIODevice::ReadOnly)) {
+        return QXmppError::fromFileDevice(*file);
+    }
     if (!device.isOpen() || !device.isReadable()) {
         return QXmppError { u"Input data is not opened for reading."_s, {} };
     }
