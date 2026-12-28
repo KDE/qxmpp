@@ -22,6 +22,7 @@
 #include "QXmppFallback.h"
 #include "QXmppFileMetadata.h"
 #include "QXmppFileShare.h"
+#include "QXmppFileShare_p.h"
 #include "QXmppFileSharingManager.h"
 #include "QXmppFileSharingProvider.h"
 #include "QXmppHash.h"
@@ -1375,6 +1376,174 @@ QT_WARNING_POP
 
 // ============================================================
 
+namespace OmemoMediaSharing {
+
+using namespace QXmpp;
+using namespace QXmpp::Private::OmemoMediaSharing;
+
+class tst_OmemoMediaSharing : public QObject
+{
+    Q_OBJECT
+
+private:
+    Q_SLOT void aesGcmUrl_data();
+    Q_SLOT void aesGcmUrl();
+    Q_SLOT void parseBody_data();
+    Q_SLOT void parseBody();
+    Q_SLOT void parseBodyUrls_data();
+    Q_SLOT void parseBodyUrls();
+};
+
+// example of XEP-0454
+constexpr auto EXAMPLE_URL = u"https://download.montague.tld/4a771ac1-f0b2-4a4a-9700-f2a26fa2bb67/tr%C3%A8s%20cool.jpg";
+constexpr auto EXAMPLE_IV = "8c3d050e9386ec173861778f";
+constexpr auto EXAMPLE_KEY = "68e9af38a97aaf82faa4063b4d0878a61261534410c8a84331eaac851759f587";
+constexpr auto EXAMPLE_AESGCM_URL = u"aesgcm://download.montague.tld/4a771ac1-f0b2-4a4a-9700-f2a26fa2bb67/tr%C3%A8s%20cool.jpg#8c3d050e9386ec173861778f68e9af38a97aaf82faa4063b4d0878a61261534410c8a84331eaac851759f587";
+
+static QXmppEncryptedFileSource exampleSource()
+{
+    QXmppEncryptedFileSource source;
+    source.setCipher(Aes256GcmNoPad);
+    source.setIv(QByteArray::fromHex(EXAMPLE_IV));
+    source.setKey(QByteArray::fromHex(EXAMPLE_KEY));
+    source.setHttpSources({ QXmppHttpFileSource(QUrl(QString(EXAMPLE_URL))) });
+    return source;
+}
+
+void tst_OmemoMediaSharing::aesGcmUrl_data()
+{
+    QTest::addColumn<QXmppEncryptedFileSource>("source");
+    QTest::addColumn<std::optional<QString>>("url");
+
+    QTest::newRow("example") << exampleSource() << std::optional<QString>(EXAMPLE_AESGCM_URL);
+
+    auto source = exampleSource();
+    source.setCipher(Aes256CbcPkcs7);
+    QTest::newRow("cbc") << source << std::optional<QString>();
+
+    source = exampleSource();
+    source.setCipher(Aes128GcmNoPad);
+    source.setKey(QByteArray(16, 'k'));
+    QTest::newRow("aes128") << source << std::optional<QString>();
+
+    source = exampleSource();
+    source.setIv(QByteArray(32, 'i'));
+    QTest::newRow("iv-size") << source << std::optional<QString>();
+
+    // XEP-0454: 12 bytes, the 16 bytes of early implementations are only accepted when receiving
+    source = exampleSource();
+    source.setIv(QByteArray(16, 'i'));
+    QTest::newRow("legacy-iv-size") << source << std::optional<QString>();
+
+    source = exampleSource();
+    source.setHttpSources({ QXmppHttpFileSource(QUrl(u"http://download.montague.tld/file.jpg"_s)) });
+    QTest::newRow("http") << source << std::optional<QString>();
+
+    source.setHttpSources({ QXmppHttpFileSource(QUrl(u"http://download.montague.tld/file.jpg"_s)), QXmppHttpFileSource(QUrl(QString(EXAMPLE_URL))) });
+    QTest::newRow("https-second") << source << std::optional<QString>(EXAMPLE_AESGCM_URL);
+}
+
+void tst_OmemoMediaSharing::aesGcmUrl()
+{
+    QFETCH(QXmppEncryptedFileSource, source);
+    QFETCH(std::optional<QString>, url);
+
+    QCOMPARE(OmemoMediaSharing::aesGcmUrl(source), url);
+}
+
+void tst_OmemoMediaSharing::parseBody_data()
+{
+    QTest::addColumn<QString>("body");
+    QTest::addColumn<bool>("valid");
+
+    const auto url = QString(EXAMPLE_AESGCM_URL);
+    QTest::newRow("example") << url << true;
+    QTest::newRow("trailing-newline") << url + u"\n"_s << true;
+    QTest::newRow("thumbnail") << url + u"\ndata:image/jpeg;base64,/9j/4AAQSkZJRgABAQ=="_s << true;
+    QTest::newRow("thumbnail-xep") << url + u"\ndata:image/jpeg,/9j/4AAQSkZJRgABAQ=="_s << true;
+    QTest::newRow("thumbnail-png") << url + u"\ndata:image/png;base64,iVBORw0KGgo="_s << false;
+    QTest::newRow("thumbnail-invalid") << url + u"\ndata:image/jpeg;base64,%%%"_s << false;
+    QTest::newRow("text-before") << u"Look: "_s + url << false;
+    QTest::newRow("text-after") << url + u" nice"_s << false;
+    QTest::newRow("two-urls") << url + u"\n"_s + url << false;
+    QTest::newRow("https") << QString(EXAMPLE_URL) + u"#8c3d050e9386ec173861778f68e9af38a97aaf82faa4063b4d0878a61261534410c8a84331eaac851759f587"_s << false;
+    QTest::newRow("no-fragment") << url.left(url.indexOf(u'#')) << false;
+    QTest::newRow("short-fragment") << url.chopped(2) << false;
+    QTest::newRow("no-hex") << url.chopped(1) + u"x"_s << false;
+    QTest::newRow("percent-encoded") << url.chopped(2) + u"%41"_s << false;
+    QTest::newRow("legacy-iv") << url.left(url.indexOf(u'#') + 1) + u"8c3d050e9386ec173861778f00000000"_s + QString::fromLatin1(EXAMPLE_KEY) << true;
+}
+
+// URLs as sent by different clients
+void tst_OmemoMediaSharing::parseBodyUrls_data()
+{
+    QTest::addColumn<QString>("body");
+    QTest::addColumn<QString>("url");
+    QTest::addColumn<int>("ivSize");
+
+    const auto ivAndKey = QString::fromLatin1(EXAMPLE_IV) + QString::fromLatin1(EXAMPLE_KEY);
+    QTest::newRow("uppercase-hex") << u"aesgcm://upload.example.org/a.jpg#"_s + ivAndKey.toUpper() << u"https://upload.example.org/a.jpg"_s << 12;
+    QTest::newRow("uppercase-scheme") << u"AESGCM://upload.example.org/a.jpg#"_s + ivAndKey << u"https://upload.example.org/a.jpg"_s << 12;
+    QTest::newRow("port") << u"aesgcm://upload.example.org:5443/a.jpg#"_s + ivAndKey << u"https://upload.example.org:5443/a.jpg"_s << 12;
+    QTest::newRow("query") << u"aesgcm://upload.example.org/a.jpg?token=x#"_s + ivAndKey << u"https://upload.example.org/a.jpg?token=x"_s << 12;
+    QTest::newRow("ipv6") << u"aesgcm://[2001:db8::1]/a.jpg#"_s + ivAndKey << u"https://[2001:db8::1]/a.jpg"_s << 12;
+    QTest::newRow("legacy-iv") << u"aesgcm://upload.example.org/a.jpg#00000000"_s + ivAndKey << u"https://upload.example.org/a.jpg"_s << 16;
+}
+
+void tst_OmemoMediaSharing::parseBodyUrls()
+{
+    QFETCH(QString, body);
+    QFETCH(QString, url);
+    QFETCH(int, ivSize);
+
+    const auto parsed = OmemoMediaSharing::parseBody(body);
+    QVERIFY(parsed);
+    QCOMPARE(parsed->encryptedSources().size(), 1);
+    const auto &source = parsed->encryptedSources().constFirst();
+    QCOMPARE(source.httpSources().constFirst().url(), QUrl(url));
+    QCOMPARE(source.iv().size(), ivSize);
+    QCOMPARE(source.key(), QByteArray::fromHex(EXAMPLE_KEY));
+}
+
+void tst_OmemoMediaSharing::parseBody()
+{
+    QFETCH(QString, body);
+    QFETCH(bool, valid);
+
+    auto parsed = OmemoMediaSharing::parseBody(body);
+    QCOMPARE(parsed.has_value(), valid);
+    if (!parsed) {
+        return;
+    }
+
+    const auto &file = *parsed;
+    QCOMPARE(file.metadata().filename(), u"très cool.jpg"_s);
+    QCOMPARE(file.metadata().mediaType()->name(), u"image/jpeg"_s);
+    QCOMPARE(file.encryptedSources().size(), 1);
+    const auto &source = file.encryptedSources().constFirst();
+    const auto url = body.trimmed().section(u'\n', 0, 0);
+    QCOMPARE(source.cipher(), Aes256GcmNoPad);
+    QCOMPARE(source.iv(), QByteArray::fromHex(url.section(u'#', 1).toLatin1()).chopped(32));
+    QCOMPARE(source.key(), QByteArray::fromHex(EXAMPLE_KEY));
+    QCOMPARE(source.httpSources().size(), 1);
+    QCOMPARE(source.httpSources().constFirst().url(), QUrl(QString(EXAMPLE_URL)));
+    // not sent with a legacy IV
+    QCOMPARE(OmemoMediaSharing::aesGcmUrl(source), source.iv().size() == 12 ? std::optional(url) : std::nullopt);
+
+    const bool hasThumbnail = body.contains(u"data:");
+    QCOMPARE(file.metadata().thumbnails().size(), hasThumbnail ? 1 : 0);
+    QCOMPARE(file.thumbnailData({}).has_value(), hasThumbnail);
+    if (hasThumbnail) {
+        QCOMPARE(unwrap(file.thumbnailData({})), QByteArray::fromBase64("/9j/4AAQSkZJRgABAQ=="));
+        QCOMPARE(file.metadata().thumbnails().constFirst().mediaType().name(), u"image/jpeg"_s);
+        QCOMPARE(file.metadata().thumbnails().constFirst().uri(), u"data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ=="_s);
+    }
+}
+
+}  // namespace OmemoMediaSharing
+
+// ============================================================
+
 #ifdef WITH_ENCRYPTION
 
 namespace FileEncryption {
@@ -1413,6 +1582,8 @@ private:
     Q_SLOT void gcmTagMismatch();
     Q_SLOT void gcmWithoutTag();
     Q_SLOT void gcmChunked();
+    Q_SLOT void downloadAesGcm_data();
+    Q_SLOT void downloadAesGcm();
     Q_SLOT void downloadAesGcmHash_data();
     Q_SLOT void downloadAesGcmHash();
     Q_SLOT void downloadCutOff_data();
@@ -1424,6 +1595,7 @@ private:
     Q_SLOT void downloadUnencryptedNotCutOff();
     Q_SLOT void metadataSize_data();
     Q_SLOT void metadataSize();
+    Q_SLOT void uploadDefaultCipher();
 };
 
 // also tests the deprecated downloadFile() writing into a QIODevice
@@ -1902,6 +2074,50 @@ private:
     QByteArray m_data;
 };
 
+void tst_QXmppFileEncryption::downloadAesGcm_data()
+{
+    QTest::addColumn<bool>("modified");
+
+    QTest::newRow("valid") << false;
+    QTest::newRow("modified") << true;
+}
+
+// A file shared via OMEMO Media Sharing is downloaded and its authentication tag checked.
+void tst_QXmppFileEncryption::downloadAesGcm()
+{
+    QFETCH(bool, modified);
+
+    const QByteArray data(1000, 'a');
+    const auto key = generateKey(Aes256GcmNoPad);
+    const auto iv = generateInitializationVector(Aes256GcmNoPad);
+    auto encrypted = process(data, Aes256GcmNoPad, Encode, key, iv);
+    if (modified) {
+        encrypted[500] = char(encrypted[500] ^ 1);
+    }
+
+    QString body = u"aesgcm://upload.example.org/file.txt#"_s + QString::fromLatin1(QByteArray(iv + key).toHex());
+    auto parsed = QXmpp::Private::OmemoMediaSharing::parseBody(body);
+    QVERIFY(parsed);
+
+    QXmppFileSharingManager manager;
+    auto httpProvider = std::make_shared<FakeHttpProvider>(encrypted);
+    manager.registerProvider(httpProvider);
+    manager.registerProvider(std::make_shared<QXmppEncryptedFileSharingProvider>(&manager, httpProvider));
+
+    QByteArray output;
+    auto buffer = std::make_unique<QBuffer>(&output);
+    buffer->open(QIODevice::WriteOnly);
+    auto download = manager.downloadFile(*parsed, std::move(buffer));
+    QVERIFY(download->isFinished());
+
+    if (modified) {
+        QVERIFY(std::holds_alternative<QXmppError>(download->result()));
+    } else {
+        QVERIFY(std::holds_alternative<QXmppFileDownload::Downloaded>(download->result()));
+        QCOMPARE(output, data);
+    }
+}
+
 void tst_QXmppFileEncryption::downloadAesGcmHash_data()
 {
     QTest::addColumn<bool>("tag");
@@ -2260,6 +2476,26 @@ void tst_QXmppFileEncryption::metadataSize()
     QXmppFileMetadata metadata;
     QVERIFY(metadata.parse(xmlToDom(u"<file xmlns='urn:xmpp:file:metadata:0'><size>"_s + text + u"</size></file>"_s)));
     QCOMPARE(metadata.size(), size);
+}
+
+// By default, uploaded files can be shared via OMEMO Media Sharing.
+void tst_QXmppFileEncryption::uploadDefaultCipher()
+{
+    QXmppFileSharingManager manager;
+    auto httpProvider = std::make_shared<FakeHttpProvider>(QByteArray());
+    QXmppEncryptedFileSharingProvider provider(&manager, httpProvider);
+
+    QByteArray data(1000, 'a');
+    auto buffer = std::make_unique<QBuffer>(&data);
+    buffer->open(QIODevice::ReadOnly);
+    std::optional<QXmppFileSharingProvider::UploadResult> result;
+    provider.uploadFile(std::move(buffer), {}, {}, [&](auto r) { result = std::move(r); });
+
+    QVERIFY(result && std::holds_alternative<std::any>(*result));
+    const auto source = std::any_cast<QXmppEncryptedFileSource>(std::get<std::any>(*result));
+    QCOMPARE(source.cipher(), Aes256GcmNoPad);
+    QVERIFY(QXmpp::Private::OmemoMediaSharing::aesGcmUrl(source));
+    QCOMPARE(process(httpProvider->data(), Aes256GcmNoPad, Decode, source.key(), source.iv()), data);
 }
 
 QT_WARNING_POP
@@ -3564,6 +3800,7 @@ private:
     Q_SLOT void download();
     Q_SLOT void downloadChosenFileName();
     Q_SLOT void downloadMaxSize();
+    Q_SLOT void downloadMaxSizeEncrypted();
     Q_SLOT void downloadToDevice();
     Q_SLOT void downloadToDeviceFailure();
     Q_SLOT void downloadMaxSizeAnnounced();
@@ -3581,6 +3818,8 @@ private:
     Q_SLOT void fetchSize();
     Q_SLOT void downloadAnonymous();
     Q_SLOT void downloadRestarted();
+    Q_SLOT void downloadEncryptedInterrupted_data();
+    Q_SLOT void downloadEncryptedInterrupted();
     Q_SLOT void downloadInsecureSources();
     Q_SLOT void downloadQueue();
     Q_SLOT void downloadQueueManagerDestroyed();
@@ -3592,13 +3831,27 @@ private:
     Q_SLOT void downloadFailure();
     Q_SLOT void thumbnails();
     Q_SLOT void parseMetadata();
+    Q_SLOT void bodyOnlyText();
+    Q_SLOT void bodyOnlyWithoutText();
+    Q_SLOT void bodyOnlyAttachSources();
+    Q_SLOT void bodyOnlyAttachSourcesFailure_data();
+    Q_SLOT void bodyOnlyAttachSourcesFailure();
+    Q_SLOT void bodyOnlyOtherCipher();
+    Q_SLOT void bodyOnlyThumbnail();
+    Q_SLOT void bodyOnlyFallbacksDisabled();
+    Q_SLOT void bodyOnlySameMessageId();
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
     Q_SLOT void receiveOutOfBandDataBodyOnly();
     Q_SLOT void receiveUndecryptable();
     Q_SLOT void acceptedSources();
 
+    void addBodyOnlyEncryption();
+
     std::unique_ptr<TestClient> client;
+    // bodies of messages encrypted with an encryption protecting only the body
+    QStringList bodies;
+    std::shared_ptr<EncryptedProvider> encryptedProvider;
     QXmppFileSharingManager *manager = nullptr;
     std::shared_ptr<HttpProvider> httpProvider;
 };
@@ -5731,6 +5984,32 @@ void tst_QXmppFileSharingManager::downloadMaxSize()
     expectFutureVariant<Downloaded>(task);
 }
 
+// The authentication tag is transferred additionally.
+void tst_QXmppFileSharingManager::downloadMaxSizeEncrypted()
+{
+    encryptedProvider = std::make_shared<EncryptedProvider>();
+    manager->registerProvider(encryptedProvider);
+    QXmppEncryptedFileSource source;
+    source.setCipher(Aes256GcmNoPad);
+    source.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/a"_s)) });
+    QXmppFileShare file;
+    QXmpp::Private::addFileSource(file, std::any(source));
+
+    QTemporaryDir directory;
+    auto download = manager->downloadFile(file, directory.path(), { .maxSize = 4 });
+    encryptedProvider->downloads.at(0).reportProgress(4, 20);
+    encryptedProvider->finishDownload(0, Success(), "data"_ba);
+    auto task = download.result();
+    QTRY_VERIFY(task.isFinished());
+    expectFutureVariant<Downloaded>(task);
+
+    auto tooLarge = manager->downloadFile(file, directory.path(), { .maxSize = 4 });
+    encryptedProvider->downloads.at(1).reportProgress(4, 21);
+    auto tooLargeTask = tooLarge.result();
+    QTRY_VERIFY(tooLargeTask.isFinished());
+    QCOMPARE(expectFutureVariant<TransferError>(tooLargeTask).type, TransferError::Type::FileTooLarge);
+}
+
 void tst_QXmppFileSharingManager::downloadToDevice()
 {
     // the data of a failed source is replaced by the one of the next source
@@ -6442,6 +6721,80 @@ void tst_QXmppFileSharingManager::downloadAnonymous()
 }
 
 // Interrupted downloads that can not be continued are started again with an empty file.
+void tst_QXmppFileSharingManager::downloadEncryptedInterrupted_data()
+{
+    QTest::addColumn<int>("cipherId");
+    QTest::addColumn<bool>("continued");
+    QTest::addColumn<bool>("modified");
+
+    QTest::newRow("gcm-continued") << int(Aes256GcmNoPad) << true << false;
+    QTest::newRow("gcm-restarted") << int(Aes256GcmNoPad) << false << false;
+    QTest::newRow("gcm-modified") << int(Aes256GcmNoPad) << true << true;
+    QTest::newRow("cbc-continued") << int(Aes256CbcPkcs7) << true << false;
+    QTest::newRow("cbc-restarted") << int(Aes256CbcPkcs7) << false << false;
+}
+
+void tst_QXmppFileSharingManager::downloadEncryptedInterrupted()
+{
+    using HttpFileSharingProvider::TestHttpServer;
+    QFETCH(int, cipherId);
+    QFETCH(bool, continued);
+    QFETCH(bool, modified);
+    const auto cipher = Cipher(cipherId);
+
+    QNetworkAccessManager netManager;
+    auto provider = std::make_shared<QXmppHttpFileSharingProvider>(nullptr, &netManager);
+    manager->registerProvider(provider);
+    manager->registerProvider(std::make_shared<QXmppEncryptedFileSharingProvider>(manager, provider));
+
+    const QByteArray data(20000, 'a');
+    const auto key = QXmpp::Private::Encryption::generateKey(cipher);
+    const auto iv = QXmpp::Private::Encryption::generateInitializationVector(cipher);
+    QByteArray buffer = data;
+    auto input = std::make_unique<QBuffer>(&buffer);
+    input->open(QIODevice::ReadOnly);
+
+    TestHttpServer server;
+    server.data = QXmpp::Private::Encryption::EncryptionDevice(std::move(input), cipher, key, iv).readAll();
+    if (modified) {
+        server.data[15000] = char(server.data[15000] ^ 1);
+    }
+    // the second time within the authentication tag or the last block
+    server.dropAfter = { 1001, continued ? server.data.size() - 1001 - 5 : server.data.size() - 5 };
+    if (!continued) {
+        server.etag = {};
+    }
+
+    QXmppHttpFileSource httpSource(server.url());
+    QXmppEncryptedFileSource source;
+    source.setCipher(cipher);
+    source.setKey(key);
+    source.setIv(iv);
+    source.setHttpSources({ httpSource });
+    QXmppFileMetadata metadata;
+    metadata.setFilename(u"a.txt"_s);
+    metadata.setSize(data.size());
+    // a hash allows the source without TLS
+    metadata.setHashes({ sha256Hash(data) });
+    QXmppFileShare fileShare;
+    fileShare.setMetadata(metadata);
+    fileShare.setEncryptedSources({ source });
+
+    QTemporaryDir directory;
+    auto task = manager->downloadFile(fileShare, directory.path(), { .rejectLocalNetwork = false }).result();
+    QTRY_VERIFY(task.isFinished());
+    QCOMPARE(server.requests.size(), 3);
+    QCOMPARE(server.requests.at(2).contains("Range"), continued);
+    if (modified) {
+        QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::IntegrityError);
+        QVERIFY(allFiles(directory.path()).isEmpty());
+        return;
+    }
+    QFile file(expectFutureVariant<Downloaded>(task).filePath);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), data);
+}
+
 void tst_QXmppFileSharingManager::downloadRestarted()
 {
     using HttpFileSharingProvider::TestHttpServer;
@@ -6888,6 +7241,277 @@ void tst_QXmppFileSharingManager::parseMetadata()
     QVERIFY(!parse(u"<file xmlns='urn:xmpp:jingle:apps:file-transfer:5'><name>a.txt</name></file>"_s));
 }
 
+static QString aesGcmUrl(int index)
+{
+    return u"aesgcm://upload.example.org/file%1#"_s.arg(index) + QString::fromLatin1(QByteArray(QByteArray(12, 'i') + QByteArray(32, 'k')).toHex());
+}
+
+static QXmppSendStanzaParams encryptedParams()
+{
+    QXmppSendStanzaParams params;
+    params.setForcedEncryption(TestEncryption.toString());
+    return params;
+}
+
+void tst_QXmppFileSharingManager::addBodyOnlyEncryption()
+{
+    bodies.clear();
+    encryptedProvider = std::make_shared<EncryptedProvider>();
+    manager->registerProvider(encryptedProvider);
+    E2ee::Providers(client->hooks(client.get())).add(E2ee::Provider {
+        .encryption = TestEncryption,
+        .contentEncryption = E2ee::ContentEncryption::BodyOnly,
+        .encryptMessage = [this](E2ee::EncryptRequest request) {
+            const auto message = request.bodyOnlyMessage();
+            if (!message) {
+                return makeReadyTask<E2ee::EncryptResult>(QXmppError { u"No body"_s, SendError::EncryptionError });
+            }
+            bodies.append(message->body());
+            return makeReadyTask<E2ee::EncryptResult>(E2ee::Encrypted()); },
+    });
+}
+
+void tst_QXmppFileSharingManager::bodyOnlySameMessageId()
+{
+    encryptedProvider = std::make_shared<EncryptedProvider>();
+    manager->registerProvider(encryptedProvider);
+    // the messages are encrypted later, e.g. after fetching the devices of the recipients
+    struct Pending {
+        std::shared_ptr<E2ee::EncryptRequest> request;
+        QXmppPromise<E2ee::EncryptResult> promise;
+    };
+    std::vector<Pending> pending;
+    E2ee::Providers(client->hooks(client.get())).add(E2ee::Provider {
+        .encryption = TestEncryption,
+        .contentEncryption = E2ee::ContentEncryption::BodyOnly,
+        .encryptMessage = [&](E2ee::EncryptRequest request) {
+            pending.push_back({ std::make_shared<E2ee::EncryptRequest>(std::move(request)), {} });
+            return pending.back().promise.task();
+        },
+    });
+    auto encrypt = [&](size_t index) {
+        auto &[request, promise] = pending.at(index);
+        const auto body = unwrap(request->bodyOnlyMessage()).body();
+        promise.finish(E2ee::Encrypted());
+        return body;
+    };
+
+    // e.g. a message sent again by the application while sending it before has not finished
+    QXmppMessage message({}, u"alice@example.org"_s, u"Holidays"_s);
+    message.setId(u"same-id"_s);
+    auto sending = manager->sendFiles(QXmppMessage(message), { FileToSend { RESOURCE_FILE } }, { .mode = SendMode::UploadFirst }, encryptedParams());
+    auto sending2 = manager->sendFiles(std::move(message), { FileToSend { RESOURCE_FILE } }, { .mode = SendMode::UploadFirst }, encryptedParams());
+    // the messages to a chat are encrypted one after another
+    QTRY_COMPARE(pending.size(), size_t(1));
+    QCOMPARE(encrypt(0), u"Holidays"_s);
+    acknowledge(*client, 1);
+    // the files are hashed in parallel, so any of the messages may be the first one
+    QVERIFY(sending.sentMessage().isFinished() != sending2.sentMessage().isFinished());
+
+    // the text of the other message is still kept
+    QTRY_COMPARE(pending.size(), size_t(2));
+    QCOMPARE(encrypt(1), u"Holidays"_s);
+}
+
+void tst_QXmppFileSharingManager::bodyOnlyText()
+{
+    addBodyOnlyEncryption();
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Holidays"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } }, { .mode = SendMode::UploadFirst }, encryptedParams());
+    auto task = sending.result();
+    QTRY_COMPARE(bodies, QStringList { u"Holidays"_s });
+    acknowledge(*client, 1);
+    QCOMPARE(bodies, (QStringList { u"Holidays"_s, aesGcmUrl(0), aesGcmUrl(1) }));
+    acknowledge(*client, 3);
+    expectFutureVariant<FilesSent>(task);
+}
+
+void tst_QXmppFileSharingManager::bodyOnlyWithoutText()
+{
+    addBodyOnlyEncryption();
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE }, FileToSend { RESOURCE_FILE } }, { .mode = SendMode::UploadFirst }, encryptedParams());
+    auto task = sending.result();
+    QTRY_COMPARE(bodies, QStringList { aesGcmUrl(0) });
+    acknowledge(*client, 1);
+    // the first file is not sent again
+    QCOMPARE(bodies, (QStringList { aesGcmUrl(0), aesGcmUrl(1) }));
+    acknowledge(*client, 2);
+    expectFutureVariant<FilesSent>(task);
+    QCOMPARE(sending.files().at(0).state().value(), SendingFile::State::Sent);
+    QCOMPARE(sending.files().at(1).state().value(), SendingFile::State::Sent);
+}
+
+void tst_QXmppFileSharingManager::bodyOnlyAttachSources()
+{
+    addBodyOnlyEncryption();
+    encryptedProvider->autoFinish = false;
+
+    // with a text
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Holidays"_s), { FileToSend { RESOURCE_FILE } }, { .mode = SendMode::AttachSources }, encryptedParams());
+    auto task = sending.result();
+    encryptedProvider->reportSlowProgress();
+    QTRY_COMPARE(bodies, QStringList { u"Holidays"_s });
+    acknowledge(*client, 1);
+    encryptedProvider->finish(0, std::any(EncryptedProvider::createSource(0)));
+    QCOMPARE(bodies, (QStringList { u"Holidays"_s, aesGcmUrl(0) }));
+    acknowledge(*client, 2);
+    expectFutureVariant<FilesSent>(task);
+
+    // Without a text, the message can not be sent before the file has been uploaded. Other messages
+    // are not blocked.
+    bodies.clear();
+    auto sending2 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, { .mode = SendMode::AttachSources }, encryptedParams());
+    auto task2 = sending2.result();
+    auto messageTask = sending2.sentMessage();
+    client->sendMessage(QXmppMessage({}, u"alice@example.org"_s, u"Later"_s), encryptedParams());
+    encryptedProvider->reportSlowProgress();
+    QTRY_COMPARE(bodies, QStringList { u"Later"_s });
+    QVERIFY(!messageTask.isFinished());
+    encryptedProvider->finish(1, std::any(EncryptedProvider::createSource(1)));
+    QCOMPARE(bodies, (QStringList { u"Later"_s, aesGcmUrl(1) }));
+    acknowledge(*client, 4);
+    QVERIFY(messageTask.takeResult().has_value());
+    expectFutureVariant<FilesSent>(task2);
+    QCOMPARE(sending2.files().constFirst().state().value(), SendingFile::State::Sent);
+    QCOMPARE(bodies.size(), 2);
+}
+
+void tst_QXmppFileSharingManager::bodyOnlyAttachSourcesFailure_data()
+{
+    QTest::addColumn<bool>("cancel");
+
+    QTest::newRow("upload-failed") << false;
+    QTest::newRow("cancelled") << true;
+}
+
+// Without a text, the message waits for the upload, so nothing is sent if it does not succeed.
+void tst_QXmppFileSharingManager::bodyOnlyAttachSourcesFailure()
+{
+    QFETCH(bool, cancel);
+
+    addBodyOnlyEncryption();
+    encryptedProvider->autoFinish = false;
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, { .mode = SendMode::AttachSources }, encryptedParams());
+    auto task = sending.result();
+    auto messageTask = sending.sentMessage();
+    encryptedProvider->reportSlowProgress();
+    QTRY_COMPARE(encryptedProvider->pending.size(), size_t(1));
+    QVERIFY(!messageTask.isFinished());
+
+    if (cancel) {
+        QVERIFY(sending.cancel());
+        QTRY_VERIFY(task.isFinished());
+        expectFutureVariant<Cancelled>(task);
+    } else {
+        encryptedProvider->finish(0, QXmppError { u"Upload failed"_s, {} });
+        QTRY_VERIFY(task.isFinished());
+        QCOMPARE(expectFutureVariant<TransferError>(task).description, u"Upload failed"_s);
+    }
+    QVERIFY(messageTask.isFinished());
+    QVERIFY(!messageTask.takeResult());
+    QVERIFY(bodies.isEmpty());
+    client->expectNoPacket();
+}
+
+// Only files encrypted with AES-256-GCM can be sent in OMEMO 0 bodies (XEP-0454).
+void tst_QXmppFileSharingManager::bodyOnlyOtherCipher()
+{
+    addBodyOnlyEncryption();
+    auto source = EncryptedProvider::createSource(0);
+    source.setCipher(Aes256CbcPkcs7);
+    source.setIv(QByteArray(16, 'i'));
+    const auto file = FileToSend { .uploaded = uploadedFile({}, { source }) };
+
+    // only the text is sent to recipients of such an encryption
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Holidays"_s), { file }, { .mode = SendMode::UploadFirst }, encryptedParams());
+    auto task = sending.result();
+    QTRY_COMPARE(bodies, QStringList { u"Holidays"_s });
+    acknowledge(*client, 1);
+    QTRY_VERIFY(task.isFinished());
+    expectFutureVariant<FilesSent>(task);
+    QCOMPARE(bodies, QStringList { u"Holidays"_s });
+
+    // without a text, there is nothing to send
+    bodies.clear();
+    auto sending2 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { file }, { .mode = SendMode::UploadFirst }, encryptedParams());
+    auto task2 = sending2.result();
+    QTRY_VERIFY(task2.isFinished());
+    const auto error = expectFutureVariant<TransferError>(task2);
+    QCOMPARE(error.type, TransferError::Type::EncryptionError);
+    QCOMPARE(error.stage, TransferError::Stage::Message);
+    QVERIFY(bodies.isEmpty());
+}
+
+void tst_QXmppFileSharingManager::bodyOnlyThumbnail()
+{
+    addBodyOnlyEncryption();
+
+    auto createFile = [](const QString &mimeType, qsizetype size) {
+        auto file = uploadedFile({}, { EncryptedProvider::createSource(0) });
+        auto data = QXmppBitsOfBinaryData::fromByteArray(QByteArray(size, 'a'));
+        data.setContentType(QMimeDatabase().mimeTypeForName(mimeType));
+        QXmppThumbnail thumbnail;
+        thumbnail.setUri(data.cid().toCidUrl());
+        auto metadata = file.fileShare.metadata();
+        metadata.setThumbnails({ thumbnail });
+        file.fileShare.setMetadata(metadata);
+        file.dataBlobs.append(data);
+        return file;
+    };
+    const QString body = aesGcmUrl(0) + u"\ndata:image/jpeg;base64,YWFh"_s;
+
+    // disabled by default, many clients can not parse such bodies
+    QVERIFY(!manager->omemoMediaSharingThumbnailsEnabled());
+    auto sending0 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { .uploaded = createFile(u"image/jpeg"_s, 3) } }, { .mode = SendMode::UploadFirst }, encryptedParams());
+    QCOMPARE(bodies, QStringList { aesGcmUrl(0) });
+    bodies.clear();
+
+    manager->setOmemoMediaSharingThumbnailsEnabled(true);
+    QVERIFY(manager->omemoMediaSharingThumbnailsEnabled());
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { .uploaded = createFile(u"image/jpeg"_s, 3) } }, { .mode = SendMode::UploadFirst }, encryptedParams());
+    QCOMPARE(bodies, QStringList { body });
+    // also readable
+    QVERIFY(Private::OmemoMediaSharing::parseBody(body));
+
+    // attached
+    bodies.clear();
+    auto sending2 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Holidays"_s), { FileToSend { .uploaded = createFile(u"image/jpeg"_s, 3) } }, { .mode = SendMode::UploadFirst }, encryptedParams());
+    acknowledge(*client, 3);
+    QCOMPARE(bodies, (QStringList { u"Holidays"_s, body }));
+
+    // other formats and large thumbnails
+    for (const auto &file : { createFile(u"image/png"_s, 3), createFile(u"image/jpeg"_s, 10'000) }) {
+        bodies.clear();
+        auto sending3 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { .uploaded = file } }, { .mode = SendMode::UploadFirst }, encryptedParams());
+        QCOMPARE(bodies, QStringList { aesGcmUrl(0) });
+    }
+}
+
+void tst_QXmppFileSharingManager::bodyOnlyFallbacksDisabled()
+{
+    addBodyOnlyEncryption();
+    manager->setFallbacksEnabled(false);
+
+    // only the text is sent
+    auto sending = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s, u"Holidays"_s), { FileToSend { RESOURCE_FILE } }, { .mode = SendMode::UploadFirst }, encryptedParams());
+    auto task = sending.result();
+    QTRY_COMPARE(bodies, QStringList { u"Holidays"_s });
+    acknowledge(*client, 1);
+    expectFutureVariant<FilesSent>(task);
+    QCOMPARE(bodies.size(), 1);
+
+    // nothing to send
+    auto sending2 = manager->sendFiles(QXmppMessage({}, u"alice@example.org"_s), { FileToSend { RESOURCE_FILE } }, { .mode = SendMode::UploadFirst }, encryptedParams());
+    auto task2 = sending2.result();
+    QTRY_VERIFY(task2.isFinished());
+    expectFutureVariant<QXmpp::FileSharing::TransferError>(task2);
+
+    // not sent via sendFiles()
+    QXmppMessage message({}, u"alice@example.org"_s, u"Text"_s);
+    message.setSharedFiles({ uploadedFile({}, { EncryptedProvider::createSource(0) }).fileShare });
+    client->sendMessage(std::move(message), encryptedParams());
+    QCOMPARE(bodies, (QStringList { u"Holidays"_s, u"Text"_s }));
+}
+
 void tst_QXmppFileSharingManager::receiveOutOfBandData()
 {
     QObject owner;
@@ -7144,9 +7768,9 @@ void tst_QXmppFileSharingManager::acceptedSources()
 
 // one runTests() call, so a test function given on the command line is looked up in all classes
 #ifdef WITH_ENCRYPTION
-QXMPP_TEST_MAIN(HttpUpload::tst_QXmppHttpUploadManager, Transfer::tst_QXmppTransferManager, FileHashing::tst_FileHashing, HttpUploadIq::tst_QXmppHttpUploadIq, StreamInitiationIq::tst_QXmppStreamInitiationIq, HttpFileSharingProvider::tst_QXmppHttpFileSharingProvider, FileSharingManager::tst_QXmppFileSharingManager, FileEncryption::tst_QXmppFileEncryption)
+QXMPP_TEST_MAIN(HttpUpload::tst_QXmppHttpUploadManager, Transfer::tst_QXmppTransferManager, FileHashing::tst_FileHashing, HttpUploadIq::tst_QXmppHttpUploadIq, StreamInitiationIq::tst_QXmppStreamInitiationIq, HttpFileSharingProvider::tst_QXmppHttpFileSharingProvider, FileSharingManager::tst_QXmppFileSharingManager, OmemoMediaSharing::tst_OmemoMediaSharing, FileEncryption::tst_QXmppFileEncryption)
 #else
-QXMPP_TEST_MAIN(HttpUpload::tst_QXmppHttpUploadManager, Transfer::tst_QXmppTransferManager, FileHashing::tst_FileHashing, HttpUploadIq::tst_QXmppHttpUploadIq, StreamInitiationIq::tst_QXmppStreamInitiationIq, HttpFileSharingProvider::tst_QXmppHttpFileSharingProvider, FileSharingManager::tst_QXmppFileSharingManager)
+QXMPP_TEST_MAIN(HttpUpload::tst_QXmppHttpUploadManager, Transfer::tst_QXmppTransferManager, FileHashing::tst_FileHashing, HttpUploadIq::tst_QXmppHttpUploadIq, StreamInitiationIq::tst_QXmppStreamInitiationIq, HttpFileSharingProvider::tst_QXmppHttpFileSharingProvider, FileSharingManager::tst_QXmppFileSharingManager, OmemoMediaSharing::tst_OmemoMediaSharing)
 #endif
 
 #include "FileSharing.moc"

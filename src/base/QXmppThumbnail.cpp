@@ -134,11 +134,25 @@ void QXmppThumbnail::setHeight(std::optional<uint32_t> newHeight)
     d->height = newHeight;
 }
 
+// The data of a data URI with base64 encoded data (RFC 2397).
+static std::optional<QByteArray> dataUriData(QStringView uri)
+{
+    const auto separator = uri.indexOf(u',');
+    if (!uri.startsWith(u"data:") || separator < 0 || !uri.left(separator).endsWith(u";base64")) {
+        return {};
+    }
+    auto decoded = QByteArray::fromBase64Encoding(uri.mid(separator + 1).toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+    if (!decoded) {
+        return {};
+    }
+    return std::move(decoded.decoded);
+}
+
 /*!
-    Returns the data of the thumbnail if it is contained in \a dataBlobs, e.g. those of a received
-    message (QXmppMessage::bitsOfBinaryData()) or of an upload
-    (QXmpp::FileSharing::Uploaded::dataBlobs). Only data referenced via a \c cid: URI
-    (\xep{0231}{Bits of Binary}) is found.
+    Returns the data of the thumbnail if its URI is a data URI with base64 encoded data (RFC 2397),
+    e.g. of \xep{0454}{OMEMO Media Sharing}, or if it is contained in \a dataBlobs, e.g. those of a
+    received message (QXmppMessage::bitsOfBinaryData()) or of an upload
+    (QXmpp::FileSharing::Uploaded::dataBlobs). Other URIs are not loaded.
 
     Data that does not match the hash in its content ID is skipped.
 
@@ -146,6 +160,9 @@ void QXmppThumbnail::setHeight(std::optional<uint32_t> newHeight)
 */
 std::optional<QByteArray> QXmppThumbnail::data(const QXmppBitsOfBinaryDataList &dataBlobs) const
 {
+    if (auto data = dataUriData(d->uri)) {
+        return data;
+    }
     const auto cid = QXmppBitsOfBinaryContentId::fromCidUrl(d->uri);
     if (!cid.isValid()) {
         return {};

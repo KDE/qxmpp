@@ -529,6 +529,8 @@ public:
     void setFallbacksEnabled(bool enabled);
     QXmpp::FileSharing::UploadFilename uploadFilename() const;
     void setUploadFilename(QXmpp::FileSharing::UploadFilename uploadFilename);
+    bool omemoMediaSharingThumbnailsEnabled() const;
+    void setOmemoMediaSharingThumbnailsEnabled(bool enabled);
 
     /*!
         \brief Registers a \a provider for uploading and downloading files.

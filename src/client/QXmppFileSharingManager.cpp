@@ -17,6 +17,7 @@
 #include "QXmppFileEncryption.h"
 #include "QXmppFileMetadata.h"
 #include "QXmppFileShare.h"
+#include "QXmppFileShare_p.h"
 #include "QXmppFileSharingManager_p.h"
 #include "QXmppHashing_p.h"
 #include "QXmppHttpFileSharingProvider.h"
@@ -27,6 +28,7 @@
 #include "QXmppJid_p.h"
 #include "QXmppLocalNetwork_p.h"
 #include "QXmppMessageContext.h"
+#include "QXmppMessages.h"
 #include "QXmppOutOfBandUrl.h"
 #include "QXmppOutgoingMessages_p.h"
 #include "QXmppSendResult.h"
@@ -45,6 +47,7 @@
 #include <deque>
 #include <functional>
 #include <limits>
+#include <map>
 #include <ranges>
 #include <unordered_map>
 #include <utility>
@@ -678,7 +681,8 @@ QList<MetadataThumbnail> MetadataRequest::thumbnails() const { return m_thumbnai
 
     The thumbnail is sent in the message with the file and should be small, see
     QXmpp::FileSharing::GenerateMetadata. Only JPEG thumbnails of up to 8 KiB are sent via
-    \xep{0454}{OMEMO Media Sharing}.
+    \xep{0454}{OMEMO Media Sharing}, and only if enabled via
+    QXmppFileSharingManager::setOmemoMediaSharingThumbnailsEnabled().
 */
 void MetadataRequest::addThumbnail(const QByteArray &data, const QMimeType &mediaType, QSize dimensions)
 {
@@ -2507,9 +2511,10 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
     SendingFile::uploaded() is set.
 
     With SendMode::UploadFirst, the message contains the sources of all files, but an additional
-    message with the URL of a file for clients without stateless file sharing failed. Such files
-    have the state SendingFile::State::Sent, since clients supporting stateless file sharing got
-    them, and SendingFile::error() tells why the additional message failed.
+    message failed: one with the URL of a file for clients without stateless file sharing, or one
+    with the file for recipients of an encryption protecting only the body. Such files have the
+    state SendingFile::State::Sent, since clients supporting stateless file sharing got them, and
+    SendingFile::error() tells why the additional message failed.
 
     The files whose SendingFile::state() is not SendingFile::State::Sent or that have an error are
     affected, see SendingFile::error().
@@ -2893,8 +2898,8 @@ static FileSharing::ReceivedFiles receivedFileShares(const QXmppMessage &message
 
 /*!
     \variable QXmpp::FileSharing::ReceivedFiles::bodyIsUrl
-    \brief Whether the body only contains the URL of a file sent via \xep{0066}{Out of Band Data},
-    so it is no text to be shown.
+    \brief Whether the body only contains the URL of a file sent via \xep{0066}{Out of Band Data}
+    or \xep{0454}{OMEMO Media Sharing}, so it is no text to be shown.
 
     A fallback body of \xep{0447}{Stateless file sharing} is removed from text instead.
 */
@@ -2933,6 +2938,10 @@ static FileSharing::ReceivedFiles receivedFileShares(const QXmppMessage &message
     only an \xep{0066}{Out of Band Data} URL that is also the whole body is used, as the elements
     in the clear are not authenticated.
 
+    For an encryption of only the body (e.g. OMEMO 0), a body consisting only of an \c aesgcm://
+    URL and optionally a thumbnail (\xep{0454}{OMEMO Media Sharing}) is returned as encrypted file
+    with the thumbnail as data URI, see QXmppFileShare::thumbnailData().
+
     The message itself is not changed. It must not be called for messages that are encrypted but
     could not be decrypted (e.g. QXmpp::Messages::DecryptionState::Failed): their elements may have
     been added by anyone on the path, e.g. the server.
@@ -2966,7 +2975,12 @@ static FileSharing::ReceivedFiles receivedFileShares(const QXmppMessage &message
 {
     // Elements in the clear next to a body-only encryption are not authenticated, only a URL in
     // the body is.
-    if (!bodyOnlyEncrypted) {
+    if (bodyOnlyEncrypted) {
+        // XEP-0454: OMEMO Media Sharing
+        if (auto fileShare = OmemoMediaSharing::parseBody(message.body())) {
+            return { { *fileShare }, true };
+        }
+    } else {
         if (auto files = message.sharedFiles(); !files.isEmpty()) {
             return { std::move(files) };
         }
@@ -3117,7 +3131,23 @@ public:
     QXmppFileSharingManager *q;
     bool fallbacksEnabled = true;
     FileSharing::UploadFilename uploadFilename = FileSharing::UploadFilename::RandomWithExtension;
+    // XEP-0454 thumbnails break the parsing of aesgcm:// URLs of many clients
+    bool omemoMediaSharingThumbnailsEnabled = false;
     std::vector<std::weak_ptr<SendingEvents>> sendings;
+
+    // How a message is sent to recipients of an encryption protecting only the body.
+    struct BodyOnlyInfo {
+        // the files are sent in additional messages or not at all, so the text can be kept
+        bool keepText = false;
+        // thumbnail of the attached file
+        std::optional<QString> thumbnail;
+    };
+    // By the ID of the message being sent. The IDs may be set by the application, so several
+    // messages with the same ID may be sent at the same time.
+    using BodyOnlyInfos = std::multimap<QString, BodyOnlyInfo>;
+    BodyOnlyInfos bodyOnlyInfos;
+
+    void prepareBodyOnly(Messages::BodyOnlyMessage &bodyOnly);
     // deprecated, replaced by the GenerateMetadata hook
     MetadataGenerator metadataGenerator;
     std::chrono::milliseconds metadataTimeout = MetadataTimeout;
@@ -3427,7 +3457,8 @@ public:
     \ingroup qxmpp-managers
 
     Uploads files and sends them in messages, and downloads received files
-    (\xep{0447}{Stateless file sharing}, \xep{0448}{Encryption for stateless file sharing}).
+    (\xep{0447}{Stateless file sharing}, \xep{0448}{Encryption for stateless file sharing},
+    \xep{0454}{OMEMO Media Sharing}).
 
     \section1 Setup
 
@@ -3477,8 +3508,8 @@ public:
     For clients without stateless file sharing, the message contains the URL of a single file as
     body. If it contains several files or a text, each file is sent in an additional message with
     its sources attached to the message (QXmppMessage::setFileSourcesAttachments()) and the URL as
-    body. Encrypted files have no URL that such clients could use. setFallbacksEnabled() disables
-    the fallbacks.
+    body. Encrypted files have no URL that such clients could use, but see
+    \l {Encryptions protecting only the body}. setFallbacksEnabled() disables the fallbacks.
 
     With QXmpp::FileSharing::SendMode::AttachSources, the message is sent before the files have
     been uploaded, as soon as their metadata has been generated. The sources of the files are
@@ -3543,11 +3574,12 @@ public:
     MD5 are not verified, since different files with the same such hash can be created. Files with
     only such hashes are handled like files without a hash.
 
-    The authentication tag of files encrypted with QXmpp::Aes256GcmNoPad is verified as well. Files
-    encrypted with QXmpp::Aes256CbcPkcs7 are only downloaded if they have a hash using one of these
-    algorithms, since that encryption does not authenticate the data. Without such a hash, sources
-    using HTTP without TLS are ignored. QXmpp::FileSharing::Downloaded::integrity tells what has
-    been verified, see QXmpp::FileSharing::Integrity.
+    The authentication tag of files encrypted with AES-GCM (QXmpp::Aes128GcmNoPad and
+    QXmpp::Aes256GcmNoPad) is verified as well. Files encrypted with QXmpp::Aes256CbcPkcs7 are only
+    downloaded if they have a hash using one of these algorithms, since that encryption does not
+    authenticate the data. Without such a hash, sources using HTTP without TLS are ignored.
+    QXmpp::FileSharing::Downloaded::integrity tells what has been verified, see
+    QXmpp::FileSharing::Integrity.
 
     \section1 Errors
 
@@ -3604,10 +3636,146 @@ public:
     QXmpp::FileSharing::safeFilename() and the functions of the values, e.g.
     QXmpp::FileSharing::StoredFile, can be used in any thread.
 
+    \section1 Encryptions protecting only the body
+
+    Recipients of an encryption protecting only the body of messages (e.g. OMEMO 0) do not receive
+    the elements of shared files (\xep{0447}{Stateless file sharing}). For them, the manager
+    replaces the body by the \c aesgcm:// URL of a file (\xep{0454}{OMEMO Media Sharing}) via
+    QXmpp::Messages::PrepareBodyOnly and removes all shared files, their thumbnails and all attached
+    sources, which would be sent in the clear (e.g. keys, names and hashes). This requires an
+    encrypted source with QXmpp::Aes256GcmNoPad and an HTTPS URL, see
+    QXmppEncryptedFileSharingProvider::setCipher(). Other files are not sent to those recipients,
+    so a message containing only such files and no text fails with an encryption error. The URL
+    contains a random name with the extension of the file by default, see setUploadFilename(). If
+    the fallbacks are disabled via setFallbacksEnabled(), the body is not replaced.
+
+    Such a body can only contain one file and optionally its thumbnail (only JPEG up to 8 KiB, see
+    setOmemoMediaSharingThumbnailsEnabled()), but no text. sendFiles() therefore sends additional
+    messages with the files to those recipients and keeps a text. With
+    QXmpp::FileSharing::SendMode::AttachSources, a message without a text is not sent to them. If it
+    can not be sent to any recipient therefore, it is sent after the files have been uploaded.
+
+    For messages with files not sent via sendFiles(), a text is not sent to those recipients if one
+    of the files can be sent as \c aesgcm:// URL. If the message contains several files, the one
+    whose URL is the body is used, otherwise the first one.
+
+    For received messages encrypted that way, QXmpp::FileSharing::receivedFiles() returns the file
+    of a body consisting only of an \c aesgcm:// URL (and optionally a thumbnail). Applications
+    must not make other \c aesgcm:// URLs in the text clickable, since they contain the key.
+
     \include hook-usage.qdocinc QXmppFileSharingManager
 
     \since QXmpp 1.5
 */
+
+// The largest thumbnail sent in a body. XEP-0454 recommends about 5 KiB.
+constexpr qsizetype MaxBodyThumbnailSize = 8 * 1024;
+
+static bool hasAesGcmUrl(const QXmppFileShare &fileShare)
+{
+    const auto sources = fileShare.encryptedSources();
+    return std::ranges::any_of(sources, [](const auto &source) { return OmemoMediaSharing::aesGcmUrl(source).has_value(); });
+}
+
+// XEP-0454: the data URI of a thumbnail, only JPEG is allowed
+static std::optional<QString> thumbnailDataUri(const QXmppFileShare &fileShare, const QXmppBitsOfBinaryDataList &dataBlobs)
+{
+    const auto thumbnails = fileShare.metadata().thumbnails();
+    for (const auto &thumbnail : thumbnails) {
+        const auto data = dataBlobs.find(QXmppBitsOfBinaryContentId::fromCidUrl(thumbnail.uri()));
+        if (data && data->contentType().name() == u"image/jpeg" && data->data().size() <= MaxBodyThumbnailSize) {
+            return u"data:image/jpeg;base64,"_s + QString::fromLatin1(data->data().toBase64());
+        }
+    }
+    return {};
+}
+
+// XEP-0454: the aesgcm:// URL and the thumbnail replacing the body
+static std::optional<QString> aesGcmBody(const QXmppMessage &message, bool withThumbnail, const std::optional<QString> &attachmentThumbnail)
+{
+    struct Source {
+        QXmppEncryptedFileSource source;
+        std::optional<QString> thumbnail;
+    };
+    QList<Source> sources;
+    const auto files = message.sharedFiles();
+    const auto dataBlobs = message.bitsOfBinaryData();
+    for (const auto &file : files) {
+        const auto thumbnail = withThumbnail ? thumbnailDataUri(file, dataBlobs) : std::nullopt;
+        for (const auto &source : file.encryptedSources()) {
+            sources.append({ source, thumbnail });
+        }
+    }
+    const auto attachments = message.fileSourcesAttachments();
+    for (const auto &attachment : attachments) {
+        for (const auto &source : attachment.encryptedSources()) {
+            sources.append({ source, withThumbnail ? attachmentThumbnail : std::nullopt });
+        }
+    }
+
+    const auto body = message.body().trimmed();
+    std::optional<QString> firstBody;
+    for (const auto &[source, thumbnail] : std::as_const(sources)) {
+        const auto url = OmemoMediaSharing::aesGcmUrl(source);
+        if (!url) {
+            continue;
+        }
+        const auto aesGcmBody = thumbnail ? *url + u'\n' + *thumbnail : *url;
+        const auto httpSources = source.httpSources();
+        if (body == *url || std::ranges::any_of(httpSources, [&](const auto &httpSource) { return QUrl(body) == httpSource.url(); })) {
+            return aesGcmBody;
+        }
+        if (!firstBody) {
+            firstBody = aesGcmBody;
+        }
+    }
+    return firstBody;
+}
+
+void QXmppFileSharingManagerPrivate::prepareBodyOnly(Messages::BodyOnlyMessage &bodyOnly)
+{
+    auto &message = bodyOnly.message();
+    BodyOnlyInfo info { .keepText = !fallbacksEnabled };
+    // With several messages of the same ID, a text is rather kept than replaced.
+    if (auto [itr, end] = bodyOnlyInfos.equal_range(message.id()); itr != end) {
+        info = itr->second;
+        for (; itr != end; ++itr) {
+            info.keepText = info.keepText || itr->second.keepText;
+            if (!info.thumbnail) {
+                info.thumbnail = itr->second.thumbnail;
+            }
+        }
+    }
+
+    if (auto body = info.keepText ? std::nullopt : aesGcmBody(message, omemoMediaSharingThumbnailsEnabled, info.thumbnail)) {
+        message.setBody(*body);
+        // the markers of the body refer to the previous one
+        auto markers = message.fallbackMarkers();
+        for (auto &marker : markers) {
+            auto references = marker.references();
+            references.removeIf([](const QXmppFallback::Reference &reference) {
+                return reference.element == QXmppFallback::Body;
+            });
+            marker.setReferences(references);
+        }
+        markers.removeIf([](const QXmppFallback &marker) { return marker.references().isEmpty(); });
+        message.setFallbackMarkers(markers);
+    }
+
+    // Must not be sent in the clear, even if an application allows the namespaces: keys, but also
+    // the metadata of files without sources (e.g. names and hashes) and their thumbnails.
+    const auto files = message.sharedFiles();
+    auto dataBlobs = message.bitsOfBinaryData();
+    for (const auto &file : files) {
+        for (const auto &thumbnail : file.metadata().thumbnails()) {
+            const auto cid = QXmppBitsOfBinaryContentId::fromCidUrl(thumbnail.uri());
+            dataBlobs.removeIf([&](const QXmppBitsOfBinaryData &data) { return cid.isValid() && data.cid() == cid; });
+        }
+    }
+    message.setBitsOfBinaryData(dataBlobs);
+    message.setSharedFiles({});
+    message.setFileSourcesAttachments({});
+}
 
 QXmppFileSharingManager::QXmppFileSharingManager()
     : d(std::make_unique<QXmppFileSharingManagerPrivate>(this))
@@ -3615,6 +3783,9 @@ QXmppFileSharingManager::QXmppFileSharingManager()
     d->uploadQueue = std::make_shared<JobQueue>(this, 3);
     d->metadataQueue = std::make_shared<JobQueue>(this, 2);
     d->downloadQueue = std::make_shared<JobQueue>(this, 3);
+
+    // before handlers of applications, so they can adapt the result
+    hooks().add<Messages::PrepareBodyOnly>([this](Messages::BodyOnlyMessage &message) { d->prepareBodyOnly(message); }, HookSequence::Early);
 
     // XEP-0300: Use of Cryptographic Hash Functions in XMPP, 5. Determining Support
     // The features of BLAKE2b use the names of the 'algo' attribute (blake2b-256), not the
@@ -3664,7 +3835,8 @@ bool QXmppFileSharingManager::fallbacksEnabled() const
     Sets whether fallbacks are sent for clients without stateless file sharing to \a enabled, by
     default \c true.
 
-    If disabled, clients without stateless file sharing do not receive any files. Additional
+    If disabled, clients without stateless file sharing and recipients of an encryption protecting
+    only the body (e.g. OMEMO 0) do not receive any files. Additional
     messages are only sent by sendFiles() for attaching the sources of files uploaded after sending
     the message.
 
@@ -3704,6 +3876,35 @@ FileSharing::UploadFilename QXmppFileSharingManager::uploadFilename() const
 void QXmppFileSharingManager::setUploadFilename(FileSharing::UploadFilename uploadFilename)
 {
     d->uploadFilename = uploadFilename;
+}
+
+/*!
+    Returns whether thumbnails are added to the \c aesgcm:// URLs of files sent to recipients of
+    an encryption protecting only the body (e.g. OMEMO 0) via \xep{0454}{OMEMO Media Sharing}.
+
+    \since QXmpp 1.18
+*/
+bool QXmppFileSharingManager::omemoMediaSharingThumbnailsEnabled() const
+{
+    return d->omemoMediaSharingThumbnailsEnabled;
+}
+
+/*!
+    Sets whether thumbnails are added to the \c aesgcm:// URLs of files sent to recipients of an
+    encryption protecting only the body (e.g. OMEMO 0) to \a enabled, by default \c false.
+
+    Those recipients do not receive the elements of shared files (\xep{0447}{Stateless file
+    sharing}), only a body with the URL of a file (\xep{0454}{OMEMO Media Sharing}), see
+    \l {Encryptions protecting only the body}. The XEP allows a JPEG thumbnail as data URI in the
+    line after the URL. However, several widespread clients do not parse such a body and show it as
+    text including the key, or can not download the file. Only small JPEG thumbnails (up to 8 KiB)
+    are sent.
+
+    \since QXmpp 1.18
+*/
+void QXmppFileSharingManager::setOmemoMediaSharingThumbnailsEnabled(bool enabled)
+{
+    d->omemoMediaSharingThumbnailsEnabled = enabled;
 }
 
 /*!
@@ -5066,65 +5267,124 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
         }
     }
 
-    if (std::ranges::all_of(files, [](const SendingFile &file) { return isUploaded(file) || file.d->cancelled; })) {
-        sending->state = State::Sending;
-    }
-
     const auto fileCount = size_t(files.size());
     // files whose sources do not need to be attached anymore
     std::vector<bool> handled(fileCount, false);
     std::vector<std::optional<QXmppTask<Result<Messages::Sent>>>> attachmentTasks(fileCount);
+    // entries of bodyOnlyInfos for the messages attaching the sources
+    std::vector<std::optional<QXmppFileSharingManagerPrivate::BodyOnlyInfos::iterator>> attachmentInfos(fileCount);
 
     // files whose sources are contained in the message, so attaching them is only a fallback
     std::vector<bool> inMessage(fileCount, false);
 
     // files cancelled before the message has been sent, which it does not contain
     std::vector<bool> removed(fileCount, false);
+    auto isUploadedOrCancelled = [](const SendingFile &file) { return isUploaded(file) || file.d->cancelled; };
+
+    if (attachToSentMessage && std::ranges::all_of(files, isUploadedOrCancelled)) {
+        sending->state = State::Sending;
+    }
 
     // set if the message may not have been delivered, reported once all files have been uploaded
     std::optional<FileSharing::TransferError> unconfirmedError;
 
-    if (!attachToSentMessage) {
+    while (!attachToSentMessage) {
+        const bool allUploaded = std::ranges::all_of(files, isUploadedOrCancelled);
+        if (allUploaded) {
+            sending->state = State::Sending;
+        }
+
         setReflectionIds(message);
+        handled.assign(fileCount, false);
         for (size_t i = 0; i < fileCount; i++) {
             inMessage[i] = isUploaded(files.at(i));
             removed[i] = files.at(i).d->cancelled;
             files.at(i).d->sourcesSending = inMessage[i];
         }
         sending->messageStarted = true;
-        sending->preparedMessage = createFileMessage(message, files, fallbacksEnabled, handled);
-        q->client()->sendMessage(QXmppMessage(*sending->preparedMessage), params).then(q, onMessageResult);
+        auto fileMessage = createFileMessage(message, files, fallbacksEnabled, handled);
+
+        // files only to be attached for recipients of an encryption protecting only the body
+        const bool hasText = !message.body().isEmpty();
+        std::vector<bool> attachedForBodyOnly(fileCount, false);
+        // the body is used by the text or the URL of a file
+        bool bodyUsed = hasText;
+        for (size_t i = 0; i < fileCount && fallbacksEnabled && encrypted; i++) {
+            const auto &uploaded = files.at(i).d->uploaded.value();
+            if (uploaded && !removed[i] && hasAesGcmUrl(uploaded->fileShare)) {
+                // without a text, the first file is the body
+                attachedForBodyOnly[i] = bodyUsed;
+                bodyUsed = true;
+            }
+        }
+
+        const auto bodyOnlyInfo = bodyOnlyInfos.insert({ message.id(), { .keepText = hasText || !fallbacksEnabled } });
+        events->messageResult.reset();
+        sending->preparedMessage = fileMessage;
+        q->client()->sendMessage(std::move(fileMessage), params).then(q, onMessageResult);
         while (!events->messageResult) {
             co_await wait().withContext(q);
         }
+        bodyOnlyInfos.erase(bodyOnlyInfo);
+
         if (auto *error = std::get_if<QXmppError>(&*events->messageResult)) {
-            if (error->value<SendError>() != SendError::ConfirmationTimeout) {
+            const auto sendError = error->value<SendError>();
+            if (sendError == SendError::ConfirmationTimeout) {
+                // The message may have been delivered, so the missing sources are still needed.
+                unconfirmedError = toMessageTransferError(QXmppError(*error));
+                sending->unconfirmed = true;
+                for (size_t i = 0; i < fileCount; i++) {
+                    handled[i] = handled[i] || inMessage[i];
+                }
+                sending->finishMessage(std::nullopt);
+                break;
+            }
+            // With an encryption protecting only the body, a message without a text can not be sent
+            // until it contains the URL of a file.
+            const bool needsUrl = fallbacksEnabled && encrypted && !bodyUsed && !allUploaded &&
+                (sendError == SendError::EncryptionError || sendError == SendError::NoEncryptionRecipients);
+            if (!needsUrl) {
                 fail(toMessageTransferError(QXmppError(*error)));
                 co_return;
             }
-            // The message may have been delivered, so the missing sources are still needed.
-            unconfirmedError = toMessageTransferError(QXmppError(*error));
-            sending->unconfirmed = true;
-            for (size_t i = 0; i < fileCount; i++) {
-                handled[i] = handled[i] || inMessage[i];
+            while (!std::ranges::all_of(files, isFinished) && std::ranges::none_of(files, isFailed)) {
+                co_await wait().withContext(q);
             }
-            sending->finishMessage(std::nullopt);
-        } else {
-            // Messages are attached to groupchat messages via the stanza ID assigned by the group
-            // chat (XEP-0367), reported by e.g. QXmpp::MucManager or QXmppMixManager once it is
-            // reflected.
-            if (const auto &archiveId = std::get<Messages::Sent>(*events->messageResult).archiveId();
-                archiveId && message.type() == QXmppMessage::GroupChat) {
-                message.setStanzaIds({ *archiveId });
+            // A cancelled upload may have failed while it was being aborted.
+            if (sending->cancelled) {
+                fail(Cancelled());
+                co_return;
             }
+            if (auto failed = std::ranges::find_if(files, isFailed); failed != files.end()) {
+                fail(failure(*failed));
+                co_return;
+            }
+            // nothing has been sent
+            sending->messageStarted = false;
+            continue;
+        }
+        const auto &sent = std::get<Messages::Sent>(*events->messageResult);
+        if (sent.contentEncryption() == E2ee::ContentEncryption::BodyOnly) {
             for (size_t i = 0; i < fileCount; i++) {
-                if (handled[i]) {
-                    files.at(i).d->finish(SendingFile::State::Sent);
+                if (attachedForBodyOnly[i]) {
+                    handled[i] = false;
                 }
             }
-            // after the states of the files, so handlers of the result see them
-            sending->finishMessage(std::get<Messages::Sent>(*events->messageResult));
         }
+        // Messages are attached to groupchat messages via the stanza ID assigned by the group chat
+        // (XEP-0367), reported by e.g. QXmpp::MucManager or QXmppMixManager once it is reflected.
+        if (const auto &archiveId = sent.archiveId();
+            archiveId && message.type() == QXmppMessage::GroupChat) {
+            message.setStanzaIds({ *archiveId });
+        }
+        for (size_t i = 0; i < fileCount; i++) {
+            if (handled[i]) {
+                files.at(i).d->finish(SendingFile::State::Sent);
+            }
+        }
+        // after the states of the files, so handlers of the result see them
+        sending->finishMessage(sent);
+        break;
     }
 
     // sent after the message they are attached to, once the file has been uploaded
@@ -5151,7 +5411,11 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
                     continue;
                 }
                 file.d->sourcesSending = true;
-                attachmentTasks[i] = q->client()->sendMessage(createAttachment(message, uploaded->fileShare, fallbacksEnabled), params);
+                auto attachment = createAttachment(message, uploaded->fileShare, fallbacksEnabled);
+                if (encrypted) {
+                    attachmentInfos[i] = bodyOnlyInfos.insert({ attachment.id(), { .keepText = !fallbacksEnabled, .thumbnail = thumbnailDataUri(uploaded->fileShare, uploaded->dataBlobs) } });
+                }
+                attachmentTasks[i] = q->client()->sendMessage(std::move(attachment), params);
             }
             // otherwise the upload failed or has been cancelled, which is the state of the file
         }
@@ -5165,6 +5429,9 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
     for (size_t i = 0; i < fileCount; i++) {
         if (attachmentTasks[i]) {
             auto result = co_await attachmentTasks[i]->withContext(q);
+            if (attachmentInfos[i]) {
+                bodyOnlyInfos.erase(*attachmentInfos[i]);
+            }
             if (auto *error = std::get_if<QXmppError>(&result)) {
                 // Clients supporting stateless file sharing got the sources via the message with
                 // the files, only the fallback for others is missing.
