@@ -79,67 +79,7 @@ std::optional<QCryptographicHash::Algorithm> QXmpp::Private::toQCryptographicHas
 
 bool QXmpp::Private::isHashingAlgorithmSecure(HashAlgorithm algorithm)
 {
-    switch (algorithm) {
-    case HashAlgorithm::Unknown:
-    case HashAlgorithm::Md2:
-    case HashAlgorithm::Md5:
-    case HashAlgorithm::Shake128:
-    case HashAlgorithm::Shake256:
-    case HashAlgorithm::Sha1:
-        return false;
-    case HashAlgorithm::Sha224:
-    case HashAlgorithm::Sha256:
-    case HashAlgorithm::Sha384:
-    case HashAlgorithm::Sha512:
-    case HashAlgorithm::Sha3_256:
-    case HashAlgorithm::Sha3_512:
-    case HashAlgorithm::Blake2b_256:
-    case HashAlgorithm::Blake2b_512:
-        return true;
-    }
-    return false;
-}
-
-uint16_t QXmpp::Private::hashPriority(HashAlgorithm algorithm)
-{
-    switch (algorithm) {
-    case HashAlgorithm::Unknown:
-        return 0;
-    case HashAlgorithm::Md2:
-        return 1;
-    case HashAlgorithm::Md5:
-        return 2;
-    case HashAlgorithm::Shake128:
-        return 3;
-    case HashAlgorithm::Shake256:
-        return 4;
-    case HashAlgorithm::Sha1:
-        return 5;
-    case HashAlgorithm::Sha224:
-        return 6;
-    case HashAlgorithm::Sha256:
-        return 7;
-    case HashAlgorithm::Sha384:
-        return 8;
-    case HashAlgorithm::Sha512:
-        return 9;
-    // prefer BLAKE2 over SHA3 because BLAKE2 is faster
-    // prefer 512 bits over 256 bits
-    case HashAlgorithm::Sha3_256:
-        return 10;
-    case HashAlgorithm::Blake2b_256:
-        return 11;
-    case HashAlgorithm::Sha3_512:
-        return 12;
-    case HashAlgorithm::Blake2b_512:
-        return 13;
-    }
-    return 0;
-}
-
-auto makeReadyResult(HashVerificationResult::Result result, std::unique_ptr<QIODevice> data)
-{
-    return makeReadyFuture<HashVerificationResultPtr>(std::make_shared<HashVerificationResult>(result, std::move(data)));
+    return std::ranges::find(SecureHashAlgorithms, algorithm) != SecureHashAlgorithms.end();
 }
 
 namespace {
@@ -293,7 +233,7 @@ static HashingResult::Result hashDevice(QIODevice &device, const std::vector<Has
         if (size == 0) {
             // e.g. files of some file systems report a wrong size
             if (!device.atEnd()) {
-                return QXmppError { u"The input data is shorter than its size."_s, {} };
+                return QXmppError { u"The input data is shorter than its size."_s, QFileDevice::ReadError };
             }
             break;
         }
@@ -349,42 +289,5 @@ QFuture<HashingResultPtr> QXmpp::Private::calculateHashes(std::unique_ptr<QIODev
 {
     return hashInBackground<HashingResultPtr>(std::move(data), std::move(algorithms), [](HashingResult &&result) {
         return std::make_shared<HashingResult>(std::move(result));
-    });
-}
-
-QFuture<HashVerificationResultPtr> QXmpp::Private::verifyHashes(std::unique_ptr<QIODevice> data, std::vector<QXmppHash> hashes)
-{
-    // filter out invalid hashes and insecure
-    auto isInvalid = [](const auto &hash) {
-        return hash.hash().isEmpty() || !isHashingAlgorithmSecure(hash.algorithm());
-    };
-    hashes.erase(std::remove_if(hashes.begin(), hashes.end(), isInvalid), hashes.end());
-
-    if (hashes.empty()) {
-        return makeReadyResult(HashVerificationResult::NoStrongHashes(), std::move(data));
-    }
-
-    std::sort(hashes.begin(), hashes.end(), [](const auto &a, const auto &b) {
-        return hashPriority(a.algorithm()) < hashPriority(b.algorithm());
-    });
-
-    auto expected = hashes.back();
-
-    auto verifyResult = [](auto &result, auto &expected) -> HashVerificationResult::Result {
-        if (auto actualHashes = std::get_if<std::vector<QXmppHash>>(&result)) {
-            Q_ASSERT(!actualHashes->empty());
-            if (actualHashes->front().hash() == expected.hash()) {
-                return HashVerificationResult::Verified();
-            }
-            return HashVerificationResult::NotMatching();
-        } else if (std::holds_alternative<Cancelled>(result)) {
-            return Cancelled();
-        }
-        return std::get<QXmppError>(std::move(result));
-    };
-
-    return hashInBackground<HashVerificationResultPtr>(std::move(data), { expected.algorithm() }, [expected, verifyResult](HashingResult &&hashingResult) {
-        auto &[result, data] = hashingResult;
-        return std::make_shared<HashVerificationResult>(verifyResult(result, expected), std::move(data));
     });
 }

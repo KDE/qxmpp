@@ -16,8 +16,6 @@
 
 class QIODevice;
 class QXmppFileMetadata;
-class QXmppUpload;
-class QXmppDownload;
 
 // The interface of a provider for the QXmppFileSharingManager.
 // Documented as \class QXmppFileSharingProvider in QXmppFileSharingManager.cpp.
@@ -28,7 +26,7 @@ public:
         \typealias QXmppFileSharingProvider::DownloadResult
 
         Contains QXmpp::Success (successfully finished), QXmpp::Cancelled (manually cancelled) or
-        QXmppError (an error occured while downloading).
+        QXmppError (an error occurred while downloading).
     */
     using DownloadResult = std::variant<QXmpp::Success, QXmpp::Cancelled, QXmppError>;
 
@@ -36,7 +34,7 @@ public:
         \typealias QXmppFileSharingProvider::UploadResult
 
         Contains std::any (created file source), QXmpp::Cancelled (manually cancelled) or
-        QXmppError (an error occured while uploading).
+        QXmppError (an error occurred while uploading).
     */
     using UploadResult = std::variant<std::any /* source */, QXmpp::Cancelled, QXmppError>;
 

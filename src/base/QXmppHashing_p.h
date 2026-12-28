@@ -11,6 +11,7 @@
 
 #include "Enums.h"
 
+#include <array>
 #include <memory>
 #include <variant>
 #include <vector>
@@ -83,34 +84,29 @@ struct HashingResult {
     std::unique_ptr<QIODevice> data;
 };
 
-struct HashVerificationResult {
-    struct NoStrongHashes { };
-    struct NotMatching { };
-    struct Verified { };
-    using Result = std::variant<NoStrongHashes, NotMatching, Verified, Cancelled, QXmppError>;
-
-    HashVerificationResult(Result result, std::unique_ptr<QIODevice> data)
-        : result(std::move(result)), data(std::move(data))
-    {
-    }
-
-    Result result;
-    std::unique_ptr<QIODevice> data;
-};
-
 using HashingResultPtr = std::shared_ptr<HashingResult>;
-using HashVerificationResultPtr = std::shared_ptr<HashVerificationResult>;
+
+// The algorithms that files are verified with, others have known collisions or are not supported.
+// Ordered by the preference for verifying a file: SHA-2 is calculated via OpenSSL if available.
+inline constexpr std::array SecureHashAlgorithms = {
+    HashAlgorithm::Sha256,
+    HashAlgorithm::Sha224,
+    HashAlgorithm::Blake2b_256,
+    HashAlgorithm::Blake2b_512,
+    HashAlgorithm::Sha512,
+    HashAlgorithm::Sha384,
+    HashAlgorithm::Sha3_256,
+    HashAlgorithm::Sha3_512,
+};
 
 std::optional<QCryptographicHash::Algorithm> toQCryptographicHashAlgorithm(HashAlgorithm algorithm);
 bool isHashingAlgorithmSecure(HashAlgorithm algorithm);
-uint16_t hashPriority(HashAlgorithm algorithm);
 
 // The device is read in another thread without an event loop, so it must deliver its data without
 // one, like QFile or QBuffer (not QNetworkReply, QTcpSocket or QProcess). Afterwards, it has no
 // thread affinity. A QFile that is not open yet is opened in that thread.
 // QXMPP_EXPORT for unit tests
 QXMPP_EXPORT QFuture<HashingResultPtr> calculateHashes(std::unique_ptr<QIODevice> data, std::vector<HashAlgorithm> hashes);
-QFuture<HashVerificationResultPtr> verifyHashes(std::unique_ptr<QIODevice> data, std::vector<QXmppHash> hashes);
 
 }  // namespace QXmpp::Private
 

@@ -12,20 +12,21 @@
 
 using namespace QXmpp::Private::Crypto;
 
-constexpr std::size_t AES128_BLOCK_SIZE = 128 / 8;
-constexpr std::size_t AES256_BLOCK_SIZE = 256 / 8;
+constexpr std::size_t AES_BLOCK_SIZE = 128 / 8;
+constexpr std::size_t AES128_KEY_SIZE = 128 / 8;
+constexpr std::size_t AES256_KEY_SIZE = 256 / 8;
 constexpr int GCM_IV_SIZE = 12;
 
 namespace QXmpp::Private::Encryption {
 
-static std::size_t blockSize(QXmpp::Cipher cipher)
+static std::size_t keySize(QXmpp::Cipher cipher)
 {
     switch (cipher) {
     case Aes128GcmNoPad:
-        return AES128_BLOCK_SIZE;
+        return AES128_KEY_SIZE;
     case Aes256GcmNoPad:
     case Aes256CbcPkcs7:
-        return AES256_BLOCK_SIZE;
+        return AES256_KEY_SIZE;
     }
     Q_UNREACHABLE();
 }
@@ -54,7 +55,7 @@ QByteArray process(const QByteArray &data, QXmpp::Cipher cipherConfig, Direction
 
 QByteArray generateKey(QXmpp::Cipher cipher)
 {
-    return randomBytes(int(blockSize(cipher)));
+    return randomBytes(int(keySize(cipher)));
 }
 
 QByteArray generateInitializationVector(QXmpp::Cipher config)
@@ -64,7 +65,8 @@ QByteArray generateInitializationVector(QXmpp::Cipher config)
     case Aes256GcmNoPad:
         return randomBytes(GCM_IV_SIZE);
     case Aes256CbcPkcs7:
-        return randomBytes(int(blockSize(config)));
+        // XEP-0448: 128 bits, the block size of AES
+        return randomBytes(int(AES_BLOCK_SIZE));
     }
     Q_UNREACHABLE();
 }
@@ -116,7 +118,7 @@ qint64 EncryptionDevice::size() const
         return m_input->size();
     case Aes256CbcPkcs7: {
         // padding is done with 128 bits blocks
-        return roundUpToBlockSize(m_input->size(), 128 / 8);
+        return roundUpToBlockSize(m_input->size(), AES_BLOCK_SIZE);
     }
     }
     Q_UNREACHABLE();
@@ -143,7 +145,7 @@ qint64 EncryptionDevice::readData(char *data, qint64 len)
         Q_ASSERT(m_outputBuffer.empty());
 
         // read unencrypted data (may read one block more than needed)
-        auto inputBufferSize = roundUpToBlockSize(len, blockSize(m_cipherConfig));
+        auto inputBufferSize = roundUpToBlockSize(len, AES_BLOCK_SIZE);
         Q_ASSERT(inputBufferSize > 0);
         QByteArray inputBuffer;
         inputBuffer.resize(inputBufferSize);

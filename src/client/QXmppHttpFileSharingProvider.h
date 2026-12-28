@@ -32,6 +32,9 @@ public:
                     std::function<void(UploadResult)> reportFinished) -> std::shared_ptr<Upload> override;
 
 private:
+    friend class QXmppFileSharingManagerPrivate;
+    void fetchSize(const QUrl &url, std::function<void(std::variant<quint64, QXmppError>)> reportFinished);
+
     std::unique_ptr<QXmppHttpFileSharingProviderPrivate> d;
 };
 

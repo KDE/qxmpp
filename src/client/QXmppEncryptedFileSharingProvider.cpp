@@ -9,7 +9,7 @@
 #include "QXmppFileEncryption.h"
 #include "QXmppFileMetadata.h"
 #include "QXmppFileSharingManager.h"
-#include "QXmppUtils.h"
+#include "QXmppUtils_p.h"
 
 #include "Algorithms.h"
 #include "Async.h"
@@ -88,7 +88,7 @@ auto QXmppEncryptedFileSharingProvider::downloadFile(const std::any &source,
 }
 
 auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> data,
-                                                   const QXmppFileMetadata &,
+                                                   const QXmppFileMetadata &originalMetadata,
                                                    std::function<void(quint64, quint64)> reportProgress,
                                                    std::function<void(UploadResult)> reportFinished)
     -> std::shared_ptr<Upload>
@@ -96,12 +96,17 @@ auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> da
     auto cipher = ENCRYPTION_DEFAULT_CIPHER;
     auto key = Encryption::generateKey(cipher);
     auto iv = Encryption::generateInitializationVector(cipher);
+    if (key.isEmpty() || iv.isEmpty()) {
+        reportFinished(FileSharing::TransferError { .type = FileSharing::TransferError::Type::EncryptionError, .description = u"No key could be generated for encrypting the file"_s }.toError());
+        return {};
+    }
 
     auto encDevice = std::make_unique<Encryption::EncryptionDevice>(std::move(data), cipher, key, iv);
     auto encryptedSize = encDevice->size();
 
     QXmppFileMetadata metadata;
-    metadata.setFilename(QXmppUtils::generateStanzaHash(10));
+    // chosen by QXmppFileSharingManager::setUploadFilename()
+    metadata.setFilename(originalMetadata.filename().value_or(generateSecureRandomName(10)));
     metadata.setMediaType(QMimeDatabase().mimeTypeForName(u"application/octet-stream"_s));
     metadata.setSize(encryptedSize);
 
@@ -111,24 +116,23 @@ auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> da
         std::move(encDevice),
         metadata,
         std::move(reportProgress),
-        [=, reportFinished = std::move(reportFinished)](UploadResult result) {
-            if (std::holds_alternative<std::any>(result)) {
-                auto encryptedResult = map<UploadResult>(
-                    [&](std::any httpSourceAny) {
-                        QXmppEncryptedFileSource encryptedSource;
-                        encryptedSource.setCipher(ENCRYPTION_DEFAULT_CIPHER);
-                        encryptedSource.setKey(key);
-                        encryptedSource.setIv(iv);
-                        encryptedSource.setHttpSources({ std::any_cast<QXmppHttpFileSource>(std::move(httpSourceAny)) });
-
-                        return encryptedSource;
-                    },
-                    std::move(result));
-                reportFinished(std::move(encryptedResult));
-            } else if (std::holds_alternative<Cancelled>(result)) {
-                reportFinished(Cancelled {});
-            } else if (std::holds_alternative<QXmppError>(result)) {
-                reportFinished(std::get<QXmppError>(std::move(result)));
+        [cipher, key, iv, reportFinished = std::move(reportFinished)](UploadResult result) {
+            auto *source = std::get_if<std::any>(&result);
+            if (!source) {
+                reportFinished(std::move(result));
+                return;
             }
+            const auto *httpSource = std::any_cast<QXmppHttpFileSource>(source);
+            if (!httpSource) {
+                reportFinished(QXmppError { u"Encrypted files can only be uploaded via HTTP"_s, {} });
+                return;
+            }
+
+            QXmppEncryptedFileSource encryptedSource;
+            encryptedSource.setCipher(cipher);
+            encryptedSource.setKey(key);
+            encryptedSource.setIv(iv);
+            encryptedSource.setHttpSources({ *httpSource });
+            reportFinished(std::any(std::move(encryptedSource)));
         });
 }

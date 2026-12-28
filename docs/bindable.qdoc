@@ -12,7 +12,9 @@ can read, observe, or use as an input to another property.
 
 QXmpp::MucManager and QXmpp::Muc::Room are the primary examples: discovered MUC services, room
 subject, room info, room configuration, participant roles and derived permissions such as
-\c canSendMessages() are all bindable.
+\c canSendMessages() are all bindable. The handles of file transfers, e.g.
+QXmpp::FileSharing::Download and QXmpp::FileSharing::Sending, provide their progress and state
+the same way.
 
 \section1 Reading a value
 

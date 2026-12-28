@@ -7,6 +7,8 @@
 
 #include "QXmppClient.h"
 #include "QXmppDiscoveryManager_p.h"
+#include "QXmppFileSharingManager.h"
+#include "QXmppHttpTransfers_p.h"
 #include "QXmppHttpUploadIq.h"
 #include "QXmppTask.h"
 #include "QXmppUtils_p.h"
@@ -158,11 +160,12 @@ struct QXmppHttpUploadPrivate {
     QXmppHttpUpload::Result result() const
     {
         // assumes finished = true
-        if (error) {
-            return *error;
-        }
+        // aborting the reply reports QNetworkReply::OperationCanceledError
         if (cancelled) {
             return Cancelled();
+        }
+        if (error) {
+            return *error;
         }
         return getUrl;
     }
@@ -226,14 +229,6 @@ QXmppHttpUpload::~QXmppHttpUpload() = default;
     QXmppHttpUploadManager depends on QXmppDiscoveryManager.
 
     \since QXmpp 1.5
-*/
-
-/*!
-    \typedef QXmppHttpUpload::Result
-
-    Represents the result of an upload. It can either be a url to the
-    uploaded file, a QXmpp::Cancelled unit struct, or an error as
-    QXmppError.
 */
 
 /*! Returns the current progress of the upload as a floating point number between 0 and 1. */
@@ -445,7 +440,7 @@ QXmppHttpUploadManager::~QXmppHttpUploadManager() = default;
     The object is passed as a shared_ptr,
     which means it will be stored as long as there is a reference to it.
     While this avoids errors from accessing it after it was deleted,
-    you should try not store it unneccesarily long to keep the memory usage down.
+    you should try not store it unnecessarily long to keep the memory usage down.
     You can for example use std::weak_ptr to not increase the lifetime,
     for example when capturing in long living lambdas, for example in connects.
     You should also make sure to use the 4-arg QObject::connect,
@@ -453,12 +448,18 @@ QXmppHttpUploadManager::~QXmppHttpUploadManager() = default;
     \code
     std::weak_ptr<QXmppHttpUpload> uploadPtr = upload;
     connect(upload.get(), &QXmppHttpUpload::progressChanged, this, [uploadPtr]() {
-    auto upload = uploadPtr.lock();
-    if (upload) {
-    qDebug() << upload->progress();
-    }
+        auto upload = uploadPtr.lock();
+        if (upload) {
+            qDebug() << upload->progress();
+        }
     });
     \endcode
+
+    The upload fails if it makes no progress for 5 minutes (unless the QNetworkAccessManager
+    has a transfer timeout), if the network changes or is lost, and if the server responds with
+    another status than 2xx. A file larger than the limit of the upload service fails with
+    QXmpp::HttpUpload::Error::Type::FileTooLarge, also if the HTTP server responds with the status
+    413. Cookies of the QNetworkAccessManager are neither sent nor stored.
 */
 std::shared_ptr<QXmppHttpUpload> QXmppHttpUploadManager::uploadFile(std::unique_ptr<QIODevice> data, const QString &filename, const QMimeType &mimeType, qint64 fileSize, const QString &uploadServiceJid)
 {
@@ -482,21 +483,24 @@ std::shared_ptr<QXmppHttpUpload> QXmppHttpUploadManager::uploadFile(std::unique_
     }
 
     auto future = requestSlot(filename, fileSize, mimeType, uploadServiceJid);
-    // TODO: rawSourceDevice: could this lead to a memory leak if the "then lambda" is never executed?
+    // The device is deleted with the reply, or here if no request is sent.
     future.then(this, [this, upload, rawSourceDevice = data.release(), mimeType](SlotResult result) mutable {
         // first check whether upload was cancelled in the meantime
         if (upload->d->cancelled) {
+            delete rawSourceDevice;
             upload->d->reportFinished();
             return;
         }
 
         if (hasError(result)) {
+            delete rawSourceDevice;
             upload->d->reportError(getError(std::move(result)));
             upload->d->reportFinished();
         } else {
             auto slot = getValue(std::move(result));
 
-            if (slot.getUrl().scheme() != u"https" || slot.putUrl().scheme() != u"https") {
+            if (!isHttpsUrl(slot.getUrl()) || !isHttpsUrl(slot.putUrl())) {
+                delete rawSourceDevice;
                 auto message = u"The server replied with an insecure non-https url. This is forbidden by XEP-0363."_s;
                 upload->d->reportError(QXmppError { std::move(message), {} });
                 upload->d->reportFinished();
@@ -512,12 +516,19 @@ std::shared_ptr<QXmppHttpUpload> QXmppHttpUploadManager::uploadFile(std::unique_
                 request.setRawHeader(itr.key().toUtf8(), itr.value().toUtf8());
             }
 
+            setHttpTransferTimeout(*d->netManager, request, HttpUploadTimeout);
             auto *reply = d->netManager->put(request, rawSourceDevice);
+            abortOnNetworkChange(reply);
             rawSourceDevice->setParent(reply);
             upload->d->reply = reply;
 
             connect(reply, &QNetworkReply::finished, this, [reply, upload]() {
                 if (reply->error() == QNetworkReply::NoError) {
+                    // XEP-0363: the file is available once the server replied with 201, other
+                    // responses without an error are e.g. redirections that have not been followed
+                    if (const auto status = httpStatus(*reply); status < 200 || status >= 300) {
+                        upload->d->reportError(unexpectedStatusError(status, QNetworkReply::ProtocolFailure));
+                    }
                     upload->d->reportFinished();
                 }
                 reply->deleteLater();
@@ -525,7 +536,13 @@ std::shared_ptr<QXmppHttpUpload> QXmppHttpUploadManager::uploadFile(std::unique_
 
             connect(reply, &QNetworkReply::errorOccurred, this,
                     [upload, reply](QNetworkReply::NetworkError error) {
-                        upload->d->reportError({ reply->errorString(), error });
+                        // RFC 9110, section 15.5.14: the file is larger than the service accepts
+                        if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 413) {
+                            const auto description = reply->errorString();
+                            upload->d->reportError({ description, QXmpp::FileSharing::TransferError { QXmpp::FileSharing::TransferError::Type::FileTooLarge, QXmpp::FileSharing::TransferError::Stage::Transfer, description, error } });
+                        } else {
+                            upload->d->reportError({ reply->errorString(), error });
+                        }
                         upload->d->reportFinished();
                         reply->deleteLater();
                     });
@@ -554,7 +571,7 @@ std::shared_ptr<QXmppHttpUpload> QXmppHttpUploadManager::uploadFile(std::unique_
     The object is passed as a shared_ptr,
     which means it will be stored as long as there is a reference to it.
     While this avoids errors from accessing it after it was deleted,
-    you should try not store it unneccesarily long to keep the memory usage down.
+    you should try not store it unnecessarily long to keep the memory usage down.
     You can for example use std::weak_ptr to not increase the lifetime,
     for example when capturing in long living lambdas, for example in connects.
     You should also make sure to use the 4-arg QObject::connect,
@@ -648,6 +665,10 @@ QXmppTask<QXmppHttpUploadManager::SlotResult> QXmppHttpUploadManager::requestSlo
     \a uploadService is the HTTP File Upload service that is used to request
     the upload slot. If this is empty, the first discovered one is used.
 
+    If the service announced a size limit and the file is larger, no slot is
+    requested and the request fails with a QXmpp::FileSharing::TransferError of
+    type FileTooLarge.
+
     \since QXmpp 1.13
 */
 QXmppTask<QXmppHttpUploadManager::SlotResult> QXmppHttpUploadManager::requestSlot(const QString &fileName,
@@ -662,18 +683,29 @@ QXmppTask<QXmppHttpUploadManager::SlotResult> QXmppHttpUploadManager::requestSlo
     iq.setSize(fileSize);
     iq.setContentType(mimeType);
 
+    // the references are not valid after co_await
+    auto servicesWatch = d->servicesWatch;
+    if (servicesWatch.state().value() == QXmppDiscoInfoWatch::State::Loading) {
+        co_await servicesWatch.resolve().withContext(this);
+    }
+    const auto services = servicesWatch.services().value();
+
+    std::optional<QXmppHttpUploadService> service;
     if (iq.to().isEmpty()) {
-        // the references are not valid after co_await
-        auto servicesWatch = d->servicesWatch;
-        if (servicesWatch.state().value() == QXmppDiscoInfoWatch::State::Loading) {
-            co_await servicesWatch.resolve().withContext(this);
-        }
-        const auto services = servicesWatch.services().value();
         if (services.isEmpty()) {
-            co_return SlotResult(QXmppError {
-                u"Couldn't request upload slot: No service found."_s, {} });
+            const auto description = u"Couldn't request upload slot: No service found."_s;
+            co_return SlotResult(QXmppError { description, QXmpp::FileSharing::TransferError { QXmpp::FileSharing::TransferError::Type::NoUploadService, QXmpp::FileSharing::TransferError::Stage::Transfer, description, {} } });
         }
-        iq.setTo(services.first().jid());
+        service = services.first();
+        iq.setTo(service->jid());
+    } else if (const auto itr = std::ranges::find(services, iq.to(), &QXmppHttpUploadService::jid); itr != services.end()) {
+        service = *itr;
+    }
+
+    // XEP-0363, 3. Discovering Support: the size limit avoids unnecessary round trips
+    if (service && service->sizeLimit() && fileSize >= 0 && quint64(fileSize) > *service->sizeLimit()) {
+        const auto description = u"The file is larger than the upload service accepts (%1 bytes)."_s.arg(*service->sizeLimit());
+        co_return SlotResult(QXmppError { description, QXmpp::FileSharing::TransferError { QXmpp::FileSharing::TransferError::Type::FileTooLarge, QXmpp::FileSharing::TransferError::Stage::Transfer, description, {} } });
     }
 
     co_return parseIq<QXmppHttpUploadSlotIq>(co_await client()->sendIq(std::move(iq)));

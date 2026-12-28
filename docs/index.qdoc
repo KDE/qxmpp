@@ -236,7 +236,7 @@ QXmppClient and extend QXmppClient by subclassing QXmppClientExtension. See the
 
 \section2 File Sharing
 \list
-\li QXmppFileSharingManager — Stateless file sharing (\xepn{0447})
+\li QXmppFileSharingManager — Stateless file sharing (\xepn{0447}), also encrypted (\xepn{0448})
 \li QXmppHttpUploadManager — HTTP file upload service (\xepn{0363})
 \li QXmppUploadRequestManager — HTTP upload slot requests (\xepn{0363})
 \li QXmppTransferManager — In-band / SOCKS5 file transfer (\xepn{0047}, \xepn{0065})

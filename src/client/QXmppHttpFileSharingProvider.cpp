@@ -7,15 +7,21 @@
 #include "QXmppHttpFileSharingProvider.h"
 
 #include "QXmppFileMetadata.h"
+#include "QXmppHttpTransfers_p.h"
 #include "QXmppHttpUploadManager.h"
-#include "QXmppUtils.h"
+#include "QXmppUtils_p.h"
 
 #include "Algorithms.h"
 #include "Async.h"
 #include "StringLiterals.h"
 
+#include <QDateTime>
 #include <QMimeDatabase>
+#include <QNetworkInformation>
 #include <QNetworkReply>
+#include <QRegularExpression>
+#include <QTimeZone>
+#include <QTimer>
 
 using namespace QXmpp;
 using namespace QXmpp::Private;
@@ -50,111 +56,466 @@ QXmppHttpFileSharingProvider::QXmppHttpFileSharingProvider(QXmppHttpUploadManage
 
 QXmppHttpFileSharingProvider::~QXmppHttpFileSharingProvider() = default;
 
+namespace {
+
+// first delay before continuing an interrupted download, doubled for each further attempt
+std::chrono::milliseconds retryDelay = std::chrono::seconds(1);
+// attempts without receiving any data before the download fails
+constexpr int MaxRetries = 5;
+// how long a lost network is waited for
+constexpr auto NetworkWaitTimeout = std::chrono::seconds(60);
+
+// Whether the connection has failed, e.g. it has been closed, has timed out or has been aborted
+// because the network has changed, so the download can be continued.
+bool isConnectionError(QNetworkReply::NetworkError error)
+{
+    return error != QNetworkReply::NoError && error < QNetworkReply::ContentAccessDenied;
+}
+
+// Parses a date in one of the formats of HTTP (RFC 9110, section 5.6.7), e.g.
+// "Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT" or "Sun Nov  6 08:49:37 1994".
+// Dates are always in UTC, so they are not parsed in the local time zone.
+QDateTime parseHttpDate(const QByteArray &value)
+{
+    static const QRegularExpression imfFixdate(u"^[A-Za-z]{3}, (\\d{2}) ([A-Za-z]{3}) (\\d{4}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$"_s);
+    static const QRegularExpression rfc850(u"^[A-Za-z]+, (\\d{2})-([A-Za-z]{3})-(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2}) GMT$"_s);
+    static const QRegularExpression asctime(u"^[A-Za-z]{3} ([A-Za-z]{3}) +(\\d{1,2}) (\\d{2}):(\\d{2}):(\\d{2}) (\\d{4})$"_s);
+    constexpr std::array<QStringView, 12> months = {
+        u"Jan", u"Feb", u"Mar", u"Apr", u"May", u"Jun", u"Jul", u"Aug", u"Sep", u"Oct", u"Nov", u"Dec"
+    };
+
+    const auto string = QString::fromLatin1(value);
+    QStringView day, month, year, hour, minute, second;
+    if (auto match = imfFixdate.match(string); match.hasMatch()) {
+        std::tie(day, month, year) = std::tuple { match.capturedView(1), match.capturedView(2), match.capturedView(3) };
+        std::tie(hour, minute, second) = std::tuple { match.capturedView(4), match.capturedView(5), match.capturedView(6) };
+    } else if (match = rfc850.match(string); match.hasMatch()) {
+        std::tie(day, month, year) = std::tuple { match.capturedView(1), match.capturedView(2), match.capturedView(3) };
+        std::tie(hour, minute, second) = std::tuple { match.capturedView(4), match.capturedView(5), match.capturedView(6) };
+    } else if (match = asctime.match(string); match.hasMatch()) {
+        std::tie(month, day) = std::tuple { match.capturedView(1), match.capturedView(2) };
+        std::tie(hour, minute, second, year) = std::tuple { match.capturedView(3), match.capturedView(4), match.capturedView(5), match.capturedView(6) };
+    } else {
+        return {};
+    }
+
+    const auto monthIt = std::ranges::find(months, month);
+    if (monthIt == months.end()) {
+        return {};
+    }
+    auto yearNumber = year.toInt();
+    if (year.size() == 2) {
+        // RFC 9110, section 5.6.7: the year of the past with the same last two digits
+        const auto currentYear = QDate::currentDate().year();
+        yearNumber += currentYear / 100 * 100;
+        if (yearNumber > currentYear + 50) {
+            yearNumber -= 100;
+        }
+    }
+    return QDateTime(QDate(yearNumber, int(monthIt - months.begin()) + 1, day.toInt()),
+                     QTime(hour.toInt(), minute.toInt(), second.toInt()),
+                     QTimeZone::utc());
+}
+
+QXmppError unsupportedSchemeError(const QString &scheme)
+{
+    return { u"Unsupported URL scheme for HTTP file download: '%1'"_s.arg(scheme), QNetworkReply::ProtocolUnknownError };
+}
+
+bool isFileResponse(int status)
+{
+    return status == 200 || status == 206;
+}
+
+// A Content-Range header (RFC 9110, section 14.4), e.g. "bytes 100-199/200", "bytes 100-199/*" or,
+// in a response with the status 416, "bytes */200".
+struct ContentRange {
+    // first byte, unset for "*"
+    std::optional<quint64> start;
+    // size of the file, unset if unknown
+    std::optional<quint64> size;
+};
+
+std::optional<ContentRange> parseContentRange(const QByteArray &value)
+{
+    // range units are case-insensitive (RFC 9110, section 14.1)
+    static const QRegularExpression contentRange(u"^bytes (?:(\\d+)-\\d+|\\*)/(\\d+|\\*)$"_s, QRegularExpression::CaseInsensitiveOption);
+    const auto match = contentRange.match(QString::fromLatin1(value));
+    if (!match.hasMatch() || (!match.hasCaptured(1) && match.captured(2) == u"*")) {
+        return {};
+    }
+    ContentRange range;
+    if (match.hasCaptured(1)) {
+        range.start = match.captured(1).toULongLong();
+    }
+    if (match.captured(2) != u"*") {
+        range.size = match.captured(2).toULongLong();
+    }
+    return range;
+}
+
+// Returns the size of the file from the Content-Range of a response with the status 416 (RFC 9110,
+// section 15.5.17), e.g. "bytes */200".
+std::optional<quint64> unsatisfiedRangeSize(const QNetworkReply &reply)
+{
+    if (auto range = parseContentRange(reply.rawHeader("Content-Range")); range && !range->start) {
+        return range->size;
+    }
+    return {};
+}
+
+// Returns the strong validator of the response (RFC 9110, section 8.8.1): a strong entity tag, or
+// the modification date if it is at least one second before the date of the response. Only
+// responses with the same strong validator may be combined (RFC 9110, section 15.3.7.3).
+QByteArray strongValidator(const QNetworkReply &reply)
+{
+    if (const auto etag = reply.rawHeader("ETag"); !etag.isEmpty()) {
+        if (etag.startsWith('"')) {
+            return etag;
+        }
+        // weak entity tag
+        return {};
+    }
+    const auto lastModifiedHeader = reply.rawHeader("Last-Modified");
+    const auto lastModified = parseHttpDate(lastModifiedHeader);
+    const auto date = parseHttpDate(reply.rawHeader("Date"));
+    if (lastModified.isValid() && date.isValid() && lastModified.secsTo(date) >= 1) {
+        return lastModifiedHeader;
+    }
+    return {};
+}
+
+// Downloads a file via HTTP. Interrupted downloads are continued where they stopped if the server
+// sent a strong validator for the file. Otherwise, the download fails with
+// HttpDownloadRestartRequired, so that it can be started again.
+struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_from_this<HttpDownload> {
+    QNetworkAccessManager *netManager = nullptr;
+    QUrl url;
+    std::unique_ptr<QIODevice> output;
+    std::function<void(quint64, quint64)> reportProgress;
+    std::function<void(QXmppFileSharingProvider::DownloadResult)> reportFinished;
+    // the download can not be continued, e.g. the data could not be written
+    std::optional<QXmppError> error;
+    QNetworkReply *reply = nullptr;
+    // waiting for continuing the download
+    QMetaObject::Connection waitConnection;
+    quint64 written = 0;
+    // size of the file, 0 if unknown
+    quint64 total = 0;
+    // strong ETag or Last-Modified of the file, it must not change when continuing the download
+    QByteArray validator;
+    // bytes of the current response that have been written before
+    quint64 skip = 0;
+    // the headers of the current response have been checked
+    bool checked = false;
+    // the body of the current response is not part of the file
+    bool discard = false;
+    int retries = 0;
+    // number of the current request, timers of earlier waits are ignored
+    int attempt = 0;
+    bool finished = false;
+    bool cancelled = false;
+
+    ~HttpDownload() override = default;
+
+    void cancel() override
+    {
+        if (cancelled || finished) {
+            return;
+        }
+        cancelled = true;
+        if (reply) {
+            reply->abort();
+        } else {
+            finish(Cancelled());
+        }
+    }
+
+    // Whether the handlers of the reply are still relevant.
+    static std::shared_ptr<HttpDownload> current(const std::weak_ptr<HttpDownload> &weakThis, QNetworkReply *reply)
+    {
+        auto self = weakThis.lock();
+        return self && self->reply == reply ? self : nullptr;
+    }
+
+    void finish(QXmppFileSharingProvider::DownloadResult &&result)
+    {
+        // The handler may drop the last reference to this download, e.g. if it is cancelled
+        // while waiting for a retry.
+        auto self = shared_from_this();
+        finished = true;
+        QObject::disconnect(waitConnection);
+        if (output && output->isOpen()) {
+            output->close();
+        }
+        reportFinished(std::move(result));
+    }
+
+    void start()
+    {
+        QNetworkRequest request(url);
+        setHttpTransferTimeout(*netManager, request, HttpDownloadTimeout);
+        // Ranges refer to the representation including its content coding (RFC 9110, sections 8.4
+        // and 14), but only the decoded data is counted, so compressed responses could not be
+        // continued.
+        request.setRawHeader("Accept-Encoding", "identity");
+        if (written > 0) {
+            // only continued with a strong validator, see replyDone()
+            Q_ASSERT(!validator.isEmpty());
+            request.setRawHeader("Range", "bytes=" + QByteArray::number(written) + '-');
+            request.setRawHeader("If-Range", validator);
+        }
+        checked = false;
+        discard = false;
+        skip = 0;
+        attempt++;
+        reply = netManager->get(request);
+        abortOnNetworkChange(reply);
+
+        auto *currentReply = reply;
+        std::weak_ptr<HttpDownload> weakThis = shared_from_this();
+        QObject::connect(reply, &QNetworkReply::readyRead, reply, [weakThis, currentReply] {
+            if (auto self = weakThis.lock(); self && self->reply == currentReply) {
+                self->readData();
+            }
+        });
+        QObject::connect(reply, &QNetworkReply::downloadProgress, reply, [weakThis, currentReply] {
+            if (auto self = current(weakThis, currentReply); self && !self->finished) {
+                self->reportProgress(self->written, self->total);
+            }
+        });
+        // Qt doc: finished() will "probably" follow errorOccurred(), so both are handled
+        auto onDone = [weakThis, currentReply] {
+            if (auto self = current(weakThis, currentReply)) {
+                self->replyDone();
+            }
+        };
+        QObject::connect(reply, &QNetworkReply::finished, reply, onDone);
+        QObject::connect(reply, &QNetworkReply::errorOccurred, reply, onDone);
+    }
+
+    // Checks that the response continues the file.
+    std::optional<QXmppError> checkResponse(const QNetworkReply &response)
+    {
+        const auto status = httpStatus(response);
+        // The body of other responses, e.g. an error page, is not part of the file. Their status is
+        // handled once the reply is finished.
+        if (!isFileResponse(status)) {
+            discard = true;
+            return {};
+        }
+        const auto responseValidator = strongValidator(response);
+        if (written > 0 && responseValidator != validator) {
+            return QXmppError { u"The file has been changed on the server while downloading it"_s, QNetworkReply::ContentConflictError };
+        }
+        validator = responseValidator;
+
+        quint64 start = 0;
+        if (status == 206) {
+            const auto range = parseContentRange(response.rawHeader("Content-Range"));
+            if (!range || !range->start) {
+                return QXmppError { u"The server sent an invalid range of the file"_s, QNetworkReply::ProtocolFailure };
+            }
+            start = *range->start;
+            if (range->size) {
+                total = *range->size;
+            }
+        } else if (const auto length = response.header(QNetworkRequest::ContentLengthHeader); length.isValid()) {
+            total = length.toULongLong();
+        }
+        // a server not supporting ranges sends the whole file again
+        if (start > written) {
+            return QXmppError { u"The server sent a range of the file after the data received so far"_s, QNetworkReply::ProtocolFailure };
+        }
+        skip = written - start;
+        return {};
+    }
+
+    void readData() { readData(*reply); }
+
+    // Reads the data of the current reply, or of the one that has just finished.
+    void readData(QNetworkReply &response)
+    {
+        if (error || finished) {
+            return;
+        }
+        if (!checked) {
+            checked = true;
+            if ((error = checkResponse(response))) {
+                response.abort();
+                return;
+            }
+        }
+        auto data = reply->readAll();
+        if (discard) {
+            return;
+        }
+        if (skip > 0) {
+            const auto skipped = std::min(skip, quint64(data.size()));
+            data.remove(0, qsizetype(skipped));
+            skip -= skipped;
+        }
+        if (data.isEmpty()) {
+            return;
+        }
+        if (output->write(data) != data.size()) {
+            error = QXmppError::fromIoDevice(*output);
+            reply->abort();
+            return;
+        }
+        written += quint64(data.size());
+        // the connection works, so the next interruption is not counted to the earlier ones
+        retries = 0;
+    }
+
+    void replyDone()
+    {
+        // the handlers ignore replies that are not the current one
+        auto *doneReply = std::exchange(reply, nullptr);
+        doneReply->deleteLater();
+        if (finished) {
+            return;
+        }
+        // remaining data, e.g. if readyRead() has not been handled yet
+        if (doneReply->error() == QNetworkReply::NoError && !error && !cancelled) {
+            readData(*doneReply);
+        }
+
+        if (error) {
+            finish(std::move(*error));
+        } else if (cancelled) {
+            finish(Cancelled());
+        } else if (const auto status = httpStatus(*doneReply); doneReply->error() == QNetworkReply::NoError) {
+            if (isFileResponse(status)) {
+                finish(Success());
+            } else {
+                // e.g. a redirection that has not been followed
+                finish(unexpectedStatusError(status, QNetworkReply::ProtocolFailure));
+            }
+        } else if (status == 416 && written > 0 && written == unsatisfiedRangeSize(*doneReply).value_or(total)) {
+            // the connection broke after the last byte
+            finish(Success());
+        } else if (isConnectionError(doneReply->error()) && written > 0 && validator.isEmpty()) {
+            // RFC 9110, section 15.3.7.3: the data received so far can not be combined with
+            // another response without a strong validator
+            finish(QXmppError { u"The download has been interrupted and can not be continued"_s, HttpDownloadRestartRequired() });
+        } else if (isConnectionError(doneReply->error()) && retries < MaxRetries) {
+            retries++;
+            retryLater(QXmppError::fromNetworkReply(*doneReply));
+        } else {
+            finish(QXmppError::fromNetworkReply(*doneReply));
+        }
+    }
+
+    // Whether the download still waits for the retry of the given attempt.
+    bool isWaitingFor(int waitedAttempt) const
+    {
+        return !finished && !reply && attempt == waitedAttempt;
+    }
+
+    // Continues the download after a delay, or once the network is available again.
+    void retryLater(QXmppError &&lastError)
+    {
+        std::weak_ptr<HttpDownload> weakThis = shared_from_this();
+        auto *networkInformation = QNetworkInformation::instance();
+        if (networkInformation && networkInformation->supports(QNetworkInformation::Feature::Reachability) &&
+            networkInformation->reachability() == QNetworkInformation::Reachability::Disconnected) {
+            waitConnection = QObject::connect(networkInformation, &QNetworkInformation::reachabilityChanged, netManager, [weakThis](QNetworkInformation::Reachability reachability) {
+                if (auto self = weakThis.lock(); self && reachability != QNetworkInformation::Reachability::Disconnected) {
+                    QObject::disconnect(self->waitConnection);
+                    self->start();
+                }
+            });
+            QTimer::singleShot(NetworkWaitTimeout, netManager, [weakThis, attempt = attempt, lastError = std::move(lastError)]() mutable {
+                if (auto self = weakThis.lock(); self && self->isWaitingFor(attempt)) {
+                    self->finish(std::move(lastError));
+                }
+            });
+            return;
+        }
+        QTimer::singleShot(retryDelay * (1 << (retries - 1)), netManager, [weakThis, attempt = attempt] {
+            if (auto self = weakThis.lock(); self && self->isWaitingFor(attempt)) {
+                self->start();
+            }
+        });
+    }
+};
+
+}  // namespace
+
+void QXmpp::Private::setHttpRetryDelay(std::chrono::milliseconds delay)
+{
+    retryDelay = delay;
+}
+
+// Fetches the size of the file at url via a HEAD request.
+void QXmppHttpFileSharingProvider::fetchSize(const QUrl &url, std::function<void(std::variant<quint64, QXmppError>)> reportFinished)
+{
+    // other schemes (e.g. file:, qrc:, data:) must not be accessed
+    if (!isHttpUrl(url)) {
+        later(d->netManager, [scheme = url.scheme(), reportFinished = std::move(reportFinished)] {
+            reportFinished(unsupportedSchemeError(scheme));
+        });
+        return;
+    }
+
+    QNetworkRequest request(url);
+    setHttpTransferTimeout(*d->netManager, request, HttpDownloadTimeout);
+    // the size of the file, not of a compressed response
+    request.setRawHeader("Accept-Encoding", "identity");
+    auto *reply = d->netManager->head(request);
+    abortOnNetworkChange(reply);
+    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, reportFinished = std::move(reportFinished)] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            reportFinished(QXmppError::fromNetworkReply(*reply));
+            return;
+        }
+        bool ok = false;
+        const auto size = reply->header(QNetworkRequest::ContentLengthHeader).toULongLong(&ok);
+        if (!ok) {
+            reportFinished(QXmppError { u"The server did not report the size of the file"_s, QNetworkReply::ProtocolFailure });
+            return;
+        }
+        reportFinished(size);
+    });
+}
+
 auto QXmppHttpFileSharingProvider::downloadFile(const std::any &source,
                                                 std::unique_ptr<QIODevice> target,
                                                 std::function<void(quint64, quint64)> reportProgress,
                                                 std::function<void(DownloadResult)> reportFinished)
     -> std::shared_ptr<Download>
 {
-    struct State : Download {
-        ~State() override = default;
-
-        std::unique_ptr<QIODevice> output;
-        std::function<void(DownloadResult)> reportFinished;
-        std::optional<QXmppError> error;
-        QNetworkReply *reply = nullptr;
-        bool finished = false;
-        bool cancelled = false;
-
-        void cancel() override
-        {
-            if (!cancelled && !finished) {
-                cancelled = true;
-                if (reply) {
-                    reply->abort();
-                }
-            }
-        }
-        void finish(DownloadResult &&result)
-        {
-            if (output && output->isOpen()) {
-                output->close();
-            }
-            reportFinished(std::move(result));
-            finished = true;
-            if (reply) {
-                reply->deleteLater();
-            }
-        }
-    };
-
-    QXmppHttpFileSource httpSource;
-    try {
-        httpSource = std::any_cast<QXmppHttpFileSource>(source);
-    } catch (const std::bad_any_cast &) {
+    const auto *httpSource = std::any_cast<QXmppHttpFileSource>(&source);
+    if (!httpSource) {
         qFatal("QXmppHttpFileSharingProvider::downloadFile can only handle QXmppHttpFileSource.");
     }
 
-    auto state = std::make_shared<State>();
+    auto state = std::make_shared<HttpDownload>();
+    state->netManager = d->netManager;
+    state->url = httpSource->url();
     state->output = std::move(target);
+    state->reportProgress = std::move(reportProgress);
     state->reportFinished = std::move(reportFinished);
 
     // The URL comes from the sender, other schemes (e.g. file:, qrc:, data:) must not be
     // accessed.
-    const auto url = httpSource.url();
-    if (url.scheme() != u"https" && url.scheme() != u"http") {
-        later(d->netManager, [state, scheme = url.scheme()]() mutable {
+    if (!isHttpUrl(state->url)) {
+        later(d->netManager, [state, scheme = state->url.scheme()]() mutable {
             if (!state->finished) {
                 if (state->cancelled) {
                     state->finish(Cancelled());
                 } else {
-                    state->finish(QXmppError {
-                        u"Unsupported URL scheme for HTTP file download: '%1'"_s.arg(scheme),
-                        QNetworkReply::ProtocolUnknownError,
-                    });
+                    state->finish(unsupportedSchemeError(scheme));
                 }
             }
         });
         return state;
     }
 
-    state->reply = d->netManager->get(QNetworkRequest(url));
-
-    QObject::connect(state->reply, &QNetworkReply::finished, [state]() mutable {
-        if (!state->finished) {
-            if (state->error) {
-                state->finish(std::move(*state->error));
-            } else if (state->cancelled) {
-                state->finish(Cancelled());
-            } else {
-                state->finish(Success());
-            }
-        }
-    });
-
-    QObject::connect(state->reply, &QNetworkReply::readyRead, [state]() {
-        Q_ASSERT(state->output);
-
-        auto data = state->reply->readAll();
-        if (state->output->write(data) != data.size()) {
-            state->error = QXmppError::fromIoDevice(*state->output);
-        }
-    });
-
-    QObject::connect(state->reply, &QNetworkReply::downloadProgress, [state, reportProgress = std::move(reportProgress)](qint64 bytesReceived, qint64 bytesTotal) {
-        if (!state->finished) {
-            reportProgress(bytesReceived, bytesTotal);
-        }
-    });
-
-    QObject::connect(state->reply, &QNetworkReply::errorOccurred,
-                     [state](QNetworkReply::NetworkError) {
-                         // Qt doc: the finished() signal will "probably" follow
-                         // => we can't be sure that finished() is going to be called
-                         state->finish(QXmppError::fromNetworkReply(*state->reply));
-                     });
-
-    return std::dynamic_pointer_cast<QXmppFileSharingProvider::Download>(state);
+    state->start();
+    return state;
 }
 
 auto QXmppHttpFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> data,
@@ -175,7 +536,7 @@ auto QXmppHttpFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> data,
     auto state = std::make_shared<State>();
     state->upload = d->manager->uploadFile(
         std::move(data),
-        info.filename().value_or(QXmppUtils::generateStanzaHash(10)),
+        info.filename().value_or(generateSecureRandomName(10)),
         info.mediaType().value_or(QMimeDatabase().mimeTypeForName(u"application/octet-stream"_s)),
         info.size() ? info.size().value() : -1);
     auto finished = [state, reportFinished = std::move(reportFinished)](const QXmppHttpUpload::Result &result) mutable {
@@ -185,7 +546,7 @@ auto QXmppHttpFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> data,
             },
             std::move(result)));
 
-        // reduce ref count, so the signal connection doesn't keep the state alive forever
+        // the connection to the upload would otherwise keep the state alive
         state.reset();
     };
 

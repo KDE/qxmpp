@@ -130,6 +130,7 @@ Handlers are added by:
 \li QXmppDiscoveryManager
 \li QXmppEntityTimeManager
 \li QXmppExternalServiceDiscoveryManager
+\li QXmppFileSharingManager
 \li QXmppJingleMessageInitiationManager
 \li QXmppMamManager
 \li QXmppMessageReceiptManager
@@ -148,6 +149,14 @@ Handlers are added by:
 \endlist
 
 //! [QXmpp::Disco::CollectInfo]
+
+//! [QXmpp::FileSharing::GenerateMetadata]
+Run by:
+\list
+\li QXmppFileSharingManager
+\endlist
+
+//! [QXmpp::FileSharing::GenerateMetadata]
 
 //! [QXmpp::Iq::Received]
 Run by:
@@ -268,6 +277,7 @@ Handlers are added by:
 Run by:
 \list
 \li QXmppClient
+\li QXmppFileSharingManager
 \endlist
 
 //! [QXmpp::Messages::SelectEncryption]
@@ -505,6 +515,22 @@ Adds handlers to the hooks:
 \endlist
 
 //! [QXmppExternalServiceDiscoveryManager]
+
+//! [QXmppFileSharingManager]
+\section1 Hooks
+
+Adds handlers to the hooks:
+\list
+\li QXmpp::Disco::CollectInfo
+\endlist
+
+Runs the hooks:
+\list
+\li QXmpp::FileSharing::GenerateMetadata
+\li QXmpp::Messages::SelectEncryption
+\endlist
+
+//! [QXmppFileSharingManager]
 
 //! [QXmppJingleMessageInitiationManager]
 \section1 Hooks

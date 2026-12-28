@@ -17,6 +17,7 @@
 class QDomElement;
 class QUrl;
 class QXmlStreamWriter;
+class QXmppBitsOfBinaryDataList;
 class QXmppFileSourcesAttachmentPrivate;
 class QXmppFileSharePrivate;
 class QXmppFileMetadata;
@@ -25,7 +26,7 @@ class QXmppEncryptedFileSource;
 
 namespace QXmpp::Private {
 class XmlWriter;
-}
+}  // namespace QXmpp::Private
 
 class QXMPP_EXPORT QXmppFileSourcesAttachment
 {
@@ -75,26 +76,30 @@ public:
 
     const QXmppFileMetadata &metadata() const;
     void setMetadata(const QXmppFileMetadata &);
+    std::optional<QByteArray> thumbnailData(const QXmppBitsOfBinaryDataList &dataBlobs) const;
 
     const QList<QXmppHttpFileSource> &httpSources() const;
     void setHttpSources(const QList<QXmppHttpFileSource> &newHttpSources);
 
     const QList<QXmppEncryptedFileSource> &encryptedSources() const;
+    void setEncryptedSources(const QList<QXmppEncryptedFileSource> &newEncryptedSources);
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+    [[deprecated("Use setEncryptedSources()")]]
     void setEncryptedSourecs(const QList<QXmppEncryptedFileSource> &newEncryptedSources);
+#endif
 
     static constexpr std::tuple XmlTag = { u"file-sharing", QXmpp::Private::ns_sfs };
     bool parse(const QDomElement &el);
     void toXml(QXmlStreamWriter *writer) const;
 
-protected:
+private:
     friend class QXmppFileSharingManager;
     friend class QXmppFileUpload;
+    friend class QXmppFileSharingManagerPrivate;
 
-    // Private, internally used API:
     void visitSources(std::function<bool(const std::any &)> &&visitor) const;
     void addSource(const std::any &source);
 
-private:
     QSharedDataPointer<QXmppFileSharePrivate> d;
 };
 

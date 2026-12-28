@@ -4,10 +4,13 @@
 
 #include "QXmppFileShare.h"
 
+#include "QXmppBitsOfBinaryContentId.h"
+#include "QXmppBitsOfBinaryDataList.h"
 #include "QXmppConstants_p.h"
 #include "QXmppEncryptedFileSource.h"
 #include "QXmppFileMetadata.h"
 #include "QXmppHttpFileSource.h"
+#include "QXmppThumbnail.h"
 #include "QXmppUtils.h"
 #include "QXmppUtils_p.h"
 
@@ -16,6 +19,7 @@
 
 #include <optional>
 
+#include <QCryptographicHash>
 #include <QDomElement>
 #include <QUrl>
 #include <QXmlStreamWriter>
@@ -37,6 +41,7 @@ struct Enums::Data<Disposition> {
 struct FileSources {
     static FileSources fromDom(const QDomElement &el);
     void toXml(XmlWriter &writer) const;
+    bool isEmpty() const { return httpSources.isEmpty() && encryptedSources.isEmpty(); }
 
     QList<QXmppHttpFileSource> httpSources;
     QList<QXmppEncryptedFileSource> encryptedSources;
@@ -124,9 +129,7 @@ const QList<QXmppEncryptedFileSource> &QXmppFileSourcesAttachment::encryptedSour
 }
 
 /*!
-    Sets the encrypted sources for this file.
-
-    \a newEncryptedSources.
+    Sets the encrypted sources of this file to \a newEncryptedSources.
 */
 void QXmppFileSourcesAttachment::setEncryptedSources(const QList<QXmppEncryptedFileSource> &newEncryptedSources)
 {
@@ -269,6 +272,31 @@ void QXmppFileShare::setMetadata(const QXmppFileMetadata &metadata)
     d->metadata = metadata;
 }
 
+/*!
+    Returns the data of the first thumbnail of the file contained in \a dataBlobs, e.g. those of a
+    received message (QXmppMessage::bitsOfBinaryData()) or of an upload
+    (QXmpp::FileSharing::Uploaded::dataBlobs).
+
+    Data that does not match the hash in its content ID is skipped.
+
+    \since QXmpp 1.18
+*/
+std::optional<QByteArray> QXmppFileShare::thumbnailData(const QXmppBitsOfBinaryDataList &dataBlobs) const
+{
+    const auto thumbnails = d->metadata.thumbnails();
+    for (const auto &thumbnail : thumbnails) {
+        const auto cid = QXmppBitsOfBinaryContentId::fromCidUrl(thumbnail.uri());
+        if (!cid.isValid()) {
+            continue;
+        }
+        // XEP-0231, 2. Protocol: the content ID contains the hash of the data
+        if (const auto blob = dataBlobs.find(cid); blob && QCryptographicHash::hash(blob->data(), cid.algorithm()) == cid.hash()) {
+            return blob->data();
+        }
+    }
+    return {};
+}
+
 /*! Returns the HTTP sources for this file. */
 const QList<QXmppHttpFileSource> &QXmppFileShare::httpSources() const
 {
@@ -292,13 +320,23 @@ const QList<QXmppEncryptedFileSource> &QXmppFileShare::encryptedSources() const
 }
 
 /*!
-    Sets the encrypted sources for this file.
+    Sets the encrypted sources of this file to \a newEncryptedSources.
 
-    \a newEncryptedSources.
+    \since QXmpp 1.18
+*/
+void QXmppFileShare::setEncryptedSources(const QList<QXmppEncryptedFileSource> &newEncryptedSources)
+{
+    d->sources.encryptedSources = newEncryptedSources;
+}
+
+/*!
+    Sets the encrypted sources of this file to \a newEncryptedSources.
+
+    \deprecated [1.18] Use setEncryptedSources().
 */
 void QXmppFileShare::setEncryptedSourecs(const QList<QXmppEncryptedFileSource> &newEncryptedSources)
 {
-    d->sources.encryptedSources = newEncryptedSources;
+    setEncryptedSources(newEncryptedSources);
 }
 
 void QXmppFileShare::visitSources(std::function<bool(const std::any &)> &&visitor) const
@@ -354,6 +392,7 @@ void QXmppFileShare::toXml(QXmlStreamWriter *writer) const
         OptionalAttribute { u"disposition", d->disposition },
         OptionalAttribute { u"id", d->id },
         d->metadata,
-        Element { u"sources", d->sources },
+        // XEP-0447: without sources, the element is left out, so that the file is pending
+        OptionalContent { !d->sources.isEmpty(), Element { u"sources", d->sources } },
     });
 }

@@ -661,10 +661,6 @@ private:
     Q_SLOT void cancelFinished();
     Q_SLOT void severalFiles();
     Q_SLOT void withoutEventLoop();
-    Q_SLOT void verify_data();
-    Q_SLOT void verify();
-    Q_SLOT void verifyReadError();
-    Q_SLOT void verifyCancel();
 };
 
 void tst_Hashing::sizes_data()
@@ -861,57 +857,6 @@ void tst_Hashing::withoutEventLoop()
     thread->start();
     QVERIFY(thread->wait(30000));
     QCOMPARE(hash, QCryptographicHash::hash(data, QCryptographicHash::Sha256));
-}
-
-void tst_Hashing::verify_data()
-{
-    QTest::addColumn<QList<QXmppHash>>("hashes");
-    QTest::addColumn<std::size_t>("result");
-
-    constexpr std::size_t NoStrongHashes = 0;
-    constexpr std::size_t NotMatching = 1;
-    constexpr std::size_t Verified = 2;
-
-    const auto md5 = makeHash(HashAlgorithm::Md5, QCryptographicHash::hash("abc", QCryptographicHash::Md5));
-    const auto sha256 = makeHash(HashAlgorithm::Sha256, QCryptographicHash::hash("abc", QCryptographicHash::Sha256));
-    const auto blake2b = makeHash(HashAlgorithm::Blake2b_256, QCryptographicHash::hash("abc", QCryptographicHash::Blake2b_256));
-    const auto wrong = makeHash(HashAlgorithm::Blake2b_256, QByteArray(32, 'x'));
-
-    QTest::newRow("none") << QList<QXmppHash>() << NoStrongHashes;
-    QTest::newRow("only insecure") << QList { md5 } << NoStrongHashes;
-    QTest::newRow("sha-256") << QList { sha256 } << Verified;
-    QTest::newRow("several") << QList { md5, blake2b, sha256 } << Verified;
-    QTest::newRow("wrong") << QList { wrong } << NotMatching;
-    QTest::newRow("strongest wrong") << QList { wrong, sha256 } << NotMatching;
-}
-
-void tst_Hashing::verify()
-{
-    QFETCH(QList<QXmppHash>, hashes);
-    QFETCH(std::size_t, result);
-
-    auto future = verifyHashes(openBuffer("abc"), { hashes.begin(), hashes.end() });
-    future.waitForFinished();
-    QCOMPARE(future.result()->result.index(), result);
-    QVERIFY(future.result()->data);
-}
-
-void tst_Hashing::verifyReadError()
-{
-    auto device = std::make_unique<BrokenDevice>(10 * BUFFER_SIZE, 2 * BUFFER_SIZE, u"Read error"_s);
-    auto result = wait(verifyHashes(std::move(device), { makeHash(HashAlgorithm::Sha256, QByteArray(32, 'x')) }));
-    QCOMPARE(expectVariant<QXmppError>(result->result).description, u"Read error"_s);
-}
-
-void tst_Hashing::verifyCancel()
-{
-    EndlessDevice::Counters counters;
-    auto future = verifyHashes(std::make_unique<EndlessDevice>(counters), { makeHash(HashAlgorithm::Sha256, QByteArray(32, 'x')) });
-    QTRY_COMPARE(counters.started.load(), 1);
-    future.cancel();
-    QTRY_VERIFY(future.isFinished());
-    QCOMPARE(future.resultCount(), 0);
-    QTRY_COMPARE(counters.devices.load(), 0);
 }
 
 // The application must not wait for large files when it exits. Files are still hashed if an

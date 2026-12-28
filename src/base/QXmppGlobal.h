@@ -10,6 +10,7 @@
 
 #include "qxmpp_export.h"
 
+#include <utility>
 #include <variant>
 
 #include <QString>
@@ -227,6 +228,37 @@ struct Cancelled { };
     \since QXmpp 1.7
 */
 struct TimeoutError { };
+
+/*!
+    \class QXmpp::Required
+    \inmodule QXmpp
+    \inheaderfile QXmppGlobal.h
+
+    \brief Member of an aggregate that must be initialized.
+
+    It is implicitly created from a \a T, but has no default constructor. Leaving out the member
+    in the initializer of the aggregate is therefore an error instead of using an empty value.
+
+    \since QXmpp 1.18
+*/
+template<typename T>
+class Required
+{
+public:
+    /*! Creates the member with \a value. */
+    Required(T value) : m_value(std::move(value)) { }
+
+    /*! Returns the value. */
+    const T &value() const { return m_value; }
+    /*! Returns the value. */
+    operator const T &() const { return m_value; }
+
+    /*! Returns whether the value equals the one of \a other. */
+    bool operator==(const Required &other) const = default;
+
+private:
+    T m_value;
+};
 
 /*!
     \typealias QXmpp::Result

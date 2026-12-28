@@ -82,7 +82,9 @@ meaningful value, e.g. no devices. Its state is documented.
 Plain structs for arguments, options and results are aggregates, so they can be created with
 designated initializers, e.g. \c{{ .filePath = path }}. Each member has a default member
 initializer, also if it is only \c{= {}}, so members that are left out cause no warnings
-(\c{-Wmissing-field-initializers}). New members are only appended, so existing initializers
+(\c{-Wmissing-field-initializers}). The exception are members that must not be forgotten, e.g.
+because an empty value is less secure: they have the type QXmpp::Required and no initializer, so
+leaving them out is an error. New members are only appended, so existing initializers
 stay valid.
 
 \section1 Compatibility
