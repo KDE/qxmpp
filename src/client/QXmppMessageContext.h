@@ -52,6 +52,7 @@ public:
     DecryptionState decryptionState() const;
     const QString &encryptionNamespace() const;
     const std::optional<QXmppE2eeMetadata> &e2eeMetadata() const;
+    bool isFullyEncrypted() const;
     const std::optional<QXmppError> &decryptionError() const;
 
     // Typed data of extensions, e.g. MUC attaches its occupant info, MAM its archive ID.

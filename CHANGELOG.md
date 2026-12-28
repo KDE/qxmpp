@@ -144,6 +144,7 @@ QXmpp 1.18.0 (UNRELEASED)
  - MUC: Always submit required and hidden fields of the room configuration form (@lnj, !909)
  - MUC: Fix `QXmpp::Muc::RoomInfo::subjectChangeable()` for services using `muc#roominfo_changesubject` or `muc#roomconfig_changesubject` (@lnj, !909)
  - MUC: Ignore `muc#user` and `occupant-id` elements of stanzas containing several of them, one of them may be forged (@lnj, !909)
+ - Add `QXmpp::Messages::Context::isFullyEncrypted()` (@lnj, !875)
 
 Breaking changes:
  - MUC: Rename the new MUC API, which was not finalized yet: `QXmppMucManagerV2` to `QXmpp::MucManager`, `QXmppMucRoomV2` to `QXmpp::Muc::Room` and `QXmppMucParticipant` to `QXmpp::Muc::Occupant`; participants are called occupants, e.g. `occupants()`, `occupantJoined()` and `self()` instead of `selfParticipant()`. The header is still `QXmppMucManagerV2.h` (@lnj, !909)
