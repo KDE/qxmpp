@@ -337,7 +337,7 @@ published, it is shown next to the implemented version.
     \li 1.0 (latest: 1.1)
     \li complete
     \li 1.2
-    \li
+    \li Data is not served via IQ requests
 \row
     \li \target xep-0237
         \xep{0237}{Roster Versioning}
@@ -488,10 +488,10 @@ published, it is shown next to the implemented version.
 \row
     \li \target xep-0363
         \xep{0363}{HTTP File Upload}
-    \li 1.0.0 (latest: 1.2.0)
-    \li complete
+    \li 1.2.0
+    \li partial
     \li 1.1
-    \li
+    \li No upload purposes, header names are case-sensitive and repeated headers are not kept
 \row
     \li \target xep-0367
         \xep{0367}{Message Attaching}
