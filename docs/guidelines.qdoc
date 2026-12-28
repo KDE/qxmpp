@@ -54,6 +54,37 @@ arguments, stop further handlers or are awaited. Extensions also notify each oth
 which needs no common header. Notifications for applications that do not influence the
 processing are signals, or QBindable properties for state.
 
+The arguments of hooks follow the role they play for the handlers:
+
+\list
+\li Data the handlers only read is passed as \c{const &}, e.g. the received stanza.
+\li State the handlers change one after another is a plain value type passed as \c{T &}, e.g.
+    QXmpp::Messages::OutgoingMessage. It belongs to the code running the hook and stays valid
+    until the task of each handler has finished, also after a timeout of the caller, so
+    asynchronous handlers can change it when their work is done. Changes after a timeout are
+    ignored.
+\li Where only one handler answers, it returns its answer (in a QXmppTask for asynchronous
+    hooks), e.g. QXmpp::Iq::Received.
+\li Handlers that consume or filter something return QXmpp::HookResult.
+\endlist
+
+Hook arguments are no handles with shared state: copies of a value type must not change the
+original. Handles with QBindable state are for long running operations returned to the
+application, e.g. QXmpp::FileSharing::Sending.
+
+Handles of operations, e.g. QXmppTask or QXmpp::FileSharing::Download, are only created by the
+code that starts the operation. They have no public default constructor, so there is no handle
+without an operation and no state that would have to be invented for it. Applications that
+assign a handle later use \c std::optional. Watches of data that is observed, e.g.
+QXmpp::Omemo::DeviceWatch, may have a public default constructor if the empty watch is a
+meaningful value, e.g. no devices. Its state is documented.
+
+Plain structs for arguments, options and results are aggregates, so they can be created with
+designated initializers, e.g. \c{{ .filePath = path }}. Each member has a default member
+initializer, also if it is only \c{= {}}, so members that are left out cause no warnings
+(\c{-Wmissing-field-initializers}). New members are only appended, so existing initializers
+stay valid.
+
 \section1 Compatibility
 
 QXmpp is source compatible between minor versions, but not binary compatible: the ABI changes
