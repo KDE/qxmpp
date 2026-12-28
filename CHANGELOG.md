@@ -159,6 +159,12 @@ QXmpp 1.18.0 (UNRELEASED)
  - Deprecate `QXmppFileShare::setEncryptedSourecs()`, use `setEncryptedSources()` (@lnj, !875)
  - FileShare: Leave out empty `<sources/>` elements and empty IDs of attached sources (XEP-0447) (@lnj, !875)
  - FileSharingManager: Downloads without a supported source fail instead of never finishing, cancelled downloads are reported as cancelled and uploads of files changed meanwhile fail; FileMetadata: Ignore parameters of media types and invalid numbers (@lnj, !875)
+ - EncryptedFileSharingProvider: Add `setCipher()` to choose the cipher of uploaded files (@lnj, !873)
+ - FileSharingManager: Cut off additional bytes of decrypted files using the size in the metadata, as specified by XEP-0448; downloads larger than that size by more than 10 % (or at all for files without a strong hash) are aborted (@lnj, !873)
+ - FileSharing: Report errors of writing decrypted files and abort the download (@lnj, !873)
+ - EncryptedFileSharingProvider: Fix uploads failing or stalling when the request is sent again, e.g. after the server closed a reused connection (@lnj, !873)
+ - EncryptedFileSharingProvider: Fix crashes with received files with too short keys or IVs or without sources (@lnj, !875)
+ - FileMetadata: Fix parsing invalid sizes and, on platforms with 32-bit `long`, sizes of 4 GiB or more (@lnj, !875)
 
 Breaking changes:
  - FileSharingManager: Uploaded files get a random name with their extension by default, see `setUploadFilename()` (@lnj, !875)
@@ -214,6 +220,7 @@ Breaking changes:
  - MucManager: Add `createRoom()` with a `QXmpp::Muc::RoomConfig` creating, configuring and joining a room at once (@lnj, !909)
  - MucManager: Add `QXmpp::Muc::Room::watchConfig()` and `watchAvatar()`, which watch as long as the returned object exists; remove `setWatchRoomConfig()`, `setWatchAvatar()` and the parameter of `requestRoomConfig()` (@lnj, !909)
  - MucManager: Add `watchServices()`; deprecate `mucServices()`, `mucServiceInfos()` and `mucServicesLoaded()` (@lnj, !881)
+ - EncryptedFileSharingProvider: Files are encrypted with AES-256-GCM instead of AES-256-CBC by default; the authentication tag is appended to files encrypted with AES-GCM (recommended by XEP-0448); when downloading them, a valid tag or a matching strong hash is required. Older versions of QXmpp do not remove the tag and report a wrong checksum (@lnj, !873)
 
 QXmpp 1.17.2 (November 9, 2026)
 -------------------------------

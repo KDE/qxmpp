@@ -15,12 +15,11 @@
 #include "Async.h"
 #include "StringLiterals.h"
 
+#include <QFileDevice>
 #include <QMimeDatabase>
 
 using namespace QXmpp;
 using namespace QXmpp::Private;
-
-constexpr auto ENCRYPTION_DEFAULT_CIPHER = Aes256CbcPkcs7;
 
 /*!
     \class QXmppEncryptedFileSharingProvider
@@ -28,6 +27,12 @@ constexpr auto ENCRYPTION_DEFAULT_CIPHER = Aes256CbcPkcs7;
     \inheaderfile QXmppEncryptedFileSharingProvider.h
 
     Encrypts or decrypts files on the fly when uploading or downloading.
+
+    Since QXmpp 1.18, files are encrypted with AES-256-GCM by default and the authentication tag
+    is appended to files encrypted with AES-GCM, as recommended by
+    \xep{0448}{Encryption for stateless file sharing}. Downloaded files encrypted with AES-GCM must
+    either end with a valid tag or match a strong hash of the file share. QXmpp 1.17 and older do
+    not remove the tag, so the hashes of such files do not match there.
 
     \since QXmpp 1.5
 */
@@ -37,6 +42,7 @@ class QXmppEncryptedFileSharingProviderPrivate
 public:
     QXmppFileSharingManager *manager;
     std::shared_ptr<QXmppFileSharingProvider> uploadBaseProvider;
+    Cipher cipher = Aes256GcmNoPad;
 };
 
 /*!
@@ -57,6 +63,30 @@ QXmppEncryptedFileSharingProvider::QXmppEncryptedFileSharingProvider(
 
 QXmppEncryptedFileSharingProvider::~QXmppEncryptedFileSharingProvider() = default;
 
+/*!
+    Returns the cipher used to encrypt uploaded files.
+
+    \since QXmpp 1.18
+*/
+Cipher QXmppEncryptedFileSharingProvider::cipher() const
+{
+    return d->cipher;
+}
+
+/*!
+    Sets the \a cipher used to encrypt uploaded files, by default QXmpp::Aes256GcmNoPad.
+
+    Recipients of an encryption protecting only the body of messages (e.g. OMEMO 0) can only
+    receive files encrypted with QXmpp::Aes256GcmNoPad, as an \c aesgcm:// URL in the body
+    (\xep{0454}{OMEMO Media Sharing}), see QXmppFileSharingManager.
+
+    \since QXmpp 1.18
+*/
+void QXmppEncryptedFileSharingProvider::setCipher(Cipher cipher)
+{
+    d->cipher = cipher;
+}
+
 auto QXmppEncryptedFileSharingProvider::downloadFile(const std::any &source,
                                                      std::unique_ptr<QIODevice> target,
                                                      std::function<void(quint64, quint64)> reportProgress,
@@ -70,18 +100,32 @@ auto QXmppEncryptedFileSharingProvider::downloadFile(const std::any &source,
         qFatal("QXmppEncryptedFileSharingProvider::downloadFile can only handle QXmppEncryptedFileSource sources");
     }
 
-    if (encryptedSource.httpSources().isEmpty()) {
-        reportFinished(QXmppError { u"The encrypted file has no source"_s, {} });
+    const auto httpSources = encryptedSource.httpSources();
+    if (httpSources.isEmpty()) {
+        reportFinished(QXmppError { u"The encrypted file has no sources."_s, {} });
         return {};
     }
 
     auto output = std::make_unique<Encryption::DecryptionDevice>(std::move(target), encryptedSource.cipher(), encryptedSource.key(), encryptedSource.iv());
 
     // find provider for source of encrypted file
-    std::any httpSource = encryptedSource.httpSources().front();
+    std::any httpSource = httpSources.constFirst();
     if (auto provider = d->manager->providerForSource(httpSource)) {
         auto onFinished = [decryptDevice = output.get(), reportFinished = std::move(reportFinished)](DownloadResult result) {
-            decryptDevice->finish();
+            const auto decryptResult = decryptDevice->finish();
+            if (std::holds_alternative<Success>(result) && decryptResult == Encryption::DecryptionDevice::WriteError) {
+                reportFinished(QXmppError { decryptDevice->errorString(), QFileDevice::WriteError });
+                return;
+            }
+            if (std::holds_alternative<Success>(result) && decryptResult != Encryption::DecryptionDevice::Success) {
+                std::any error;
+                if (decryptResult == Encryption::DecryptionDevice::Unauthenticated) {
+                    // accepted by the manager if a hash matches
+                    error = Encryption::UnauthenticatedDataError {};
+                }
+                reportFinished(QXmppError { u"Could not decrypt the downloaded file: the data is invalid or has been modified."_s, std::move(error) });
+                return;
+            }
             reportFinished(std::move(result));
         };
 
@@ -98,7 +142,7 @@ auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> da
                                                    std::function<void(UploadResult)> reportFinished)
     -> std::shared_ptr<Upload>
 {
-    auto cipher = ENCRYPTION_DEFAULT_CIPHER;
+    auto cipher = d->cipher;
     auto key = Encryption::generateKey(cipher);
     auto iv = Encryption::generateInitializationVector(cipher);
     if (key.isEmpty() || iv.isEmpty()) {

@@ -7,8 +7,13 @@
 #include "Crypto.h"
 #include "StringLiterals.h"
 
-#include <QByteArray>
+#include <algorithm>
 
+#include <QByteArray>
+#include <QFileDevice>
+#include <QFileInfo>
+
+#undef max
 #undef min
 
 using namespace QXmpp::Private::Crypto;
@@ -28,6 +33,18 @@ static std::size_t keySize(QXmpp::Cipher cipher)
     case Aes256GcmNoPad:
     case Aes256CbcPkcs7:
         return AES256_KEY_SIZE;
+    }
+    Q_UNREACHABLE();
+}
+
+static qsizetype tagSize(QXmpp::Cipher cipher)
+{
+    switch (cipher) {
+    case Aes128GcmNoPad:
+    case Aes256GcmNoPad:
+        return 16;
+    case Aes256CbcPkcs7:
+        return 0;
     }
     Q_UNREACHABLE();
 }
@@ -76,11 +93,23 @@ QByteArray generateInitializationVector(QXmpp::Cipher config)
     Q_UNREACHABLE();
 }
 
+// The size and modification time of a file, to detect changes.
+static std::optional<std::pair<qint64, QDateTime>> fileState(const QIODevice &device)
+{
+    if (const auto *file = qobject_cast<const QFileDevice *>(&device); file && !file->fileName().isEmpty()) {
+        const QFileInfo info(file->fileName());
+        return std::pair { info.size(), info.lastModified() };
+    }
+    return {};
+}
+
 EncryptionDevice::EncryptionDevice(std::unique_ptr<QIODevice> input,
                                    Cipher config,
                                    const QByteArray &key,
                                    const QByteArray &iv)
     : m_cipherConfig(config),
+      m_key(key),
+      m_iv(iv),
       m_input(std::move(input)),
       m_cipher(std::make_unique<CipherContext>(
           config,
@@ -94,6 +123,7 @@ EncryptionDevice::EncryptionDevice(std::unique_ptr<QIODevice> input,
     Q_ASSERT(m_outputBuffer.empty());
 
     setOpenMode(m_input->openMode() & QIODevice::ReadOnly);
+    m_fileState = fileState(*m_input);
 }
 
 EncryptionDevice::~EncryptionDevice() = default;
@@ -118,7 +148,7 @@ qint64 EncryptionDevice::size() const
     switch (m_cipherConfig) {
     case Aes128GcmNoPad:
     case Aes256GcmNoPad:
-        return m_input->size();
+        return m_input->size() + tagSize(m_cipherConfig);
     case Aes256CbcPkcs7: {
         // padding is done with 128 bits blocks
         return roundUpToBlockSize(m_input->size(), AES_BLOCK_SIZE);
@@ -163,7 +193,12 @@ qint64 EncryptionDevice::readData(char *data, qint64 len)
         auto processed = m_cipher->update(inputBuffer);
         if (!m_finalized && m_input->atEnd()) {
             m_finalized = true;
-            processed += m_cipher->finalize();
+            auto finalized = m_cipher->finalize();
+            if (!finalized) {
+                setErrorString(u"Could not finalize the encryption"_s);
+                return -1;
+            }
+            processed += *finalized;
         }
 
         // split up into part for user and put rest into output buffer
@@ -192,6 +227,34 @@ bool EncryptionDevice::atEnd() const
     return m_finalized && m_outputBuffer.empty();
 }
 
+bool EncryptionDevice::seek(qint64 pos)
+{
+    // e.g. QNetworkAccessManager sends a request again from the start if the connection has been
+    // closed before the response
+    if (pos == 0) {
+        // Encrypting other data with the same key and IV would reveal the data (and for AES-GCM the
+        // key used for the tag) to anyone getting both.
+        if (m_fileState && fileState(*m_input) != m_fileState) {
+            setErrorString(u"The file has been changed while uploading it"_s);
+            return false;
+        }
+        if (!m_input->seek(0)) {
+            setErrorString(m_input->errorString());
+            return false;
+        }
+        m_cipher = std::make_unique<CipherContext>(m_cipherConfig, Crypto::Encrypt, m_key, m_iv);
+        m_outputBuffer.clear();
+        m_finalized = false;
+        return QIODevice::seek(0);
+    }
+    // The encryption can not continue at another position.
+    if (pos == QIODevice::pos()) {
+        return QIODevice::seek(pos);
+    }
+    setErrorString(u"Encrypted data can only be read again from the start"_s);
+    return false;
+}
+
 DecryptionDevice::DecryptionDevice(std::unique_ptr<QIODevice> input,
                                    Cipher config,
                                    const QByteArray &key,
@@ -210,6 +273,8 @@ DecryptionDevice::DecryptionDevice(std::unique_ptr<QIODevice> input,
     Q_ASSERT(m_outputBuffer.empty());
 
     setOpenMode(m_output->openMode() & QIODevice::WriteOnly);
+
+    // Key and IV are set by the sender of the file, decrypting fails if they are invalid.
 }
 
 DecryptionDevice::~DecryptionDevice() = default;
@@ -247,26 +312,40 @@ qint64 DecryptionDevice::writeData(const char *data, qint64 len)
         return -1;
     }
 
-    auto decrypted = m_cipher->update(QByteArray(data, len));
-    if (m_output->write(decrypted.constData(), decrypted.size()) != decrypted.size()) {
+    // The last bytes may be the authentication tag, this is only known in finish().
+    m_pending.append(data, len);
+    const auto size = std::max<qsizetype>(m_pending.size() - tagSize(m_cipherConfig), 0);
+
+    const auto decrypted = m_cipher->update(m_pending.first(size));
+    m_pending.remove(0, size);
+    if (m_output->write(decrypted) != decrypted.size()) {
         setErrorString(m_output->errorString());
         return -1;
     }
     return len;
 }
 
-void DecryptionDevice::finish()
+DecryptionDevice::Result DecryptionDevice::finish()
 {
     // the cipher can only be finalized once
     if (m_finished) {
-        return;
+        return m_result;
     }
     m_finished = true;
 
-    auto finalized = m_cipher->finalize();
-    if (!finalized.isEmpty()) {
-        m_output->write(finalized.constData(), finalized.size());
+    // without a tag, e.g. for AES-CBC, nothing is pending
+    auto output = m_cipher->finalize(m_pending);
+    if (output) {
+        m_result = Success;
+    } else if (tagSize(m_cipherConfig) > 0) {
+        m_result = Unauthenticated;
+        output = m_cipher->update(m_pending);
     }
+    if (output && m_output->write(*output) != output->size()) {
+        setErrorString(m_output->errorString());
+        m_result = WriteError;
+    }
+    return m_result;
 }
 
 }  // namespace QXmpp::Private::Encryption

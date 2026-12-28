@@ -39,7 +39,9 @@
 #include "QXmppUploadRequestManager.h"
 
 #ifdef WITH_ENCRYPTION
+#include "QXmppEncryptedFileSharingProvider.h"
 #include "QXmppFileEncryption.h"
+#include "QXmppFileSharingManager.h"
 
 #include <openssl/err.h>
 #endif
@@ -70,6 +72,7 @@
 #include <QObject>
 #include <QSignalSpy>
 #include <QSslKey>
+#include <QSslServer>
 #include <QSslSocket>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -146,6 +149,8 @@ private:
     Q_SLOT void testUploadInsecureSlot();
     Q_SLOT void testUploadErrors_data();
     Q_SLOT void testUploadErrors();
+    Q_SLOT void testUploadEncrypted_data();
+    Q_SLOT void testUploadEncrypted();
 };
 
 void tst_QXmppHttpUploadManager::testUploadServices()
@@ -351,7 +356,10 @@ public:
     int status = 201;
     // the connection is closed after receiving this many bytes of the body if not negative
     qsizetype closeAfter = -1;
-    QByteArray received;
+    // number of connections closed without a response after receiving the whole body
+    int closeWithoutResponse = 0;
+    // headers and bodies of the received requests
+    QList<std::pair<QByteArray, QByteArray>> requests;
 
 protected:
     void incomingConnection(qintptr socketDescriptor) override
@@ -361,33 +369,43 @@ protected:
         socket->setLocalCertificate(QSslCertificate(UntrustedCertificate.toByteArray()));
         socket->setPrivateKey(QSslKey(UntrustedCertificateKey.toByteArray(), QSsl::Ec));
         connect(socket, &QSslSocket::readyRead, this, [this, socket] {
-            received += socket->readAll();
-            const auto end = received.indexOf("\r\n\r\n");
+            auto &buffer = buffers[socket];
+            buffer += socket->readAll();
+            const auto end = buffer.indexOf("\r\n\r\n");
             if (end < 0) {
                 return;
             }
             static const QRegularExpression lengthHeader(u"content-length: *(\\d+)"_s, QRegularExpression::CaseInsensitiveOption);
-            const auto match = lengthHeader.match(QString::fromLatin1(received.first(end)));
+            const auto match = lengthHeader.match(QString::fromLatin1(buffer.first(end)));
             const auto length = match.hasMatch() ? match.captured(1).toLongLong() : 0;
-            const auto bodySize = received.size() - end - 4;
+            const auto bodySize = buffer.size() - end - 4;
             if (closeAfter >= 0 && bodySize >= closeAfter) {
+                buffers.remove(socket);
                 socket->disconnectFromHost();
             } else if (bodySize >= length) {
+                requests.append({ buffer.first(end), buffer.mid(end + 4) });
+                buffers.remove(socket);
+                if (closeWithoutResponse > 0) {
+                    closeWithoutResponse--;
+                    socket->disconnectFromHost();
+                    return;
+                }
                 socket->write("HTTP/1.1 " + QByteArray::number(status) + " Status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 socket->disconnectFromHost();
             }
         });
         socket->startServerEncryption();
     }
+
+private:
+    QHash<QSslSocket *, QByteArray> buffers;
 };
 
-// Uploads to the HTTPS server of the test, returns the result of the upload.
-static QXmppHttpUpload::Result uploadToServer(QTcpServer &server, const QByteArray &data, const QString &scheme = u"https"_s)
+// Adds an HTTP File Upload manager with a discovered upload service to the client.
+static QXmppHttpUploadManager *addUploadService(TestClient &test, QNetworkAccessManager *netManager)
 {
-    TestClient test;
     test.configuration().setJid(u"juliet@capulet.example"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
-    auto *netManager = new QNetworkAccessManager(&test);
     QObject::connect(netManager, &QNetworkAccessManager::sslErrors, netManager, [](QNetworkReply *reply, const QList<QSslError> &) {
         reply->ignoreSslErrors();
     });
@@ -406,6 +424,27 @@ static QXmppHttpUpload::Result uploadToServer(QTcpServer &server, const QByteArr
                                        "<identity category='store' type='file'/>"
                                        "<feature var='urn:xmpp:http:upload:0'/>"
                                        "</query></iq>");
+    return manager;
+}
+
+// Answers the next slot request with a slot on the server.
+static void answerSlotRequest(TestClient &test, const QTcpServer &server)
+{
+    QTRY_VERIFY(test.hasPacket());
+    const auto request = test.takePacket();
+    static const QRegularExpression idAttribute(u"id=['\"]([^'\"]+)['\"]"_s);
+    const auto id = idAttribute.match(request).captured(1);
+    const auto url = u"https://127.0.0.1:%1/file"_s.arg(server.serverPort());
+    test.inject(u"<iq id='" + id + u"' from='upload.capulet.example' type='result'>"
+                                   "<slot xmlns='urn:xmpp:http:upload:0'><put url='" +
+                url + u"'/><get url='" + url + u"'/></slot></iq>");
+}
+
+// Uploads to the HTTPS server of the test, returns the result of the upload.
+static QXmppHttpUpload::Result uploadToServer(QTcpServer &server, const QByteArray &data, const QString &scheme = u"https"_s)
+{
+    TestClient test;
+    auto *manager = addUploadService(test, new QNetworkAccessManager(&test));
 
     auto buffer = std::make_unique<QBuffer>();
     buffer->setData(data);
@@ -482,7 +521,70 @@ void tst_QXmppHttpUploadManager::testUploadInsecureSlot()
 
     const auto result = uploadToServer(server, "data"_ba, u"http"_s);
     QVERIFY(std::holds_alternative<QXmppError>(result));
-    QVERIFY(server.received.isEmpty());
+    QVERIFY(server.requests.isEmpty());
+}
+
+void tst_QXmppHttpUploadManager::testUploadEncrypted_data()
+{
+    QTest::addColumn<int>("closeWithoutResponse");
+
+    QTest::newRow("uploaded") << 0;
+    // Qt sends the request again, reading the file from the start
+    QTest::newRow("resent") << 1;
+}
+
+// A file is encrypted and uploaded via HTTPS by the file sharing manager.
+void tst_QXmppHttpUploadManager::testUploadEncrypted()
+{
+    QFETCH(int, closeWithoutResponse);
+
+    if (!QSslSocket::supportsSsl()) {
+        QSKIP("TLS is not supported");
+    }
+    RespondingHttpsServer server;
+    server.closeWithoutResponse = closeWithoutResponse;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+
+    TestClient test;
+    auto *netManager = new QNetworkAccessManager(&test);
+    auto *uploadManager = addUploadService(test, netManager);
+    auto *manager = test.addNewExtension<QXmppFileSharingManager>();
+    auto httpProvider = std::make_shared<QXmppHttpFileSharingProvider>(uploadManager, netManager);
+    manager->registerProvider(httpProvider);
+    manager->registerProvider(std::make_shared<QXmppEncryptedFileSharingProvider>(manager, httpProvider));
+
+    QByteArray data;
+    for (int i = 0; i < 100'000; i++) {
+        data += char(i);
+    }
+    QTemporaryDir directory;
+    const auto path = directory.filePath(u"file.bin"_s);
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(data);
+    file.close();
+
+    auto upload = manager->uploadFile(path, QXmpp::FileSharing::UploadEncryption::Encrypted);
+    answerSlotRequest(test, server);
+    auto task = upload.result();
+    QTRY_VERIFY_WITH_TIMEOUT(task.isFinished(), 10000);
+    const auto uploaded = expectFutureVariant<QXmpp::FileSharing::Uploaded>(task);
+    QCOMPARE(upload.bytesTransferred().value(), upload.bytesTotal().value());
+
+    QCOMPARE(server.requests.size(), closeWithoutResponse + 1);
+    const auto &[head, body] = server.requests.constLast();
+    QVERIFY(head.startsWith("PUT /file"));
+    // the data and the authentication tag of AES-GCM
+    QVERIFY(head.toLower().contains(QByteArray("content-length: " + QByteArray::number(data.size() + 16))));
+    QCOMPARE(body.size(), data.size() + 16);
+    for (const auto &request : std::as_const(server.requests)) {
+        QCOMPARE(request.second, body);
+    }
+
+    QCOMPARE(uploaded.fileShare.encryptedSources().size(), 1);
+    const auto &source = uploaded.fileShare.encryptedSources().constFirst();
+    QCOMPARE(source.cipher(), Aes256GcmNoPad);
+    QCOMPARE(Encryption::process(body, source.cipher(), Encryption::Decode, source.key(), source.iv()), data);
 }
 
 // A cancelled upload is reported as cancelled, although the aborted request fails.
@@ -1286,16 +1388,47 @@ class tst_QXmppFileEncryption : public QObject
     Q_OBJECT
 
 private:
+    // host names are on the internet, without resolving them
+    Q_SLOT void init()
+    {
+        setHostLookup([](const QString &) { return QList { QHostAddress(u"1.1.1.1"_s) }; });
+    }
+    Q_SLOT void cleanup() { setHostLookup({}); }
     Q_SLOT void basic();
+    Q_SLOT void invalidSources();
     Q_SLOT void deviceEncrypt();
     Q_SLOT void deviceDecrypt_data();
     Q_SLOT void deviceDecrypt();
+    Q_SLOT void deviceEncryptChangedFile();
     Q_SLOT void paddingSize();
     Q_SLOT void deviceEncryptReadAfterEnd();
     Q_SLOT void deviceDecryptFinishTwice();
+    Q_SLOT void deviceDecryptWriteError();
     Q_SLOT void errorQueueCleared();
     Q_SLOT void invalidKeyOrIv();
+    Q_SLOT void processInvalid();
+    Q_SLOT void gcmKnownVector();
+    Q_SLOT void gcmTag();
+    Q_SLOT void gcmTagMismatch_data();
+    Q_SLOT void gcmTagMismatch();
+    Q_SLOT void gcmWithoutTag();
+    Q_SLOT void gcmChunked();
+    Q_SLOT void downloadAesGcmHash_data();
+    Q_SLOT void downloadAesGcmHash();
+    Q_SLOT void downloadCutOff_data();
+    Q_SLOT void downloadCutOff();
+    Q_SLOT void downloadCutOffLarge_data();
+    Q_SLOT void downloadCutOffLarge();
+    Q_SLOT void downloadAbortTooLarge_data();
+    Q_SLOT void downloadAbortTooLarge();
+    Q_SLOT void downloadUnencryptedNotCutOff();
+    Q_SLOT void metadataSize_data();
+    Q_SLOT void metadataSize();
 };
+
+// also tests the deprecated downloadFile() writing into a QIODevice
+QT_WARNING_PUSH
+QT_WARNING_DISABLE_DEPRECATED
 
 void tst_QXmppFileEncryption::basic()
 {
@@ -1308,6 +1441,36 @@ void tst_QXmppFileEncryption::basic()
     qDebug() << data.size() << "->" << encrypted.size();
     auto decrypted = process(encrypted, Aes256CbcPkcs7, Decode, key, iv);
     QCOMPARE(decrypted, data);
+}
+
+// Keys, IVs and sources of received files may be invalid.
+void tst_QXmppFileEncryption::invalidSources()
+{
+    QByteArray data = "This is an example text message";
+    QByteArray key = "12345678901234567890123456789012";
+    QByteArray iv = "1234567890123456";
+
+    QXmppEncryptedFileSharingProvider provider(nullptr, nullptr);
+    bool failed = false;
+    auto buffer = std::make_unique<QBuffer>();
+    buffer->open(QIODevice::WriteOnly);
+    provider.downloadFile(std::any(QXmppEncryptedFileSource()), std::move(buffer), [](quint64, quint64) {}, [&](QXmppFileSharingProvider::DownloadResult &&result) { failed = std::holds_alternative<QXmppError>(result); });
+    QVERIFY(failed);
+
+    // too short keys and IVs are not read beyond their end
+    QVERIFY(process(data, Aes256CbcPkcs7, Encode, key, "short").isEmpty());
+    QVERIFY(process(data, Aes256CbcPkcs7, Encode, "short", iv).isEmpty());
+    for (auto cipher : { Aes128GcmNoPad, Aes256GcmNoPad, Aes256CbcPkcs7 }) {
+        for (const auto &[shortKey, shortIv] : { std::pair { QByteArray("short"), iv }, std::pair { key, QByteArray() } }) {
+            QByteArray output;
+            auto buffer = std::make_unique<QBuffer>(&output);
+            buffer->open(QIODevice::WriteOnly);
+            DecryptionDevice device(std::move(buffer), cipher, shortKey, shortIv);
+            device.write(data);
+            QVERIFY(device.finish() != DecryptionDevice::Success);
+            QVERIFY(output.isEmpty());
+        }
+    }
 }
 
 void tst_QXmppFileEncryption::deviceEncrypt()
@@ -1344,6 +1507,29 @@ void tst_QXmppFileEncryption::deviceDecrypt_data()
         << QByteArray("12345678901234567890123456789012");
 }
 
+// A changed file must not be encrypted again with the same key and IV.
+void tst_QXmppFileEncryption::deviceEncryptChangedFile()
+{
+    QTemporaryFile file;
+    QVERIFY(file.open());
+    file.write("data");
+    file.close();
+
+    auto input = std::make_unique<QFile>(file.fileName());
+    QVERIFY(input->open(QIODevice::ReadOnly));
+    EncryptionDevice device(std::move(input), Aes256GcmNoPad, QByteArray(32, 'k'), QByteArray(12, 'i'));
+    const auto encrypted = device.readAll();
+    QVERIFY(device.seek(0));
+    QCOMPARE(device.readAll(), encrypted);
+
+    QVERIFY(file.open());
+    file.write("other");
+    QVERIFY(file.setFileTime(QDateTime::currentDateTime().addSecs(10), QFileDevice::FileModificationTime));
+    file.close();
+    QVERIFY(!device.seek(0));
+    QVERIFY(device.errorString().contains(u"changed"));
+}
+
 void tst_QXmppFileEncryption::deviceDecrypt()
 {
     QFETCH(int, cipherId);
@@ -1365,6 +1551,15 @@ void tst_QXmppFileEncryption::deviceDecrypt()
 
     // compare with process() function
     QCOMPARE(encrypted, process(data, cipher, Encode, key, iv));
+
+    // read again from the start, e.g. when a request is sent again
+    QVERIFY(encDevice.seek(0));
+    QCOMPARE(encDevice.readAll(), encrypted);
+    QVERIFY(encDevice.seek(0));
+    QCOMPARE(encDevice.read(10), encrypted.first(10));
+    QVERIFY(!encDevice.seek(5));
+    QVERIFY(encDevice.reset());
+    QCOMPARE(encDevice.readAll(), encrypted);
 
     qDebug() << "Encrypted:" << data.size() << "->" << encrypted.size();
 
@@ -1443,6 +1638,32 @@ void tst_QXmppFileEncryption::deviceDecryptFinishTwice()
     QCOMPARE(ERR_peek_error(), 0UL);
 }
 
+// Errors of writing the decrypted data, e.g. because the disk is full, are reported.
+void tst_QXmppFileEncryption::deviceDecryptWriteError()
+{
+    class FailingDevice : public QIODevice
+    {
+    public:
+        FailingDevice() { open(QIODevice::WriteOnly); }
+        qint64 readData(char *, qint64) override { return -1; }
+        qint64 writeData(const char *, qint64) override
+        {
+            setErrorString(u"No space left on device"_s);
+            return -1;
+        }
+    };
+
+    QByteArray data = "This is an example text message";
+    QByteArray key = "12345678901234567890123456789012";
+    QByteArray iv = "1234567890123456";
+    auto encrypted = process(data, Aes256CbcPkcs7, Encode, key, iv);
+
+    DecryptionDevice device(std::make_unique<FailingDevice>(), Aes256CbcPkcs7, key, iv);
+    QCOMPARE(device.write(encrypted), -1);
+    QCOMPARE(device.errorString(), u"No space left on device"_s);
+    QCOMPARE(device.finish(), DecryptionDevice::WriteError);
+}
+
 void tst_QXmppFileEncryption::errorQueueCleared()
 {
     QByteArray key = "12345678901234567890123456789012";
@@ -1483,6 +1704,565 @@ void tst_QXmppFileEncryption::invalidKeyOrIv()
 
     QCOMPARE(ERR_peek_error(), 0UL);
 }
+
+void tst_QXmppFileEncryption::processInvalid()
+{
+    const auto key = generateKey(Aes256GcmNoPad);
+    const auto iv = generateInitializationVector(Aes256GcmNoPad);
+    const auto encrypted = process("data"_ba, Aes256GcmNoPad, Encode, key, iv);
+    QCOMPARE(encrypted.size(), 4 + 16);
+    QCOMPARE(process(encrypted, Aes256GcmNoPad, Decode, key, iv), "data"_ba);
+
+    // keys and IVs too short for the cipher
+    QVERIFY(process("data"_ba, Aes256GcmNoPad, Encode, key.left(24), iv).isEmpty());
+    QVERIFY(process(encrypted, Aes256GcmNoPad, Decode, key.left(24), iv).isEmpty());
+    QVERIFY(process("data"_ba, Aes256CbcPkcs7, Encode, key, iv.left(8)).isEmpty());
+    // shorter than the tag
+    QVERIFY(process(encrypted.left(15), Aes256GcmNoPad, Decode, key, iv).isEmpty());
+    QVERIFY(process({}, Aes256GcmNoPad, Decode, key, iv).isEmpty());
+    QCOMPARE(ERR_peek_error(), 0UL);
+}
+
+// Test case 14 of "The Galois/Counter Mode of Operation (GCM)" by McGrew and Viega, as other
+// implementations of OMEMO Media Sharing produce it.
+void tst_QXmppFileEncryption::gcmKnownVector()
+{
+    const QByteArray key(32, '\0');
+    const QByteArray iv(12, '\0');
+    const QByteArray data(16, '\0');
+    const auto expected = QByteArray::fromHex("cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919");
+    QCOMPARE(process(data, Aes256GcmNoPad, Encode, key, iv), expected);
+    QCOMPARE(process(expected, Aes256GcmNoPad, Decode, key, iv), data);
+}
+
+static QByteArray encryptWithDevice(const QByteArray &data, Cipher cipher, const QByteArray &key, const QByteArray &iv)
+{
+    auto input = data;
+    auto buffer = std::make_unique<QBuffer>(&input);
+    buffer->open(QIODevice::ReadOnly);
+    EncryptionDevice device(std::move(buffer), cipher, key, iv);
+    auto size = device.size();
+    auto encrypted = device.readAll();
+    [&] { QCOMPARE(encrypted.size(), size); }();
+    return encrypted;
+}
+
+static std::optional<QByteArray> decryptWithDevice(const QByteArray &data, Cipher cipher, const QByteArray &key, const QByteArray &iv, qsizetype chunkSize)
+{
+    QByteArray decrypted;
+    auto buffer = std::make_unique<QBuffer>(&decrypted);
+    buffer->open(QIODevice::WriteOnly);
+    DecryptionDevice device(std::move(buffer), cipher, key, iv);
+    for (qsizetype i = 0; i < data.size(); i += chunkSize) {
+        device.write(data.mid(i, chunkSize));
+    }
+    if (device.finish() != DecryptionDevice::Success) {
+        return {};
+    }
+    return decrypted;
+}
+
+void tst_QXmppFileEncryption::gcmTag()
+{
+    // test case 14 of the GCM specification (McGrew, Viega)
+    auto key = QByteArray(32, '\0');
+    auto iv = QByteArray(12, '\0');
+    auto data = QByteArray(16, '\0');
+    auto expected = QByteArray::fromHex("cea7403d4d606b6e074ec5d3baf39d18"
+                                        "d0d1c8a799996bf0265b98b5d48ab919");
+
+    QCOMPARE(process(data, Aes256GcmNoPad, Encode, key, iv), expected);
+    QCOMPARE(encryptWithDevice(data, Aes256GcmNoPad, key, iv), expected);
+    QCOMPARE(process(expected, Aes256GcmNoPad, Decode, key, iv), data);
+    QCOMPARE(decryptWithDevice(expected, Aes256GcmNoPad, key, iv, 1024), data);
+}
+
+void tst_QXmppFileEncryption::gcmTagMismatch_data()
+{
+    QTest::addColumn<int>("position");
+
+    QTest::newRow("ciphertext") << 0;
+    QTest::newRow("tag") << -1;
+}
+
+void tst_QXmppFileEncryption::gcmTagMismatch()
+{
+    QFETCH(int, position);
+
+    auto key = generateKey(Aes256GcmNoPad);
+    auto iv = generateInitializationVector(Aes256GcmNoPad);
+    auto encrypted = encryptWithDevice("This is an example text message", Aes256GcmNoPad, key, iv);
+    QVERIFY(decryptWithDevice(encrypted, Aes256GcmNoPad, key, iv, 1024));
+
+    auto &byte = encrypted[position < 0 ? encrypted.size() + position : position];
+    byte = char(byte ^ 1);
+    QVERIFY(!decryptWithDevice(encrypted, Aes256GcmNoPad, key, iv, 1024));
+    QVERIFY(process(encrypted, Aes256GcmNoPad, Decode, key, iv).isEmpty());
+
+    // without (complete) tag
+    QVERIFY(!decryptWithDevice(encrypted.left(10), Aes256GcmNoPad, key, iv, 1024));
+    QVERIFY(!decryptWithDevice({}, Aes256GcmNoPad, key, iv, 1024));
+    QCOMPARE(ERR_peek_error(), 0UL);
+}
+
+// Without a tag, all data is decrypted but reported as unauthenticated.
+void tst_QXmppFileEncryption::gcmWithoutTag()
+{
+    const auto key = generateKey(Aes256GcmNoPad);
+    const auto iv = generateInitializationVector(Aes256GcmNoPad);
+    for (auto size : { 0, 1, 15, 16, 17, 1000 }) {
+        const QByteArray data(size, 'a');
+        const auto encrypted = encryptWithDevice(data, Aes256GcmNoPad, key, iv).chopped(16);
+
+        QByteArray decrypted;
+        auto buffer = std::make_unique<QBuffer>(&decrypted);
+        buffer->open(QIODevice::WriteOnly);
+        DecryptionDevice device(std::move(buffer), Aes256GcmNoPad, key, iv);
+        device.write(encrypted);
+        device.close();
+        QCOMPARE(device.finish(), DecryptionDevice::Unauthenticated);
+        QCOMPARE(decrypted, data);
+    }
+    QCOMPARE(ERR_peek_error(), 0UL);
+}
+
+void tst_QXmppFileEncryption::gcmChunked()
+{
+    QByteArray data;
+    for (int i = 0; i < 1000; i++) {
+        data.append(char(i));
+    }
+
+    // encryption, read like an upload
+    for (auto size : { 0, 1, 15, 16, 17, 1000 }) {
+        const auto key = generateKey(Aes256GcmNoPad);
+        const auto iv = generateInitializationVector(Aes256GcmNoPad);
+        auto input = data.left(size);
+        const auto expected = encryptWithDevice(input, Aes256GcmNoPad, key, iv);
+        QCOMPARE(expected, process(input, Aes256GcmNoPad, Encode, key, iv));
+        for (auto chunkSize : { 1, 7, 16, 17, 1000 }) {
+            auto buffer = std::make_unique<QBuffer>(&input);
+            buffer->open(QIODevice::ReadOnly);
+            EncryptionDevice device(std::move(buffer), Aes256GcmNoPad, key, iv);
+            QByteArray encrypted;
+            for (auto chunk = device.read(chunkSize); !chunk.isEmpty(); chunk = device.read(chunkSize)) {
+                encrypted += chunk;
+            }
+            QCOMPARE(encrypted, expected);
+        }
+        QCOMPARE(decryptWithDevice(expected, Aes256GcmNoPad, key, iv, 7), data.left(size));
+    }
+
+    // legacy IV size of OMEMO Media Sharing
+    for (auto ivSize : { 12, 16 }) {
+        auto key = generateKey(Aes256GcmNoPad);
+        auto iv = QByteArray(ivSize, 'i');
+        auto encrypted = encryptWithDevice(data, Aes256GcmNoPad, key, iv);
+        QCOMPARE(encrypted.size(), data.size() + 16);
+        for (auto chunkSize : { 1, 7, 16, 17, 1000, 1016 }) {
+            QCOMPARE(decryptWithDevice(encrypted, Aes256GcmNoPad, key, iv, chunkSize), data);
+        }
+    }
+}
+
+// serves fixed data for all HTTP sources
+class FakeHttpProvider : public QXmppFileSharingProvider
+{
+public:
+    using SourceType = QXmppHttpFileSource;
+
+    explicit FakeHttpProvider(QByteArray data) : m_data(std::move(data)) { }
+
+    auto downloadFile(const std::any &, std::unique_ptr<QIODevice> target, std::function<void(quint64, quint64)>, std::function<void(DownloadResult)> reportFinished) -> std::shared_ptr<Download> override
+    {
+        // in chunks like a network reply
+        constexpr qsizetype CHUNK_SIZE = 10'000;
+        for (qsizetype i = 0; i < m_data.size(); i += CHUNK_SIZE) {
+            const auto chunk = m_data.mid(i, CHUNK_SIZE);
+            if (target->write(chunk) != chunk.size()) {
+                auto error = QXmppError::fromIoDevice(*target);
+                target->close();
+                reportFinished(std::move(error));
+                return {};
+            }
+        }
+        target->close();
+        reportFinished(Success {});
+        return {};
+    }
+    auto uploadFile(std::unique_ptr<QIODevice> source, const QXmppFileMetadata &, std::function<void(quint64, quint64)>, std::function<void(UploadResult)> reportFinished) -> std::shared_ptr<Upload> override
+    {
+        m_data = source->readAll();
+        reportFinished(std::any(QXmppHttpFileSource(QUrl(u"https://upload.example.org/file"_s))));
+        return {};
+    }
+    const QByteArray &data() const { return m_data; }
+
+private:
+    QByteArray m_data;
+};
+
+void tst_QXmppFileEncryption::downloadAesGcmHash_data()
+{
+    QTest::addColumn<bool>("tag");
+    QTest::addColumn<bool>("modified");
+    QTest::addColumn<std::optional<HashAlgorithm>>("hashAlgorithm");
+    QTest::addColumn<bool>("success");
+
+    const std::optional<HashAlgorithm> noHash;
+    const std::optional strong(HashAlgorithm::Sha256);
+    const std::optional weak(HashAlgorithm::Md5);
+    QTest::newRow("tag") << true << false << noHash << true;
+    QTest::newRow("tag+hash") << true << false << strong << true;
+    QTest::newRow("no-tag") << false << false << noHash << false;
+    QTest::newRow("no-tag+hash") << false << false << strong << true;
+    QTest::newRow("no-tag+weak-hash") << false << false << weak << false;
+    QTest::newRow("no-tag+hash+modified") << false << true << strong << false;
+    QTest::newRow("tag+hash+modified") << true << true << strong << false;
+}
+
+// The authentication tag is not needed if there is a strong hash (XEP-0448).
+void tst_QXmppFileEncryption::downloadAesGcmHash()
+{
+    QFETCH(bool, tag);
+    QFETCH(bool, modified);
+    QFETCH(std::optional<HashAlgorithm>, hashAlgorithm);
+    QFETCH(bool, success);
+
+    const QByteArray data(1000, 'a');
+    QXmppEncryptedFileSource source;
+    source.setCipher(Aes256GcmNoPad);
+    source.setKey(generateKey(Aes256GcmNoPad));
+    source.setIv(generateInitializationVector(Aes256GcmNoPad));
+    source.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/file"_s)) });
+
+    QXmppFileMetadata metadata;
+    if (hashAlgorithm) {
+        QXmppHash hash;
+        hash.setAlgorithm(*hashAlgorithm);
+        hash.setHash(QCryptographicHash::hash(data, *hashAlgorithm == HashAlgorithm::Md5 ? QCryptographicHash::Md5 : QCryptographicHash::Sha256));
+        metadata.setHashes({ hash });
+    }
+    QXmppFileShare file;
+    file.setMetadata(metadata);
+    file.setEncryptedSources({ source });
+
+    auto encrypted = process(data, Aes256GcmNoPad, Encode, source.key(), source.iv());
+    if (!tag) {
+        encrypted.chop(16);
+    }
+    if (modified) {
+        encrypted[500] = char(encrypted[500] ^ 1);
+    }
+
+    QXmppFileSharingManager manager;
+    auto httpProvider = std::make_shared<FakeHttpProvider>(encrypted);
+    manager.registerProvider(httpProvider);
+    manager.registerProvider(std::make_shared<QXmppEncryptedFileSharingProvider>(&manager, httpProvider));
+
+    QTemporaryDir dir;
+    const auto path = dir.filePath(u"file"_s);
+    auto output = std::make_unique<QFile>(path);
+    QVERIFY(output->open(QIODevice::WriteOnly));
+    auto download = manager.downloadFile(file, std::move(output));
+    QTRY_VERIFY(download->isFinished());
+
+    QCOMPARE(std::holds_alternative<QXmppFileDownload::Downloaded>(download->result()), success);
+    if (success) {
+        QFile result(path);
+        QVERIFY(result.open(QIODevice::ReadOnly));
+        QCOMPARE(result.readAll(), data);
+    }
+
+    // downloading into a directory reports why the data is rejected
+    auto task = manager.downloadFile(file, dir.filePath(u"directory"_s)).result();
+    QTRY_VERIFY(task.isFinished());
+    if (success) {
+        // the hash binds the sender to the content, the tag only authenticates the data
+        const auto expected = hashAlgorithm == HashAlgorithm::Sha256 ? QXmpp::FileSharing::Integrity::HashVerified : QXmpp::FileSharing::Integrity::Authenticated;
+        QCOMPARE(expectFutureVariant<QXmpp::FileSharing::Downloaded>(task).integrity, expected);
+    } else {
+        QCOMPARE(expectFutureVariant<QXmpp::FileSharing::TransferError>(task).type, QXmpp::FileSharing::TransferError::Type::IntegrityError);
+    }
+}
+
+void tst_QXmppFileEncryption::downloadCutOff_data()
+{
+    QTest::addColumn<int>("cipherId");
+    QTest::addColumn<bool>("tag");
+    QTest::addColumn<int>("padding");
+    QTest::addColumn<std::optional<uint64_t>>("size");
+    QTest::addColumn<bool>("success");
+    QTest::addColumn<int>("outputSize");
+
+    const std::optional<uint64_t> noSize;
+    const std::optional<uint64_t> size(1000);
+    QTest::newRow("gcm") << int(Aes256GcmNoPad) << true << 0 << size << true << 1000;
+    QTest::newRow("gcm-padding") << int(Aes256GcmNoPad) << true << 300 << size << true << 1000;
+    QTest::newRow("gcm-no-tag") << int(Aes256GcmNoPad) << false << 0 << size << true << 1000;
+    QTest::newRow("gcm-no-tag-padding") << int(Aes256GcmNoPad) << false << 300 << size << true << 1000;
+    // padding smaller than the tag
+    QTest::newRow("gcm-no-tag-small-padding") << int(Aes256GcmNoPad) << false << 7 << size << true << 1000;
+    QTest::newRow("cbc") << int(Aes256CbcPkcs7) << true << 0 << size << true << 1000;
+    QTest::newRow("cbc-padding") << int(Aes256CbcPkcs7) << true << 300 << size << true << 1000;
+    // up to 1 MiB is tolerated for small files
+    QTest::newRow("gcm-max-padding") << int(Aes256GcmNoPad) << true << 1024 * 1024 << size << true << 1000;
+    // unverified data does not stay in the file
+    QTest::newRow("gcm-too-large") << int(Aes256GcmNoPad) << true << 1024 * 1024 + 1 << size << false << 0;
+    QTest::newRow("cbc-too-large") << int(Aes256CbcPkcs7) << true << 2 * 1024 * 1024 << size << false << 0;
+    // the size is unknown: the padding is kept and the hash does not match
+    QTest::newRow("gcm-no-size") << int(Aes256GcmNoPad) << true << 0 << noSize << true << 1000;
+    QTest::newRow("gcm-padding-no-size") << int(Aes256GcmNoPad) << true << 300 << noSize << false << 0;
+    // wrong size: the hash does not match
+    QTest::newRow("gcm-size-too-small") << int(Aes256GcmNoPad) << true << 0 << std::optional<uint64_t>(999) << false << 0;
+    QTest::newRow("gcm-size-too-large") << int(Aes256GcmNoPad) << true << 0 << std::optional<uint64_t>(2000) << true << 1000;
+}
+
+// Additional bytes of decrypted files are cut off (XEP-0448).
+void tst_QXmppFileEncryption::downloadCutOff()
+{
+    QFETCH(int, cipherId);
+    QFETCH(bool, tag);
+    QFETCH(int, padding);
+    QFETCH(std::optional<uint64_t>, size);
+    QFETCH(bool, success);
+    QFETCH(int, outputSize);
+    const auto cipher = Cipher(cipherId);
+
+    const QByteArray data(1000, 'a');
+    QXmppEncryptedFileSource source;
+    source.setCipher(cipher);
+    source.setKey(generateKey(cipher));
+    source.setIv(generateInitializationVector(cipher));
+    source.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/file"_s)) });
+
+    QXmppHash hash;
+    hash.setAlgorithm(HashAlgorithm::Sha256);
+    hash.setHash(QCryptographicHash::hash(data, QCryptographicHash::Sha256));
+    QXmppFileMetadata metadata;
+    metadata.setSize(size);
+    metadata.setHashes({ hash });
+    QXmppFileShare file;
+    file.setMetadata(metadata);
+    file.setEncryptedSources({ source });
+
+    auto encrypted = process(data + QByteArray(padding, '\0'), cipher, Encode, source.key(), source.iv());
+    if (!tag) {
+        encrypted.chop(16);
+    }
+
+    QXmppFileSharingManager manager;
+    auto httpProvider = std::make_shared<FakeHttpProvider>(encrypted);
+    manager.registerProvider(httpProvider);
+    manager.registerProvider(std::make_shared<QXmppEncryptedFileSharingProvider>(&manager, httpProvider));
+
+    QTemporaryDir dir;
+    const auto path = dir.filePath(u"file"_s);
+    auto output = std::make_unique<QFile>(path);
+    QVERIFY(output->open(QIODevice::WriteOnly));
+    auto download = manager.downloadFile(file, std::move(output));
+    QTRY_VERIFY(download->isFinished());
+
+    QCOMPARE(std::holds_alternative<QXmppFileDownload::Downloaded>(download->result()), success);
+    QCOMPARE(QFileInfo(path).size(), outputSize);
+}
+
+// For large files, the tolerance is 10 % of their size. Without a hash, the size is exact.
+void tst_QXmppFileEncryption::downloadCutOffLarge_data()
+{
+    QTest::addColumn<int>("padding");
+    QTest::addColumn<bool>("hashed");
+    QTest::addColumn<bool>("success");
+
+    QTest::newRow("max-padding") << 2 * 1024 * 1024 << true << true;
+    QTest::newRow("too-large") << 2 * 1024 * 1024 + 1 << true << false;
+    QTest::newRow("no-hash") << 0 << false << true;
+    QTest::newRow("no-hash-padding") << 1 << false << false;
+}
+
+void tst_QXmppFileEncryption::downloadCutOffLarge()
+{
+    QFETCH(int, padding);
+    QFETCH(bool, hashed);
+    QFETCH(bool, success);
+
+    const QByteArray data(20 * 1024 * 1024, 'a');
+    QXmppEncryptedFileSource source;
+    source.setCipher(Aes256GcmNoPad);
+    source.setKey(generateKey(Aes256GcmNoPad));
+    source.setIv(generateInitializationVector(Aes256GcmNoPad));
+    source.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/file"_s)) });
+    QXmppFileMetadata metadata;
+    metadata.setSize(data.size());
+    if (hashed) {
+        QXmppHash hash;
+        hash.setAlgorithm(HashAlgorithm::Sha256);
+        hash.setHash(QCryptographicHash::hash(data, QCryptographicHash::Sha256));
+        metadata.setHashes({ hash });
+    }
+    QXmppFileShare file;
+    file.setMetadata(metadata);
+    file.setEncryptedSources({ source });
+
+    QXmppFileSharingManager manager;
+    auto httpProvider = std::make_shared<FakeHttpProvider>(process(data + QByteArray(padding, '\0'), Aes256GcmNoPad, Encode, source.key(), source.iv()));
+    manager.registerProvider(httpProvider);
+    manager.registerProvider(std::make_shared<QXmppEncryptedFileSharingProvider>(&manager, httpProvider));
+
+    QByteArray output;
+    auto buffer = std::make_unique<QBuffer>(&output);
+    buffer->open(QIODevice::WriteOnly);
+    auto download = manager.downloadFile(file, std::move(buffer));
+    QVERIFY(download->isFinished());
+    QCOMPARE(std::holds_alternative<QXmppFileDownload::Downloaded>(download->result()), success);
+    if (success) {
+        QCOMPARE(output, data);
+    }
+}
+
+void tst_QXmppFileEncryption::downloadAbortTooLarge_data()
+{
+    QTest::addColumn<bool>("hashed");
+    QTest::addColumn<qint64>("maxReceived");
+
+    // additional bytes are only allowed with a hash verifying the file
+    QTest::newRow("hash") << true << qint64(1000 + 1024 * 1024);
+    QTest::newRow("no-hash") << false << qint64(1000);
+}
+
+// The HTTP download is aborted if the file is larger than its size allows.
+void tst_QXmppFileEncryption::downloadAbortTooLarge()
+{
+    QFETCH(bool, hashed);
+    QFETCH(qint64, maxReceived);
+
+    if (!QSslSocket::supportsSsl()) {
+        QSKIP("TLS is not supported");
+    }
+    // HTTPS, since sources without TLS are ignored for files without a hash
+    QSslServer server;
+    auto tlsConfig = QSslConfiguration::defaultConfiguration();
+    tlsConfig.setLocalCertificate(QSslCertificate(::HttpUpload::UntrustedCertificate.toByteArray()));
+    tlsConfig.setPrivateKey(QSslKey(::HttpUpload::UntrustedCertificateKey.toByteArray(), QSsl::Ec));
+    server.setSslConfiguration(tlsConfig);
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    bool disconnected = false;
+    qint64 sent = 0;
+    // at most this much, so the test ends also if the download is not aborted
+    constexpr qint64 MaxSent = 32 * 1024 * 1024;
+    connect(&server, &QSslServer::pendingConnectionAvailable, this, [&] {
+        auto *socket = qobject_cast<QSslSocket *>(server.nextPendingConnection());
+        QVERIFY(socket);
+        connect(socket, &QTcpSocket::disconnected, &server, [&] { disconnected = true; });
+        // endless response, written only once the previous data has been sent, since QSslSocket
+        // reports written bytes once they are encrypted
+        auto responding = std::make_shared<bool>(false);
+        auto writeMore = [&, socket, responding] {
+            if (*responding && socket->state() == QAbstractSocket::ConnectedState && socket->encryptedBytesToWrite() == 0 && sent < MaxSent) {
+                sent += socket->write(QByteArray(65536, 'x'));
+            }
+        };
+        connect(socket, &QTcpSocket::readyRead, socket, [socket, responding, writeMore] {
+            socket->readAll();
+            if (!std::exchange(*responding, true)) {
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\r\n");
+            }
+            writeMore();
+        });
+        connect(socket, &QSslSocket::encryptedBytesWritten, socket, writeMore);
+    });
+
+    QXmppEncryptedFileSource source;
+    source.setCipher(Aes256GcmNoPad);
+    source.setKey(generateKey(Aes256GcmNoPad));
+    source.setIv(generateInitializationVector(Aes256GcmNoPad));
+    source.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://127.0.0.1:%1/file"_s.arg(server.serverPort()))) });
+    QXmppFileMetadata metadata;
+    metadata.setSize(1000);
+    if (hashed) {
+        QXmppHash hash;
+        hash.setAlgorithm(HashAlgorithm::Sha256);
+        hash.setHash(QByteArray(32, 'h'));
+        metadata.setHashes({ hash });
+    }
+    QXmppFileShare file;
+    file.setMetadata(metadata);
+    file.setEncryptedSources({ source });
+
+    QNetworkAccessManager network;
+    connect(&network, &QNetworkAccessManager::sslErrors, &network, [](QNetworkReply *reply, const QList<QSslError> &) {
+        reply->ignoreSslErrors();
+    });
+    QXmppFileSharingManager manager;
+    QXmppHttpUploadManager uploadManager(&network);
+    auto httpProvider = std::make_shared<QXmppHttpFileSharingProvider>(&uploadManager, &network);
+    manager.registerProvider(httpProvider);
+    manager.registerProvider(std::make_shared<QXmppEncryptedFileSharingProvider>(&manager, httpProvider));
+
+    QByteArray output;
+    auto buffer = std::make_unique<QBuffer>(&output);
+    buffer->open(QIODevice::WriteOnly);
+    qint64 received = 0;
+    auto download = manager.downloadFile(file, std::move(buffer));
+    connect(download.get(), &QXmppFileDownload::progressChanged, this, [&] { received = qint64(download->bytesTransferred()); });
+    QTRY_VERIFY(download->isFinished());
+    const auto result = download->result();
+    QVERIFY(std::holds_alternative<QXmppError>(result));
+    QCOMPARE(std::get<QXmppError>(result).description, u"The file is larger than its specified size."_s);
+    QVERIFY(output.size() <= 1000);
+    // the progress may lag behind by a few chunks
+    QVERIFY(received <= maxReceived + 256 * 1024);
+    QCOMPARE(std::get<QXmppError>(result).value<QXmpp::FileSharing::TransferError>()->type, QXmpp::FileSharing::TransferError::Type::IntegrityError);
+    QTRY_VERIFY(disconnected);
+    QVERIFY(sent < 20 * 1024 * 1024);
+}
+
+void tst_QXmppFileEncryption::downloadUnencryptedNotCutOff()
+{
+    const QByteArray data(1000, 'a');
+    QXmppFileMetadata metadata;
+    metadata.setSize(900);
+    QXmppFileShare file;
+    file.setMetadata(metadata);
+    file.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://upload.example.org/file"_s)) });
+
+    QXmppFileSharingManager manager;
+    manager.registerProvider(std::make_shared<FakeHttpProvider>(data));
+
+    QByteArray output;
+    auto buffer = std::make_unique<QBuffer>(&output);
+    buffer->open(QIODevice::WriteOnly);
+    auto download = manager.downloadFile(file, std::move(buffer));
+    QVERIFY(download->isFinished());
+    // unencrypted files have no padding
+    QCOMPARE(std::get<QXmppError>(download->result()).value<FileSharing::TransferError>()->type, FileSharing::TransferError::Type::IntegrityError);
+    QVERIFY(output.isEmpty());
+}
+
+void tst_QXmppFileEncryption::metadataSize_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<std::optional<uint64_t>>("size");
+
+    QTest::newRow("zero") << u"0"_s << std::optional<uint64_t>(0);
+    QTest::newRow("large") << u"5000000000"_s << std::optional<uint64_t>(5000000000);
+    QTest::newRow("invalid") << u"abc"_s << std::optional<uint64_t>();
+    QTest::newRow("negative") << u"-1"_s << std::optional<uint64_t>();
+    QTest::newRow("empty") << QString() << std::optional<uint64_t>();
+}
+
+// An invalid size must not be parsed as 0, the file would be cut off completely.
+void tst_QXmppFileEncryption::metadataSize()
+{
+    QFETCH(QString, text);
+    QFETCH(std::optional<uint64_t>, size);
+
+    QXmppFileMetadata metadata;
+    QVERIFY(metadata.parse(xmlToDom(u"<file xmlns='urn:xmpp:file:metadata:0'><size>"_s + text + u"</size></file>"_s)));
+    QCOMPARE(metadata.size(), size);
+}
+
+QT_WARNING_POP
 
 }  // namespace FileEncryption
 

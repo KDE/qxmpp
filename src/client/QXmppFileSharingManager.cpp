@@ -14,6 +14,7 @@
 #include "QXmppE2eeMetadata.h"
 #include "QXmppEncryptedFileSource.h"
 #include "QXmppFallback.h"
+#include "QXmppFileEncryption.h"
 #include "QXmppFileMetadata.h"
 #include "QXmppFileShare.h"
 #include "QXmppFileSharingManager_p.h"
@@ -143,6 +144,9 @@ static FileSharing::TransferError::Type transferErrorType(const QXmppError &erro
     }
     if (error.holdsType<TimeoutError>() || error.holdsType<HttpDownloadRestartRequired>()) {
         return Type::ConnectionFailed;
+    }
+    if (error.holdsType<Encryption::UnauthenticatedDataError>()) {
+        return Type::IntegrityError;
     }
     if (error.isFileError()) {
         return Type::FileError;
@@ -430,6 +434,52 @@ public:
 
 private:
     QIODevice *m_output;
+};
+
+// Writes only the first bytes to the output and discards the rest. Fails if there are more bytes
+// than allowed, so e.g. a server can't cause endless downloads.
+class TruncatingDevice : public QIODevice
+{
+public:
+    // Additional bytes up to 10 % of the size (at least 1 MiB) are allowed with
+    // allowExcess, e.g. a padding hiding the size of the file.
+    TruncatingDevice(std::unique_ptr<QIODevice> output, quint64 size, bool allowExcess, std::shared_ptr<bool> sizeExceeded)
+        : m_output(std::move(output)), m_remaining(size), m_allowedExcess(allowExcess ? std::max(size / 10, MIN_ALLOWED_EXCESS) : 0), m_sizeExceeded(std::move(sizeExceeded))
+    {
+        setOpenMode(m_output->openMode());
+    }
+
+    void close() override
+    {
+        QIODevice::close();
+        m_output->close();
+    }
+    qint64 readData(char *, qint64) override { return -1; }
+    qint64 writeData(const char *data, qint64 len) override
+    {
+        const auto writtenLen = qint64(std::min(quint64(len), m_remaining));
+        const auto excess = quint64(len - writtenLen);
+        if (excess > m_allowedExcess) {
+            *m_sizeExceeded = true;
+            setErrorString(SizeExceededText.toString());
+            return -1;
+        }
+        if (writtenLen > 0 && m_output->write(data, writtenLen) != writtenLen) {
+            setErrorString(m_output->errorString());
+            return -1;
+        }
+        m_remaining -= quint64(writtenLen);
+        m_allowedExcess -= excess;
+        return len;
+    }
+
+private:
+    static constexpr quint64 MIN_ALLOWED_EXCESS = 1024 * 1024;
+
+    std::unique_ptr<QIODevice> m_output;
+    quint64 m_remaining;
+    quint64 m_allowedExcess;
+    std::shared_ptr<bool> m_sizeExceeded;
 };
 
 class QXmppFileUploadPrivate
@@ -3493,10 +3543,11 @@ public:
     MD5 are not verified, since different files with the same such hash can be created. Files with
     only such hashes are handled like files without a hash.
 
-    Files encrypted with QXmpp::Aes256CbcPkcs7 are only downloaded if they have a hash using one of
-    these algorithms, since that encryption does not authenticate the data. Without such a hash,
-    sources using HTTP without TLS are ignored. QXmpp::FileSharing::Downloaded::integrity tells what
-    has been verified, see QXmpp::FileSharing::Integrity.
+    The authentication tag of files encrypted with QXmpp::Aes256GcmNoPad is verified as well. Files
+    encrypted with QXmpp::Aes256CbcPkcs7 are only downloaded if they have a hash using one of these
+    algorithms, since that encryption does not authenticate the data. Without such a hash, sources
+    using HTTP without TLS are ignored. QXmpp::FileSharing::Downloaded::integrity tells what has
+    been verified, see QXmpp::FileSharing::Integrity.
 
     \section1 Errors
 
@@ -4085,6 +4136,12 @@ void QXmppFileSharingManagerPrivate::queueProviderUpload(const std::shared_ptr<Q
     are ignored (\xep{0447}{Stateless file sharing}). Downloads of unencrypted files fail if the
     size of the file differs from the one in the metadata.
 
+    Decrypted files larger than the size in the metadata of the file share are cut off
+    (\xep{0448}{Encryption for stateless file sharing}). The download fails if the additional bytes
+    are more than 10 % of the size and more than 1 MiB, or if there are any and the file has no
+    strong hash (e.g. files shared via \xep{0454}{OMEMO Media Sharing} or with a size from
+    fetchSize()).
+
     Returns an object that allows to track the progress of the download.
 */
 std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
@@ -4111,7 +4168,10 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
     Without a strong hash, sources using HTTP without TLS are ignored
     (\xep{0447}{Stateless file sharing}).
     Downloads of unencrypted files fail if their size differs from the size in the metadata, as soon
-    as they exceed it.
+    as they exceed it. Decrypted files are cut off at that size
+    (\xep{0448}{Encryption for stateless file sharing}), the download fails if the additional bytes
+    are more than 10 % of the size and more than 1 MiB, or if there are any and the file has no
+    strong hash.
 
     Downloads of files without a size in the metadata are only limited by the Content-Length of
     the HTTP response. Responses without it are written until the server closes the connection,
@@ -4439,7 +4499,10 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload
         }
         download->reportProgress(received, total);
     };
-    auto onFinished = [download, verification, fileToRestore](QXmppFileSharingProvider::DownloadResult result) mutable {
+    // set if the decrypted file is larger than allowed by its size
+    auto sizeExceeded = std::make_shared<bool>(false);
+
+    auto onFinished = [download, verification, fileToRestore, sizeExceeded](QXmppFileSharingProvider::DownloadResult result) mutable {
         // breaks the reference cycle of the provider's download, its callbacks and the download
         download->d->providerDownload.reset();
 
@@ -4454,6 +4517,10 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload
             finish(fileTooLargeError());
             return;
         }
+        if (*sizeExceeded) {
+            finish(makeTransferError(SizeExceededText.toString(), FileSharing::TransferError::Type::IntegrityError));
+            return;
+        }
         if (verification->sizeExceeded) {
             finish(makeTransferError(SizeExceededText.toString(), FileSharing::TransferError::Type::IntegrityError));
             return;
@@ -4462,9 +4529,15 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload
             finish(Cancelled());
             return;
         }
+        // Files encrypted with AES-GCM do not need to end with the authentication tag if a hash of the
+        // file is known (XEP-0448).
+        std::optional<QXmppError> unauthenticatedError;
         if (auto *error = std::get_if<QXmppError>(&result)) {
-            finish(std::move(*error));
-            return;
+            if (!verification->digest || !error->holdsType<Encryption::UnauthenticatedDataError>()) {
+                finish(std::move(*error));
+                return;
+            }
+            unauthenticatedError = std::move(*error);
         }
         if (verification->remaining && *verification->remaining > 0) {
             finish(makeTransferError(u"The file is smaller than its specified size."_s, FileSharing::TransferError::Type::IntegrityError));
@@ -4475,7 +4548,7 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload
             return;
         }
         if (verification->digest->result() != verification->expectedHash) {
-            finish(makeTransferError(u"Checksum does not match"_s, FileSharing::TransferError::Type::IntegrityError));
+            finish(unauthenticatedError ? std::move(*unauthenticatedError) : makeTransferError(u"Checksum does not match"_s, FileSharing::TransferError::Type::IntegrityError));
             return;
         }
         finish(QXmppFileDownload::Downloaded { QXmppFileDownload::HashVerified });
@@ -4499,12 +4572,20 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload
             return false;
         }
         const auto &source = *secure;
+        const auto size = fileShare.metadata().size();
+        const bool encrypted = source.type() == typeid(QXmppEncryptedFileSource);
         // The size of encrypted files may differ, e.g. by a padding.
-        if (const auto size = fileShare.metadata().size(); size && source.type() != typeid(QXmppEncryptedFileSource)) {
+        if (size && !encrypted) {
             verification->remaining = *size;
         }
+        std::unique_ptr<QIODevice> target = std::make_unique<VerifyingDevice>(std::move(output), verification);
+        // Additional bytes of decrypted files must be cut off (XEP-0448), e.g. a padding. Without a
+        // hash (e.g. OMEMO Media Sharing or a size from fetchSize()), the size is exact.
+        if (size && encrypted) {
+            target = std::make_unique<TruncatingDevice>(std::move(target), *size, bool(verification->digest), sizeExceeded);
+        }
         hasProvider = true;
-        auto providerDownload = provider->downloadFile(source, std::make_unique<VerifyingDevice>(std::move(output), verification), std::move(onProgress), std::move(onFinished));
+        auto providerDownload = provider->downloadFile(source, std::move(target), std::move(onProgress), std::move(onFinished));
         if (!download->d->finished) {
             download->d->providerDownload = std::move(providerDownload);
         }
@@ -4587,13 +4668,17 @@ void QXmppFileSharingManagerPrivate::downloadFromSource(std::shared_ptr<FileShar
     }
 
     const auto nextSource = sources.takeFirst();
+    // AES-GCM authenticates the data, downloads without a valid authentication tag fail unless
+    // the hash is verified
+    const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&nextSource);
+    const bool authenticated = encryptedSource && (encryptedSource->cipher() == Aes128GcmNoPad || encryptedSource->cipher() == Aes256GcmNoPad);
     QXmppFileShare source;
     source.setMetadata(fileShare.metadata());
     source.addSource(nextSource);
     auto transfer = startDownload(source, std::move(output), data->maxSize, data->maxSizeIfUnknown);
 
     std::weak_ptr<QXmppFileDownload> weakTransfer = transfer;
-    auto onFinished = [this, data, weakTransfer, fileShare, sources, nextSource]() {
+    auto onFinished = [this, data, weakTransfer, fileShare, sources, nextSource, authenticated]() {
         const auto transfer = weakTransfer.lock();
         data->cancelTransfer = {};
         if (data->cancelled) {
@@ -4602,7 +4687,12 @@ void QXmppFileSharingManagerPrivate::downloadFromSource(std::shared_ptr<FileShar
         }
         const auto result = transfer->result();
         if (auto *downloaded = std::get_if<QXmppFileDownload::Downloaded>(&result)) {
-            const auto integrity = downloaded->hashVerificationResult == QXmppFileDownload::HashVerified ? FileSharing::Integrity::HashVerified : FileSharing::Integrity::Unverified;
+            auto integrity = FileSharing::Integrity::Unverified;
+            if (downloaded->hashVerificationResult == QXmppFileDownload::HashVerified) {
+                integrity = FileSharing::Integrity::HashVerified;
+            } else if (authenticated) {
+                integrity = FileSharing::Integrity::Authenticated;
+            }
             if (data->output) {
                 data->finish(FileSharing::Downloaded { {}, integrity });
             } else if (auto filePath = moveToUniqueName(data->partialFilePath, data->directory, data->filename)) {
