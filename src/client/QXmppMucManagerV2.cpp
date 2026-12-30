@@ -257,8 +257,8 @@ struct MucRoomData {
     std::unordered_map<QString, Muc::Affiliation> affiliationChanges;
     // messages waiting for the lists, non-empty while they are retrieved
     std::vector<QXmppPromise<Result<>>> affiliationWaiters;
-    // identifies the session the lists are retrieved for
-    uint64_t affiliationsGeneration = 0;
+    // Identifies the current session. The results of requests sent in former ones are ignored.
+    uint64_t sessionId = 0;
     // Whether the disco#info result for the current session has been received.
     bool roomInfoFetched = false;
     MucJoinOptions joinOptions;
@@ -424,7 +424,8 @@ struct MucRoomData {
         affiliations.reset();
         affiliationChanges.clear();
         affiliationWaiters.clear();
-        affiliationsGeneration++;
+        sessionId++;
+        updateMembers();
     }
 
     // Status codes 172 and 173 (XEP-0045 §10.2.1)
@@ -2271,9 +2272,13 @@ void QXmppMucManagerV2Private::fetchRoomInfo(const QString &roomJid)
     if (!disco) {
         return;
     }
-    disco->info(roomJid, {}, QXmppDiscoveryManager::CachePolicy::Strict).then(q, [this, roomJid](auto &&result) {
+    auto roomItr = activeRooms.find(roomJid);
+    if (roomItr == activeRooms.end()) {
+        return;
+    }
+    disco->info(roomJid, {}, QXmppDiscoveryManager::CachePolicy::Strict).then(q, [this, roomJid, sessionId = roomItr->second->sessionId](auto &&result) {
         auto itr = activeRooms.find(roomJid);
-        if (itr == activeRooms.end()) {
+        if (itr == activeRooms.end() || itr->second->sessionId != sessionId) {
             return;
         }
         auto &data = *itr->second;
@@ -3067,12 +3072,12 @@ QXmppTask<Result<>> QXmppMucManagerV2Private::requestAffiliations(MucRoomData &d
     auto task = promise.task();
     data.affiliationWaiters.push_back(std::move(promise));
     if (data.affiliationWaiters.size() == 1) {
-        fetchAffiliations(data.roomJid, data.affiliationsGeneration);
+        fetchAffiliations(data.roomJid, data.sessionId);
     }
     return task;
 }
 
-QXmppTask<void> QXmppMucManagerV2Private::fetchAffiliations(QString roomJid, uint64_t generation)
+QXmppTask<void> QXmppMucManagerV2Private::fetchAffiliations(QString roomJid, uint64_t sessionId)
 {
     using Muc::Affiliation;
     auto query = [&](Affiliation affiliation) {
@@ -3108,7 +3113,7 @@ QXmppTask<void> QXmppMucManagerV2Private::fetchAffiliations(QString roomJid, uin
     }
 
     auto itr = activeRooms.find(roomJid);
-    if (itr == activeRooms.end() || itr->second->affiliationsGeneration != generation) {
+    if (itr == activeRooms.end() || itr->second->sessionId != sessionId) {
         // the waiters have been finished when the session ended
         co_return;
     }
@@ -4482,13 +4487,16 @@ QXmppTask<Result<>> QXmppMucRoomV2::destroyRoom(const QString &reason, const QSt
     }
 
     data->destroying = true;
+    const auto sessionId = data->sessionId;
     auto result = co_await data->manager->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = jidOrNull(data->roomJid), .payload = MucOwnerQuery { .destroy = MucOwnerDestroy { .alternateJid = alternateJid, .reason = reason } } }).withContext(data->manager);
-    data->destroying = false;
-    // Only tear down if still joined — a disconnect during the await may have already
-    // deactivated (and a subsequent rejoin revived) the room.
+    if (data->sessionId == sessionId) {
+        data->destroying = false;
+    }
+    // Only tear down if still joined in the same session: a disconnect during the await may have
+    // already deactivated (and a subsequent rejoin revived) the room.
     if (std::holds_alternative<Success>(result)) {
         // the room may already have been left because of the destroy presence
-        if (data->state == MucRoomState::Joined) {
+        if (data->state == MucRoomState::Joined && data->sessionId == sessionId) {
             data->manager->d->deactivateRoom(data->roomJid);
             data->manager->d->rescheduleSelfPing();
         }

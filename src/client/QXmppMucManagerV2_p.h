@@ -103,7 +103,7 @@ struct QXmppMucManagerV2Private {
     QXmpp::HookResult prepareMessage(QXmpp::Messages::OutgoingMessage &message);
     QXmppTask<void> resolveRecipients(QXmpp::Messages::OutgoingMessage &message);
     QXmppTask<QXmpp::Result<>> requestAffiliations(QXmpp::Private::MucRoomData &data);
-    QXmppTask<void> fetchAffiliations(QString roomJid, uint64_t generation);
+    QXmppTask<void> fetchAffiliations(QString roomJid, uint64_t sessionId);
     bool isJoined(const QXmpp::Private::MucRoomData &data) const;
     QXmppTask<QXmpp::Result<>> grantMembership(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString inviteeJid);
     QXmppTask<QXmpp::Result<>> admitInvitee(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString inviteeJid);
