@@ -316,18 +316,6 @@ static quint64 fileSizeOrZero(const QString &path)
     return quint64(std::max<qint64>(QFileInfo(path).size(), 0));
 }
 
-// The URL that is downloaded, empty for other sources.
-static QUrl firstSourceUrl(const std::any &source)
-{
-    if (const auto *httpSource = std::any_cast<QXmppHttpFileSource>(&source)) {
-        return httpSource->url();
-    }
-    if (const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&source)) {
-        return encryptedSource->httpSources().isEmpty() ? QUrl() : encryptedSource->httpSources().constFirst().url();
-    }
-    return {};
-}
-
 static bool needsHash(const std::any &source)
 {
     const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&source);
@@ -1068,7 +1056,7 @@ struct FileSharing::Sending::Data {
     \value NotFound The file is not available anymore, e.g. because it has been deleted from the
     server.
     \value NoSupportedSource The file has no source that can be downloaded, or only sources without
-    TLS and no strong hash.
+    TLS and either no strong hash or QXmpp::FileSharing::DownloadOptions::requireTls is set.
     \value IntegrityError The downloaded data does not match the checksums, the authentication tag or
     the size of the file, or the file can not be verified at all (AES-CBC without a strong hash).
     \value FileError The local file could not be read or written.
@@ -1300,6 +1288,25 @@ QXmppError FileSharing::TransferError::toError() const
     TransferError::Type::FileTooLarge if that size is larger, or as soon as the server reports a
     larger size or sends more data. Other sources are not tried then. For encrypted files, this
     includes a padding.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::DownloadOptions::requireTls
+    \brief Whether sources using HTTP without TLS are ignored also if the file has a strong hash.
+
+    It should be set for files that are downloaded automatically. The sender chooses the URL, so
+    it could make the application send requests to devices in the local network of the user. They
+    could trigger actions there, but usually have no valid certificate.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::DownloadOptions::useThirdPartySources
+    \brief Whether the sources in QXmpp::FileSharing::StoredFile::thirdPartySources are used if the
+    file is not available from its sender.
+
+    Their servers are chosen by someone else and learn the IP address of the user, so it should only
+    be set if the user requested the download. They are only used if the file has a strong hash,
+    since its content could be chosen by a third party otherwise.
 */
 
 /*!
@@ -1620,6 +1627,8 @@ QXmppTask<FileSharing::Upload::Result> FileSharing::Upload::result() const
     sources. In group chats, senders should be compared via their occupant IDs
     (QXmppMessage::mucOccupantId()) in MUC rooms and their participant IDs
     (QXmppMessage::mixParticipantId()) in MIX channels, since others can take over a nickname.
+    It must be \c false if a sender or its ID is unknown, e.g. if
+    QXmpp::Messages::Context::senderJid() is \c std::nullopt: two missing senders are not the same.
 */
 
 /*!
@@ -1652,8 +1661,61 @@ QXmppTask<FileSharing::Upload::Result> FileSharing::Upload::result() const
 
     The downloaded file is the same, since its hash is verified. But the server of such a source
     is chosen by someone else, e.g. any participant of a group chat, and learns the IP address of
-    everyone downloading from it. Applications should store this with the sources, not use them for
-    downloading files automatically and try the sources of the sender of the file first.
+    everyone downloading from it. QXmpp::FileSharing::StoredFile keeps such sources separately.
+*/
+
+/*!
+    \struct QXmpp::FileSharing::ThirdPartySources
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+
+    \brief Sources of a file attached by someone else than its sender, see
+    QXmpp::FileSharing::StoredFile.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \variable QXmpp::FileSharing::ThirdPartySources::senderId
+    \brief Identifies who attached the sources, as passed to
+    QXmpp::FileSharing::StoredFile::addSources().
+*/
+
+/*!
+    \variable QXmpp::FileSharing::ThirdPartySources::sources
+    \brief The sources. QXmppFileSourcesAttachment::id() is not set.
+*/
+
+/*!
+    \struct QXmpp::FileSharing::StoredFile
+    \inmodule QXmpp
+    \inheaderfile QXmppFileSharingManager.h
+
+    \brief A sent or received file with all of its sources, e.g. for storing it in a database.
+
+    The sources of the sender are contained in the file share. Those attached by third parties are
+    kept separately, as they are only used for downloads if
+    QXmpp::FileSharing::DownloadOptions::useThirdPartySources is set and must not be sent as own
+    ones.
+
+    \code
+    if (auto accepted = QXmpp::FileSharing::acceptedSources(sources, encryption, target)) {
+        file.addSources(*accepted, senderId);
+    }
+    \endcode
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \variable QXmpp::FileSharing::StoredFile::uploaded
+    \brief The file share with the metadata and the sources of the sender, and the data of
+    thumbnails.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::StoredFile::thirdPartySources
+    \brief The sources attached by others, one entry for each of them.
 */
 
 // Removes the HTTP sources without TLS.
@@ -1665,9 +1727,9 @@ static QList<QXmppHttpFileSource> secureHttpSources(QList<QXmppHttpFileSource> s
 
 // XEP-0447: Stateless file sharing, 6. Security Considerations: sources using unsecure protocols
 // must be ignored for files without a supported hash. Returns the source without them.
-static std::optional<std::any> secureSource(const std::any &source, bool hasHash)
+static std::optional<std::any> secureSource(const std::any &source, bool allowInsecure)
 {
-    if (hasHash) {
+    if (allowInsecure) {
         return source;
     }
     if (const auto *httpSource = std::any_cast<QXmppHttpFileSource>(&source)) {
@@ -1693,7 +1755,9 @@ static std::optional<std::any> secureSource(const std::any &source, bool hasHash
 
     \a encryption is how the message attaching them has been encrypted end-to-end
     (QXmpp::E2ee::ContentEncryption of QXmpp::Messages::Context::e2eeMetadata()), or
-    \c std::nullopt if it has not been encrypted. The application looks up the
+    \c std::nullopt if it has not been encrypted. For received messages, prefer the overload taking
+    the QXmpp::Messages::Context. \a encryption must be \c std::nullopt unless the message has been
+    decrypted (QXmpp::Messages::DecryptionState::Decrypted). The application looks up the
     message with the file via QXmppMessage::attachId() and the file via
     QXmppFileSourcesAttachment::id(). In group chats, the ID is the stanza ID assigned by the group
     chat (\xep{0367}{Message Attaching}), otherwise the origin ID or the ID of the message.
@@ -1716,7 +1780,8 @@ static std::optional<std::any> secureSource(const std::any &source, bool hasHash
     which is verified when downloading the file (see
     \l {QXmppFileSharingManager#Verifying downloads}{Verifying downloads}). Without such a hash,
     sources using HTTP without TLS are ignored. AcceptedSources::fromThirdParty is set for sources
-    of other senders, which should not be used for downloading files automatically.
+    of other senders, which should not be used for downloading files automatically. The sources can
+    be added to a QXmpp::FileSharing::StoredFile.
 
     Messages attaching sources may arrive before the message with the file, e.g. when fetching the
     history. Applications should keep them until the file is known.
@@ -1750,6 +1815,27 @@ std::optional<FileSharing::AcceptedSources> FileSharing::acceptedSources(const Q
         return {};
     }
     return AcceptedSources { std::move(accepted), !target.sameSender };
+}
+
+/*!
+    Returns the sources of \a sources attached to the file of \a target by the received message of
+    \a context that may be used for downloading it, or nothing if there are none.
+
+    As the other overload, with the encryption of the message only if its whole content has been
+    decrypted (QXmpp::Messages::Context::isFullyEncrypted()), e.g. in a handler of
+    QXmpp::Messages::Received:
+
+    \code
+    for (const auto &sources : context.message().fileSourcesAttachments()) {
+        auto accepted = QXmpp::FileSharing::acceptedSources(sources, context, target);
+    }
+    \endcode
+
+    \since QXmpp 1.18
+*/
+std::optional<FileSharing::AcceptedSources> FileSharing::acceptedSources(const QXmppFileSourcesAttachment &sources, const Messages::Context &context, const SourcesTarget &target)
+{
+    return acceptedSources(sources, context.isFullyEncrypted() ? std::make_optional(E2ee::ContentEncryption::Sce) : std::nullopt, target);
 }
 
 /*!
@@ -1795,6 +1881,146 @@ void FileSharing::Uploaded::toXml(QXmlStreamWriter *writer) const
     writer->writeDefaultNamespace(ns_qxmpp_file_sharing.toString());
     fileShare.toXml(writer);
     dataBlobs.toXml(writer);
+    writer->writeEndElement();
+}
+
+static QList<QUrl> sourceUrls(const QXmppHttpFileSource &source)
+{
+    return { source.url() };
+}
+
+static QList<QUrl> sourceUrls(const QXmppEncryptedFileSource &source)
+{
+    return transform<QList<QUrl>>(source.httpSources(), &QXmppHttpFileSource::url);
+}
+// The URL that is downloaded, empty for other sources.
+static QUrl firstSourceUrl(const std::any &source)
+{
+    if (const auto *httpSource = std::any_cast<QXmppHttpFileSource>(&source)) {
+        return httpSource->url();
+    }
+    if (const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&source)) {
+        return sourceUrls(*encryptedSource).value(0);
+    }
+    return {};
+}
+
+// Whether all URLs of the source are contained in the sources.
+template<typename Source>
+static bool containsSource(const QList<Source> &sources, const Source &source)
+{
+    return std::ranges::all_of(sourceUrls(source), [&](const QUrl &url) {
+        return std::ranges::any_of(sources, [&](const Source &other) { return sourceUrls(other).contains(url); });
+    });
+}
+
+// Returns the sources with those of the new ones that they do not contain yet.
+template<typename Source>
+static QList<Source> withNewSources(QList<Source> sources, const QList<Source> &newSources)
+{
+    for (const auto &source : newSources) {
+        if (!containsSource(sources, source)) {
+            sources.append(source);
+        }
+    }
+    return sources;
+}
+
+// Returns the sources that are not contained in the other ones.
+template<typename Source>
+static QList<Source> withoutSources(QList<Source> sources, const QList<Source> &others)
+{
+    sources.removeIf([&](const Source &source) { return containsSource(others, source); });
+    return sources;
+}
+
+/*!
+    Adds the \a accepted sources, which have been attached by \a senderId. Known sources are not
+    added again.
+
+    \a senderId is chosen by the application. In group chats, it should be the occupant ID or the
+    participant ID (MIX), since nicknames can be used by others later. It is only stored for sources
+    of third parties (QXmpp::FileSharing::AcceptedSources::fromThirdParty).
+
+    Sources of the sender of the file replace those of third parties with the same URL, as the latter
+    could contain another key. Therefore, sources of third parties with a URL that the sender of the
+    file has attached are ignored.
+*/
+void FileSharing::StoredFile::addSources(const AcceptedSources &accepted, const QString &senderId)
+{
+    auto &fileShare = uploaded.fileShare;
+    const auto &sources = accepted.sources;
+
+    if (accepted.fromThirdParty) {
+        auto entry = std::ranges::find(thirdPartySources, senderId, &ThirdPartySources::senderId);
+        if (entry == thirdPartySources.end()) {
+            entry = thirdPartySources.insert(thirdPartySources.end(), { senderId, {} });
+        }
+        entry->sources.setHttpSources(withNewSources(entry->sources.httpSources(), sources.httpSources()));
+        entry->sources.setEncryptedSources(withNewSources(entry->sources.encryptedSources(), sources.encryptedSources()));
+    } else {
+        fileShare.setHttpSources(withNewSources(fileShare.httpSources(), sources.httpSources()));
+        fileShare.setEncryptedSources(withNewSources(fileShare.encryptedSources(), sources.encryptedSources()));
+    }
+
+    for (auto &entry : thirdPartySources) {
+        entry.sources.setHttpSources(withoutSources(entry.sources.httpSources(), fileShare.httpSources()));
+        entry.sources.setEncryptedSources(withoutSources(entry.sources.encryptedSources(), fileShare.encryptedSources()));
+    }
+    thirdPartySources.removeIf([](const ThirdPartySources &entry) {
+        return entry.sources.httpSources().isEmpty() && entry.sources.encryptedSources().isEmpty();
+    });
+}
+
+/*!
+    Parses a file serialized via toXml() from \a el. The document must have been parsed with
+    QDomDocument::ParseOption::UseNamespaceProcessing.
+
+    Returns \c std::nullopt if \a el is not a valid serialized file.
+*/
+std::optional<FileSharing::StoredFile> FileSharing::StoredFile::fromDom(const QDomElement &el)
+{
+    if (el.tagName() != u"stored-file" || el.namespaceURI() != ns_qxmpp_file_sharing) {
+        return {};
+    }
+    auto uploaded = Uploaded::fromDom(firstChildElement(el, u"uploaded", ns_qxmpp_file_sharing));
+    if (!uploaded) {
+        return {};
+    }
+
+    StoredFile file { std::move(*uploaded), {} };
+    for (const auto &sourcesEl : iterChildElements(el, u"third-party-sources", ns_qxmpp_file_sharing)) {
+        ThirdPartySources entry { sourcesEl.attribute(u"sender"_s), {} };
+        entry.sources.setHttpSources(parseChildElements<QList<QXmppHttpFileSource>>(sourcesEl));
+        entry.sources.setEncryptedSources(parseChildElements<QList<QXmppEncryptedFileSource>>(sourcesEl));
+        file.thirdPartySources.append(std::move(entry));
+    }
+    return file;
+}
+
+/*!
+    Serializes the file to XML via \a writer, e.g. to store it in a database. Later versions of QXmpp
+    keep reading it via fromDom().
+
+    The output contains the keys of encrypted sources, so it must be stored as securely as the
+    messages.
+*/
+void FileSharing::StoredFile::toXml(QXmlStreamWriter *writer) const
+{
+    writer->writeStartElement(u"stored-file"_s);
+    writer->writeDefaultNamespace(ns_qxmpp_file_sharing.toString());
+    uploaded.toXml(writer);
+    for (const auto &[senderId, sources] : thirdPartySources) {
+        writer->writeStartElement(u"third-party-sources"_s);
+        writer->writeAttribute(u"sender"_s, senderId);
+        for (const auto &source : sources.httpSources()) {
+            source.toXml(writer);
+        }
+        for (const auto &source : sources.encryptedSources()) {
+            source.toXml(writer);
+        }
+        writer->writeEndElement();
+    }
     writer->writeEndElement();
 }
 
@@ -2818,7 +3044,7 @@ public:
     std::shared_ptr<QXmppFileUpload> createUpload(std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description, const StartUploadOptions &options = {});
     void queueProviderUpload(const std::shared_ptr<QXmppFileUpload> &upload, std::shared_ptr<QXmppFileSharingProvider> provider, std::function<void(quint64, quint64)> onProgress, std::function<void(QXmppFileSharingProvider::UploadResult)> onFinished);
     std::shared_ptr<QXmppFileDownload> startDownload(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, std::optional<quint64> maxSize = {});
-    void queueDownload(const std::shared_ptr<FileSharing::Download::Data> &data, const QXmppFileShare &fileShare);
+    void queueDownload(const std::shared_ptr<FileSharing::Download::Data> &data, const FileSharing::StoredFile &file, const FileSharing::DownloadOptions &options);
     static void addFileSource(QXmppFileShare &fileShare, const std::any &source) { fileShare.addSource(source); }
     // Registers a transfer that is finished via finish when the manager is destroyed.
     void addTransfer(std::weak_ptr<void> data, std::function<void()> finish)
@@ -3195,11 +3421,16 @@ public:
 
     Files may be sent without sources, which are attached by a later message
     (QXmpp::FileSharing::ReceivedFiles::attachedSources, \xep{0367}{Message Attaching}). The
-    application stores the files and adds the sources returned by
-    QXmpp::FileSharing::acceptedSources() to them.
+    application stores the files, e.g. as QXmpp::FileSharing::StoredFile, and adds the sources
+    returned by QXmpp::FileSharing::acceptedSources() to them.
 
     downloadFile() downloads a file into a directory, downloadToDevice() into a QIODevice, e.g.
-    into memory.
+    into memory. The URLs are chosen by the sender. Applications downloading files without a request
+    by the user should limit that:
+
+    \code
+    auto download = manager->downloadFile(file, directory, { .maxSize = 10 * 1024 * 1024, .requireTls = true });
+    \endcode
 
     \section1 Verifying downloads
 
@@ -3850,6 +4081,22 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
 */
 FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare &fileShare, const QString &directory, const FileSharing::DownloadOptions &options)
 {
+    return downloadFile(FileSharing::StoredFile { { fileShare, {} }, {} }, directory, options);
+}
+
+/*!
+    Downloads \a file into \a directory like
+    \l {QXmppFileSharingManager::downloadFile(const QXmppFileShare &, const QString &, const QXmpp::FileSharing::DownloadOptions &)}{downloadFile()}
+    with a file share.
+
+    The sources of the sender are tried first, then those of third parties if
+    QXmpp::FileSharing::DownloadOptions::useThirdPartySources is set in \a options.
+
+    \since QXmpp 1.18
+*/
+FileSharing::Download QXmppFileSharingManager::downloadFile(const FileSharing::StoredFile &file, const QString &directory, const FileSharing::DownloadOptions &options)
+{
+    const auto &fileShare = file.uploaded.fileShare;
     FileSharing::Download download;
     auto &data = *download.d;
     data.directory = QDir(directory);
@@ -3859,7 +4106,7 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
     }
     data.filename = FileSharing::safeFilename(metadata);
     data.maxSize = options.maxSize;
-    d->queueDownload(download.d, fileShare);
+    d->queueDownload(download.d, file, options);
     return download;
 }
 
@@ -3890,6 +4137,21 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
 */
 FileSharing::Download QXmppFileSharingManager::downloadToDevice(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, const FileSharing::DownloadOptions &options)
 {
+    return downloadToDevice(FileSharing::StoredFile { { fileShare, {} }, {} }, std::move(output), options);
+}
+
+/*!
+    Downloads \a file into \a output like
+    \l {QXmppFileSharingManager::downloadToDevice(const QXmppFileShare &, std::unique_ptr<QIODevice>, const QXmpp::FileSharing::DownloadOptions &)}{downloadToDevice()}
+    with a file share.
+
+    The sources of the sender are tried first, then those of third parties if
+    QXmpp::FileSharing::DownloadOptions::useThirdPartySources is set in \a options.
+
+    \since QXmpp 1.18
+*/
+FileSharing::Download QXmppFileSharingManager::downloadToDevice(const FileSharing::StoredFile &file, std::unique_ptr<QIODevice> output, const FileSharing::DownloadOptions &options)
+{
     FileSharing::Download download;
     auto &data = *download.d;
     if (!output || !output->isWritable()) {
@@ -3899,12 +4161,13 @@ FileSharing::Download QXmppFileSharingManager::downloadToDevice(const QXmppFileS
     data.outputStart = output->isSequential() ? 0 : output->pos();
     data.output = std::move(output);
     data.maxSize = options.maxSize;
-    d->queueDownload(download.d, fileShare);
+    d->queueDownload(download.d, file, options);
     return download;
 }
 
-void QXmppFileSharingManagerPrivate::queueDownload(const std::shared_ptr<FileSharing::Download::Data> &downloadData, const QXmppFileShare &fileShare)
+void QXmppFileSharingManagerPrivate::queueDownload(const std::shared_ptr<FileSharing::Download::Data> &downloadData, const FileSharing::StoredFile &file, const FileSharing::DownloadOptions &options)
 {
+    const auto &fileShare = file.uploaded.fileShare;
     auto &data = *downloadData;
     data.bytesTotal = fileShare.metadata().size().value_or(0);
     if (data.maxSize && data.bytesTotal.value() > *data.maxSize) {
@@ -3915,18 +4178,26 @@ void QXmppFileSharingManagerPrivate::queueDownload(const std::shared_ptr<FileSha
     const bool hasHash = hashToVerify(fileShare.metadata().hashes()).has_value();
     bool insecureSources = false;
     QList<std::any> sources;
-    fileShare.visitSources([&](const std::any &source) {
+    auto addSource = [&](const std::any &source) {
         if (q->providerForSource(source)) {
-            if (auto secure = secureSource(source, hasHash)) {
+            if (auto secure = secureSource(source, hasHash && !options.requireTls)) {
                 sources.append(std::move(*secure));
             } else {
                 insecureSources = true;
             }
         }
+        // false continues with the next source of visitSources()
         return false;
-    });
+    };
+    fileShare.visitSources(addSource);
+    if (options.useThirdPartySources && hasHash) {
+        for (const auto &entry : file.thirdPartySources) {
+            std::ranges::for_each(entry.sources.httpSources(), addSource);
+            std::ranges::for_each(entry.sources.encryptedSources(), addSource);
+        }
+    }
     if (sources.isEmpty()) {
-        data.finish(makeTransferError(insecureSources ? u"The file has no strong hash and only sources without TLS"_s : u"The file has no source that can be downloaded"_s,
+        data.finish(makeTransferError(insecureSources ? u"The file has only sources without TLS, which are not allowed or need a strong hash"_s : u"The file has no source that can be downloaded"_s,
                                   FileSharing::TransferError::Type::NoSupportedSource));
         return;
     }

@@ -2637,6 +2637,9 @@ private:
     Q_SLOT void downloadMaxSize();
     Q_SLOT void downloadToDevice();
     Q_SLOT void downloadToDeviceFailure();
+    Q_SLOT void downloadRequireTls();
+    Q_SLOT void downloadThirdPartySources();
+    Q_SLOT void storedFile();
     Q_SLOT void downloadFileName_data();
     Q_SLOT void downloadFileName();
     Q_SLOT void downloadDanglingSymlink();
@@ -4833,6 +4836,164 @@ void tst_QXmppFileSharingManager::downloadToDeviceFailure()
     QCOMPARE(data, "kept"_ba);
 }
 
+static QXmppHash hash(HashAlgorithm algorithm)
+{
+    QXmppHash hash;
+    hash.setAlgorithm(algorithm);
+    hash.setHash("hash"_ba);
+    return hash;
+}
+
+void tst_QXmppFileSharingManager::downloadRequireTls()
+{
+    auto file = downloadableFile(u"a.txt"_s, 0);
+    auto metadata = file.metadata();
+    metadata.setHashes({ hash(HashAlgorithm::Sha256) });
+    file.setMetadata(metadata);
+    file.setHttpSources({ QXmppHttpFileSource(QUrl(u"http://192.168.1.1/a"_s)) });
+
+    QTemporaryDir directory;
+    auto task = manager->downloadFile(file, directory.path(), { .requireTls = true }).result();
+    QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::NoSupportedSource);
+    QVERIFY(httpProvider->downloads.empty());
+
+    // allowed by default, since the hash is verified
+    auto download = manager->downloadFile(file, directory.path());
+    QCOMPARE(httpProvider->downloads.size(), 1);
+    download.cancel();
+
+    file.setHttpSources({ QXmppHttpFileSource(QUrl(u"http://192.168.1.1/a"_s)), QXmppHttpFileSource(QUrl(u"https://example.org/a"_s)) });
+    download = manager->downloadFile(file, directory.path(), { .requireTls = true });
+    QCOMPARE(httpProvider->downloads.size(), 2);
+    download.cancel();
+}
+
+void tst_QXmppFileSharingManager::downloadThirdPartySources()
+{
+    StoredFile file { { downloadableFile(u"a.txt"_s, 0), {} }, {} };
+    QXmppFileSourcesAttachment sources;
+    sources.setHttpSources({ HttpProvider::createSource(0) });
+    file.thirdPartySources = { { u"bob"_s, sources } };
+
+    auto expectNoSource = [&](const DownloadOptions &options) {
+        QTemporaryDir directory;
+        auto task = manager->downloadFile(file, directory.path(), options).result();
+        QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::NoSupportedSource);
+        QVERIFY(httpProvider->downloads.empty());
+    };
+
+    // a third party could choose the content without a hash
+    expectNoSource({ .useThirdPartySources = true });
+
+    QXmppHash dataHash;
+    dataHash.setAlgorithm(HashAlgorithm::Sha256);
+    dataHash.setHash(QCryptographicHash::hash("data", QCryptographicHash::Sha256));
+    auto metadata = file.uploaded.fileShare.metadata();
+    metadata.setHashes({ dataHash });
+    file.uploaded.fileShare.setMetadata(metadata);
+
+    // not used by default
+    expectNoSource({});
+
+    // the source of the sender is tried first
+    file.uploaded.fileShare.setHttpSources({ HttpProvider::createSource(1) });
+    QByteArray data;
+    auto buffer = std::make_unique<QBuffer>(&data);
+    QVERIFY(buffer->open(QIODevice::WriteOnly));
+    auto task = manager->downloadToDevice(file, std::move(buffer), { .useThirdPartySources = true }).result();
+    QCOMPARE(httpProvider->downloads.size(), 1);
+    QCOMPARE(httpProvider->downloads.at(0).url, HttpProvider::createSource(1).url());
+    httpProvider->finishDownload(0, QXmppError { u"Not found"_s, {} });
+    QTRY_COMPARE(httpProvider->downloads.size(), 2);
+    QCOMPARE(httpProvider->downloads.at(1).url, HttpProvider::createSource(0).url());
+    httpProvider->finishDownload(1, Success(), "data"_ba);
+    QTRY_VERIFY(task.isFinished());
+    expectFutureVariant<Downloaded>(task);
+    QCOMPARE(data, "data"_ba);
+}
+
+// Compares objects that do not share their data, so all members are compared.
+template<typename T, typename... Changes>
+static void verifyEquality(const std::function<T()> &create, Changes... changes)
+{
+    QVERIFY(create() == create());
+    (
+        [&] {
+            auto changed = create();
+            changes(changed);
+            QVERIFY(!(changed == create()));
+        }(),
+        ...);
+}
+
+void tst_QXmppFileSharingManager::storedFile()
+{
+    auto accepted = [](const QString &url, const QByteArray &key, bool fromThirdParty) {
+        const QXmppHttpFileSource httpSource { QUrl(url) };
+        QXmppEncryptedFileSource encryptedSource;
+        encryptedSource.setCipher(Aes256GcmNoPad);
+        encryptedSource.setKey(key);
+        encryptedSource.setIv("iv"_ba);
+        encryptedSource.setHttpSources({ httpSource });
+        AcceptedSources accepted { {}, fromThirdParty };
+        accepted.sources.setHttpSources({ httpSource });
+        accepted.sources.setEncryptedSources({ encryptedSource });
+        return accepted;
+    };
+    auto keys = [](const auto &sources) {
+        QByteArrayList keys;
+        for (const auto &source : sources.encryptedSources()) {
+            keys.append(source.key());
+        }
+        return keys;
+    };
+
+    StoredFile file { { downloadableFile(u"a.txt"_s, 0), {} }, {} };
+    const auto url = u"https://example.org/a"_s;
+    const auto otherUrl = u"https://example.com/b?c=1&d=2"_s;
+
+    // Known sources are not added again, but those of different senders are kept.
+    file.addSources(accepted(otherUrl, "bob"_ba, true), u"bob"_s);
+    file.addSources(accepted(otherUrl, "bob2"_ba, true), u"bob"_s);
+    file.addSources(accepted(otherUrl, "eve"_ba, true), u"eve <\"&"_s);
+    QCOMPARE(file.thirdPartySources.size(), 2);
+    QCOMPARE(file.thirdPartySources.at(0).senderId, u"bob"_s);
+    QCOMPARE(keys(file.thirdPartySources.at(0).sources), QByteArrayList { "bob"_ba });
+    QCOMPARE(keys(file.thirdPartySources.at(1).sources), QByteArrayList { "eve"_ba });
+    QVERIFY(file.uploaded.fileShare.httpSources().isEmpty());
+
+    // third parties can not replace the sources of the sender
+    file.addSources(accepted(url, "alice"_ba, false), u"alice"_s);
+    file.addSources(accepted(url, "bob"_ba, true), u"bob"_s);
+    QCOMPARE(keys(file.uploaded.fileShare), QByteArrayList { "alice"_ba });
+    QCOMPARE(keys(file.thirdPartySources.at(0).sources), QByteArrayList { "bob"_ba });
+
+    QByteArray xml;
+    QXmlStreamWriter writer(&xml);
+    file.toXml(&writer);
+    const auto parsed = StoredFile::fromDom(xmlToDom(xml));
+    QVERIFY(parsed);
+    QCOMPARE(parsed->uploaded.fileShare.metadata().filename(), u"a.txt"_s);
+    QCOMPARE(keys(parsed->uploaded.fileShare), QByteArrayList { "alice"_ba });
+    QCOMPARE(parsed->thirdPartySources.size(), 2);
+    QCOMPARE(parsed->thirdPartySources.at(1).senderId, u"eve <\"&"_s);
+    QCOMPARE(parsed->thirdPartySources.at(1).sources.httpSources().constFirst().url(), QUrl(otherUrl));
+    QCOMPARE(keys(parsed->thirdPartySources.at(1).sources), QByteArrayList { "eve"_ba });
+
+    QByteArray xml2;
+    QXmlStreamWriter writer2(&xml2);
+    parsed->toXml(&writer2);
+    QCOMPARE(xml2, xml);
+
+    // the sender attaches the same URL
+    file.addSources(accepted(otherUrl, "alice2"_ba, false), u"alice"_s);
+    QCOMPARE(keys(file.uploaded.fileShare), (QByteArrayList { "alice"_ba, "alice2"_ba }));
+    QVERIFY(file.thirdPartySources.isEmpty());
+
+    QVERIFY(!StoredFile::fromDom(xmlToDom(u"<stored-file xmlns='org.qxmpp.file-sharing'/>"_s)));
+    QVERIFY(!StoredFile::fromDom(xmlToDom(u"<stored-file xmlns='org.qxmpp.other'/>"_s)));
+}
+
 void tst_QXmppFileSharingManager::downloadFileName_data()
 {
     QTest::addColumn<QString>("name");
@@ -5622,14 +5783,6 @@ void tst_QXmppFileSharingManager::receiveOutOfBandDataBodyOnly()
     QCOMPARE(receive(u"Hello"_s).text, u"Hello"_s);
 }
 
-static QXmppHash hash(HashAlgorithm algorithm)
-{
-    QXmppHash hash;
-    hash.setAlgorithm(algorithm);
-    hash.setHash("hash"_ba);
-    return hash;
-}
-
 void tst_QXmppFileSharingManager::receiveUndecryptable()
 {
     QXmppMessage message(u"alice@example.org/phone"_s, u"me@example.org/res"_s);
@@ -5694,6 +5847,24 @@ void tst_QXmppFileSharingManager::acceptedSources()
     // nothing is left
     sources.setEncryptedSources({ insecureSource });
     QVERIFY(!FileSharing::acceptedSources(sources, E2ee::ContentEncryption::Sce, target));
+
+    // with the context of a received message: encrypted, but not decrypted
+    sources.setEncryptedSources({ encryptedSource });
+    Messages::Context context(QXmppMessage(), Messages::Origin::Stream);
+    auto &data = MessageContextAccess::d(context);
+    QXmppE2eeMetadata metadata;
+    metadata.setContentEncryption(E2ee::ContentEncryption::Sce);
+    data.e2eeMetadata = metadata;
+    data.decryptionState = Messages::DecryptionState::Failed;
+    QVERIFY(!FileSharing::acceptedSources(sources, context, target));
+    data.decryptionState = Messages::DecryptionState::Decrypted;
+    QVERIFY(FileSharing::acceptedSources(sources, context, target));
+    // unencrypted files accept sources of unencrypted messages
+    data.e2eeMetadata = std::nullopt;
+    data.decryptionState = Messages::DecryptionState::NotEncrypted;
+    QVERIFY(!FileSharing::acceptedSources(sources, context, target));
+    target.encrypted = false;
+    QVERIFY(FileSharing::acceptedSources(sources, context, target));
 }
 
 }  // namespace FileSharingManager

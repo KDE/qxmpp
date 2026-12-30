@@ -391,6 +391,8 @@ enum class Integrity {
 struct DownloadOptions {
     std::optional<QString> filename = {};
     std::optional<quint64> maxSize = {};
+    bool requireTls = false;
+    bool useThirdPartySources = false;
 };
 
 struct Downloaded {
@@ -438,6 +440,21 @@ struct AcceptedSources {
     bool fromThirdParty = false;
 };
 
+struct ThirdPartySources {
+    QString senderId = {};
+    QXmppFileSourcesAttachment sources = {};
+};
+
+struct QXMPP_EXPORT StoredFile {
+    Uploaded uploaded = {};
+    QList<ThirdPartySources> thirdPartySources = {};
+
+    void addSources(const AcceptedSources &accepted, const QString &senderId);
+
+    static std::optional<StoredFile> fromDom(const QDomElement &el);
+    void toXml(QXmlStreamWriter *writer) const;
+};
+
 struct ReceivedFiles {
     QList<QXmppFileShare> files = {};
     bool bodyIsUrl = false;
@@ -449,6 +466,7 @@ QXMPP_EXPORT QString safeFilename(const QXmppFileMetadata &metadata);
 QXMPP_EXPORT ReceivedFiles receivedFiles(const QXmppMessage &message, std::optional<QXmpp::E2ee::ContentEncryption> encryption);
 QXMPP_EXPORT ReceivedFiles receivedFiles(const QXmpp::Messages::Context &context);
 QXMPP_EXPORT std::optional<AcceptedSources> acceptedSources(const QXmppFileSourcesAttachment &sources, std::optional<QXmpp::E2ee::ContentEncryption> encryption, const SourcesTarget &target);
+QXMPP_EXPORT std::optional<AcceptedSources> acceptedSources(const QXmppFileSourcesAttachment &sources, const QXmpp::Messages::Context &context, const SourcesTarget &target);
 
 }  // namespace QXmpp::FileSharing
 
@@ -532,7 +550,9 @@ public:
                                                     std::unique_ptr<QIODevice> output);
 #endif
     QXmpp::FileSharing::Download downloadFile(const QXmppFileShare &fileShare, const QString &directory, const QXmpp::FileSharing::DownloadOptions &options = {});
+    QXmpp::FileSharing::Download downloadFile(const QXmpp::FileSharing::StoredFile &file, const QString &directory, const QXmpp::FileSharing::DownloadOptions &options = {});
     QXmpp::FileSharing::Download downloadToDevice(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, const QXmpp::FileSharing::DownloadOptions &options = {});
+    QXmpp::FileSharing::Download downloadToDevice(const QXmpp::FileSharing::StoredFile &file, std::unique_ptr<QIODevice> output, const QXmpp::FileSharing::DownloadOptions &options = {});
     QXmppTask<std::variant<quint64, QXmpp::FileSharing::TransferError>> fetchSize(const QXmppFileShare &fileShare);
 
     QXmpp::FileSharing::Sending sendFiles(QXmppMessage message, QList<QXmpp::FileSharing::FileToSend> files, const QXmpp::FileSharing::SendOptions &options = {}, QXmppSendStanzaParams params = {});
