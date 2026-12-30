@@ -24,6 +24,7 @@ class QXmppPresence;
 namespace QXmpp::Private {
 struct MucRoomData;
 struct MucParticipantData;
+struct MucMembersWatchData;
 }  // namespace QXmpp::Private
 
 class QXmppError;
@@ -32,6 +33,33 @@ class QXmppMessageRetraction;
 class QXmppMucRoomV2;
 class QXmppMucParticipant;
 struct QXmppMucManagerV2Private;
+
+namespace QXmpp::Muc {
+
+class QXMPP_EXPORT MembersWatch
+{
+public:
+    enum class State {
+        NotJoined,
+        Loading,
+        Loaded,
+        Incomplete,
+        Error,
+    };
+
+    MembersWatch();
+
+    QBindable<State> state() const;
+    QBindable<QList<Member>> members() const;
+
+private:
+    friend class ::QXmppMucRoomV2;
+    explicit MembersWatch(std::shared_ptr<Private::MucMembersWatchData> data);
+
+    std::shared_ptr<Private::MucMembersWatchData> d;
+};
+
+}  // namespace QXmpp::Muc
 
 class QXMPP_EXPORT QXmppMucManagerV2 : public QXmppClientExtension
 {
@@ -276,6 +304,8 @@ public:
     QBindable<std::optional<QXmppMucRoomConfig>> roomConfig() const;
     void setWatchRoomConfig(bool watch);
     bool isWatchingRoomConfig() const;
+
+    QXmpp::Muc::MembersWatch watchMembers() const;
 
     QBindable<QStringList> avatarHashes() const;
     QBindable<std::optional<QXmpp::Muc::Avatar>> avatar() const;

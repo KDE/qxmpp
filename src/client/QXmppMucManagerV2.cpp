@@ -180,6 +180,21 @@ struct SentPresence {
     static SentPresence of(const QXmppPresence &presence) { return { presence.id(), presence.to() }; }
 };
 
+struct MucRoomData;
+
+struct MucMembersWatchData {
+    // keeps the room like the other handles
+    std::shared_ptr<MucRoomData> room;
+    QProperty<Muc::MembersWatch::State> state { Muc::MembersWatch::State::NotJoined };
+    QProperty<QList<Muc::Member>> members;
+};
+
+static bool isMemberAffiliation(Muc::Affiliation affiliation)
+{
+    using enum Muc::Affiliation;
+    return affiliation == Member || affiliation == Admin || affiliation == Owner;
+}
+
 struct MucRoomData {
     QXmppMucManagerV2 *manager = nullptr;
     QString roomJid;
@@ -253,6 +268,10 @@ struct MucRoomData {
     // by the presences and the messages of the room. In open rooms, lists that may not be
     // retrieved are left out.
     std::optional<std::unordered_map<QString, Muc::Affiliation>> affiliations;
+    // whether none of the lists has been left out
+    bool affiliationsComplete = true;
+    // Existing if the members are watched. The lists are then retrieved each time the room is joined.
+    std::weak_ptr<MucMembersWatchData> membersWatch;
     // changes received while the lists are retrieved, applied to the result
     std::unordered_map<QString, Muc::Affiliation> affiliationChanges;
     // messages waiting for the lists, non-empty while they are retrieved
@@ -456,9 +475,42 @@ struct MucRoomData {
             return;
         }
         if (affiliations) {
-            (*affiliations)[bareJid] = affiliation;
+            // called for each presence, so the members are only updated on changes
+            auto &current = affiliations->try_emplace(bareJid, Muc::Affiliation::None).first->second;
+            const auto previous = std::exchange(current, affiliation);
+            if (previous != affiliation && (isMemberAffiliation(previous) || isMemberAffiliation(affiliation))) {
+                updateMembers();
+            }
         } else if (!affiliationWaiters.empty()) {
             affiliationChanges[bareJid] = affiliation;
+        }
+    }
+
+    // Updates the watch of the members, whose observers may leave the room.
+    void updateMembers()
+    {
+        using enum Muc::MembersWatch::State;
+
+        const auto watch = membersWatch.lock();
+        if (!watch) {
+            return;
+        }
+
+        const QScopedPropertyUpdateGroup updateGroup;
+        if (state != MucRoomState::Joined) {
+            watch->state = NotJoined;
+        } else if (affiliations) {
+            QList<Muc::Member> members;
+            for (const auto &[jid, affiliation] : *affiliations) {
+                if (isMemberAffiliation(affiliation)) {
+                    members.append({ jidOrNull(jid), affiliation });
+                }
+            }
+            std::ranges::sort(members, {}, &Muc::Member::jid);
+            watch->members = std::move(members);
+            watch->state = affiliationsComplete ? Loaded : Incomplete;
+        } else {
+            watch->state = affiliationWaiters.empty() ? Error : Loading;
         }
     }
 };
@@ -2409,6 +2461,10 @@ void QXmppMucManagerV2Private::finishJoin(const QString &roomJid, MucRoomData &d
     for (auto &waiter : joinWaiters) {
         waiter.finish();
     }
+    // the room may have been left meanwhile
+    if (!data.membersWatch.expired() && isJoined(data)) {
+        requestAffiliations(data);
+    }
 }
 
 void QXmppMucManagerV2Private::fetchAvatar(const QString &roomJid)
@@ -2960,7 +3016,7 @@ QXmppTask<void> QXmppMucManagerV2Private::resolveRecipients(Messages::OutgoingMe
     };
     if (data->affiliations) {
         for (const auto &[jid, affiliation] : *data->affiliations) {
-            if (affiliation == Muc::Affiliation::Member || affiliation == Muc::Affiliation::Admin || affiliation == Muc::Affiliation::Owner) {
+            if (isMemberAffiliation(affiliation)) {
                 add(jid);
             }
         }
@@ -2994,8 +3050,7 @@ QXmppTask<Result<>> QXmppMucManagerV2Private::grantMembership(std::shared_ptr<Mu
     }
     if (std::holds_alternative<Success>(affiliationsResult) && data->affiliations) {
         // the cache also contains outcasts and users whose affiliation has been removed
-        if (auto itr = data->affiliations->find(inviteeJid); itr != data->affiliations->end() &&
-            (itr->second == Muc::Affiliation::Member || itr->second == Muc::Affiliation::Admin || itr->second == Muc::Affiliation::Owner)) {
+        if (auto itr = data->affiliations->find(inviteeJid); itr != data->affiliations->end() && isMemberAffiliation(itr->second)) {
             co_return Success();
         }
     }
@@ -3099,6 +3154,7 @@ QXmppTask<Result<>> QXmppMucManagerV2Private::requestAffiliations(MucRoomData &d
     if (data.affiliationWaiters.size() == 1) {
         fetchAffiliations(data.roomJid, data.sessionId);
     }
+    data.updateMembers();
     return task;
 }
 
@@ -3142,7 +3198,9 @@ QXmppTask<void> QXmppMucManagerV2Private::fetchAffiliations(QString roomJid, uin
         // the waiters have been finished when the session ended
         co_return;
     }
-    auto &data = *itr->second;
+    // observers of the members may leave the room
+    const auto room = itr->second;
+    auto &data = *room;
     auto waiters = std::move(data.affiliationWaiters);
     data.affiliationWaiters.clear();
     // Occupants need no affiliation in open rooms, so they are encrypted for without the lists.
@@ -3153,8 +3211,10 @@ QXmppTask<void> QXmppMucManagerV2Private::fetchAffiliations(QString roomJid, uin
             affiliations[jid] = affiliation;
         }
         data.affiliations = std::move(affiliations);
+        data.affiliationsComplete = !error;
     }
     data.affiliationChanges.clear();
+    data.updateMembers();
 
     for (auto &waiter : waiters) {
         waiter.finish(error && !isOpen ? Result<>(*error) : Result<>(Success()));
@@ -3778,6 +3838,108 @@ QBindable<QString> QXmppMucRoomV2::language() const
 QBindable<QStringList> QXmppMucRoomV2::contactJids() const
 {
     return &std::as_const(m_data->contactJids);
+}
+
+/*!
+
+    Returns a watch of the members, admins and owners of the room, including those who are not in
+    the room.
+
+    These are the users messages are encrypted for in addition to the occupants (\xep{0384}{OMEMO
+    Encryption}).
+
+    Retrieving the members needs three requests and can be a lot of data for large rooms.
+    Therefore, it is only done while there is a watch: now, unless the members are already known,
+    and each time the room is joined again. The watch should only be kept while the members are
+    needed, e.g. while they are displayed. Without a watch, the members are only retrieved before
+    the first encrypted message is sent after joining.
+
+    Changes are applied as announced by the room. Services do not have to announce changes of users
+    who are not in the room, these are then missing until the room is joined again.
+
+    \code
+    m_membersWatch = room.watchMembers();
+    m_membersNotifier = m_membersWatch.members().addNotifier([this]() {
+        updateMembers(m_membersWatch.members().value());
+    });
+    \endcode
+
+    \sa requestAffiliationList()
+    \since QXmpp 1.18
+*/
+Muc::MembersWatch QXmppMucRoomV2::watchMembers() const
+{
+    auto watch = m_data->membersWatch.lock();
+    if (!watch) {
+        watch = std::make_shared<MucMembersWatchData>();
+        watch->room = m_data;
+        m_data->membersWatch = watch;
+    }
+    if (auto *d = m_data->manager->d.get(); d->isJoined(*m_data)) {
+        // retries after an error
+        d->requestAffiliations(*m_data);
+        m_data->updateMembers();
+    }
+    return Muc::MembersWatch(std::move(watch));
+}
+
+/*!
+    \class QXmpp::Muc::MembersWatch
+    \inmodule QXmpp
+    \inheaderfile QXmppMucManagerV2.h
+
+    \brief Watch of the members, admins and owners of a \xep{0045}{Multi-User Chat} room.
+
+    The members are retrieved and kept up to date while at least one watch of the room exists.
+    Copies share the same data. Destroy all of them, or replace them by a default-constructed one,
+    to stop watching.
+
+    The observers of the bindables are only called while the watch exists, see
+    \l{Reactive Properties}.
+
+    \warning THIS API IS NOT FINALIZED YET and may still change in incompatible ways
+    before it is released.
+
+    \sa QXmppMucRoomV2::watchMembers()
+    \since QXmpp 1.18
+*/
+
+/*!
+    \enum QXmpp::Muc::MembersWatch::State
+
+    State of the members.
+
+    \value NotJoined The room is not joined, members() contains the last known members.
+    \value Loading The members are being retrieved, members() contains the last known members.
+    \value Loaded All members are known.
+    \value Incomplete Some members are missing because the user may not retrieve all lists. This is
+           only used for open rooms.
+    \value Error The members could not be retrieved. This is retried by the next call of
+           QXmppMucRoomV2::watchMembers(), before sending an encrypted message and after
+           rejoining.
+*/
+
+/*! Constructs an empty watch that watches nothing. */
+Muc::MembersWatch::MembersWatch()
+    : d(std::make_shared<MucMembersWatchData>())
+{
+}
+
+Muc::MembersWatch::MembersWatch(std::shared_ptr<MucMembersWatchData> data)
+    : d(std::move(data))
+{
+}
+
+/*! Returns the state of the members. */
+QBindable<Muc::MembersWatch::State> Muc::MembersWatch::state() const
+{
+    return &std::as_const(d->state);
+}
+
+/*! Returns the members, admins and owners, sorted by their JIDs. */
+QBindable<QList<Muc::Member>> Muc::MembersWatch::members() const
+{
+    return &std::as_const(d->members);
 }
 
 /*!

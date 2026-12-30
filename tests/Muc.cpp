@@ -202,6 +202,10 @@ private:
     Q_SLOT void invitePasswordFromRoomConfig();
     Q_SLOT void inviteBanned();
     Q_SLOT void affiliationChanged();
+    Q_SLOT void members();
+    Q_SLOT void membersRejoin();
+    Q_SLOT void membersUnavailable();
+    Q_SLOT void membersUnchangedPresence();
     Q_SLOT void requestReservedNickname();
     Q_SLOT void requestReservedNicknameNone();
     Q_SLOT void requestRegistrationForm();
@@ -2054,7 +2058,7 @@ void tst_QXmppMuc::sendMessageArchiveId()
 }
 
 // Answers the requests of the affiliation lists sent before an encrypted message.
-static void answerAffiliationLists(TestClient &test, const std::map<QString, QStringList> &lists, const QString &failing = {}, const QString &errorCondition = u"forbidden"_s)
+static void answerAffiliationLists(TestClient &test, const std::map<QString, QStringList> &lists, const QString &failing = {}, const QString &errorCondition = u"forbidden"_s, const QString &roomJid = u"coven@chat.shakespeare.lit"_s)
 {
     static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
     static const QRegularExpression affiliationRegex(uR"(affiliation=["']([^"']+)["'])"_s);
@@ -2069,7 +2073,7 @@ static void answerAffiliationLists(TestClient &test, const std::map<QString, QSt
         const auto affiliation = affiliationRegex.match(request).captured(1);
         affiliations << affiliation;
         if (affiliation == failing) {
-            test.inject(u"<iq id='"_s + id + u"' from='coven@chat.shakespeare.lit' type='error'><error type='auth'><"_s + errorCondition + u" xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
+            test.inject(u"<iq id='"_s + id + u"' from='"_s + roomJid + u"' type='error'><error type='auth'><"_s + errorCondition + u" xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
             continue;
         }
         QString items;
@@ -2078,7 +2082,7 @@ static void answerAffiliationLists(TestClient &test, const std::map<QString, QSt
                 items += u"<item affiliation='"_s + affiliation + u"' jid='"_s + jid + u"'/>"_s;
             }
         }
-        test.inject(u"<iq id='"_s + id + u"' from='coven@chat.shakespeare.lit' type='result'><query xmlns='http://jabber.org/protocol/muc#admin'>"_s + items + u"</query></iq>"_s);
+        test.inject(u"<iq id='"_s + id + u"' from='"_s + roomJid + u"' type='result'><query xmlns='http://jabber.org/protocol/muc#admin'>"_s + items + u"</query></iq>"_s);
     }
     std::ranges::sort(affiliations);
     QCOMPARE(affiliations, (QStringList { u"admin"_s, u"member"_s, u"owner"_s }));
@@ -2263,6 +2267,162 @@ void tst_QXmppMuc::joinRoomNicknameNormalization()
     auto emptyTask = room.setNickname({});
     expectFutureVariant<QXmppError>(emptyTask);
     test.expectNoPacket();
+}
+
+void tst_QXmppMuc::members()
+{
+    using QXmpp::Muc::Affiliation;
+    using State = QXmpp::Muc::MembersWatch::State;
+
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"muc_nonanonymous"_s, u"muc_membersonly"_s });
+
+    // not retrieved without need
+    test.expectNoPacket();
+
+    QXmpp::Muc::MembersWatch watch;
+    QCOMPARE(watch.state().value(), State::NotJoined);
+    watch = room.watchMembers();
+    QCOMPARE(watch.state().value(), State::Loading);
+
+    int changes = 0;
+    auto notifier = watch.members().addNotifier([&]() {
+        QCOMPARE(watch.state().value(), State::Loaded);
+        changes++;
+    });
+    answerAffiliationLists(test, { { u"owner"_s, { u"hecate@shakespeare.lit"_s } }, { u"member"_s, { u"crone3@shakespeare.lit"_s, u"crone1@shakespeare.lit"_s } } });
+    QCOMPARE(changes, 1);
+    QCOMPARE(watch.members().value(),
+             (QList<QXmpp::Muc::Member> { { u"crone1@shakespeare.lit"_jid, Affiliation::Member }, { u"crone3@shakespeare.lit"_jid, Affiliation::Member }, { u"hecate@shakespeare.lit"_jid, Affiliation::Owner } }));
+
+    // kept up to date
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit'><x xmlns='http://jabber.org/protocol/muc#user'>"
+                       "<item affiliation='outcast' jid='crone3@shakespeare.lit'/></x></message>"_s);
+    injectOccupant(test, u"firstwitch"_s, u"crone1@shakespeare.lit/desktop"_s, u"admin"_s);
+    const QList<QXmpp::Muc::Member> expected { { u"crone1@shakespeare.lit"_jid, Affiliation::Admin }, { u"hecate@shakespeare.lit"_jid, Affiliation::Owner } };
+    QCOMPARE(watch.members().value(), expected);
+
+    // known members are not retrieved again
+    notifier = {};
+    watch = {};
+    watch = room.watchMembers();
+    QCOMPARE(watch.state().value(), State::Loaded);
+    QCOMPARE(watch.members().value(), expected);
+    test.expectNoPacket();
+}
+
+// The members are only retrieved again after a rejoin if they are watched.
+void tst_QXmppMuc::membersRejoin()
+{
+    using State = QXmpp::Muc::MembersWatch::State;
+
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    const QStringList features { u"muc_nonanonymous"_s, u"muc_membersonly"_s };
+    const auto roomJid = u"coven@chat.shakespeare.lit"_s;
+
+    connectWithoutServices(test);
+
+    auto rejoin = [&]() {
+        test.setStreamManagementState(QXmppClient::NoStreamManagement);
+        test.simulateDisconnected();
+        test.setStreamManagementState(QXmppClient::NewStream);
+        test.simulateConnected();
+        QString infoId;
+        for (int i = 0; i < 3; i++) {
+            const auto packet = xmlToDom(test.takePacket());
+            if (packet.tagName() != u"iq"_s) {
+                continue;
+            }
+            const auto id = packet.attribute(u"id"_s);
+            if (packet.attribute(u"to"_s) == roomJid) {
+                infoId = id;
+            } else {
+                test.inject(u"<iq id='"_s + id + u"' from='shakespeare.lit' type='result'><query xmlns='http://jabber.org/protocol/disco#items'/></iq>"_s);
+            }
+        }
+        test.inject(u"<iq id='"_s + infoId + u"' from='coven@chat.shakespeare.lit' type='result'><query xmlns='http://jabber.org/protocol/disco#info'>"
+                                             u"<identity category='conference' type='text'/><feature var='http://jabber.org/protocol/muc'/>"
+                                             u"<feature var='muc_nonanonymous'/><feature var='muc_membersonly'/></query></iq>"_s);
+        QXmppPresence presence;
+        parsePacket(presence, "<presence from='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc#user'>"
+                              "<item affiliation='admin' role='moderator'/><status code='110'/></x></presence>");
+        test.injectPresence(presence);
+        test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>"_s);
+        QVERIFY(muc->findRoom(roomJid)->joined().value());
+    };
+
+    auto room = joinedRoom(test, muc, roomJid, u"thirdwitch"_s, features);
+    auto watch = room.watchMembers();
+    answerAffiliationLists(test, { { u"member"_s, { u"crone1@shakespeare.lit"_s } } });
+
+    rejoin();
+    QCOMPARE(watch.state().value(), State::Loading);
+    QCOMPARE(watch.members().value().size(), 1);
+    answerAffiliationLists(test, { { u"member"_s, { u"crone1@shakespeare.lit"_s, u"crone2@shakespeare.lit"_s } } });
+    QCOMPARE(watch.state().value(), State::Loaded);
+    QCOMPARE(watch.members().value().size(), 2);
+
+    // not watched anymore
+    watch = {};
+    rejoin();
+    test.expectNoPacket();
+}
+
+void tst_QXmppMuc::membersUnavailable()
+{
+    using State = QXmpp::Muc::MembersWatch::State;
+
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+
+    // open room: lists that may not be accessed are left out
+    auto openRoom = joinedRoom(test, muc);
+    auto openWatch = openRoom.watchMembers();
+    answerAffiliationLists(test, { { u"member"_s, { u"crone1@shakespeare.lit"_s } } }, u"admin"_s);
+    QCOMPARE(openWatch.state().value(), State::Incomplete);
+    QCOMPARE(openWatch.members().value().size(), 1);
+
+    // members-only room
+    auto closedRoom = joinedRoom(test, muc, u"closed@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"muc_membersonly"_s });
+    auto closedWatch = closedRoom.watchMembers();
+    answerAffiliationLists(test, {}, u"admin"_s, u"forbidden"_s, closedRoom.jid());
+    QCOMPARE(closedWatch.state().value(), State::Error);
+    QVERIFY(closedWatch.members().value().isEmpty());
+
+    // retried
+    auto secondWatch = closedRoom.watchMembers();
+    answerAffiliationLists(test, { { u"member"_s, { u"crone1@shakespeare.lit"_s } } }, {}, {}, closedRoom.jid());
+    QCOMPARE(closedWatch.state().value(), State::Loaded);
+}
+
+// Presences without changes of the affiliation do not update the members.
+void tst_QXmppMuc::membersUnchangedPresence()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinedRoom(test, muc);
+    auto watch = room.watchMembers();
+    answerAffiliationLists(test, { { u"member"_s, { u"crone1@shakespeare.lit"_s } } });
+
+    const auto *data = watch.members().value().constData();
+    injectOccupant(test, u"firstwitch"_s, u"crone1@shakespeare.lit/desktop"_s);
+    injectOccupant(test, u"visitor"_s, u"visitor@shakespeare.lit/desktop"_s, u"none"_s);
+    QCOMPARE(watch.members().value().constData(), data);
+
+    injectOccupant(test, u"visitor"_s, u"visitor@shakespeare.lit/desktop"_s, u"member"_s);
+    QCOMPARE(watch.members().value().size(), 2);
+    injectOccupant(test, u"visitor"_s, u"visitor@shakespeare.lit/desktop"_s, u"none"_s);
+    QCOMPARE(watch.members().value().size(), 1);
 }
 
 void tst_QXmppMuc::sendMessageEncryptedAnonymous()

@@ -256,6 +256,26 @@ private:
 };
 
 /*!
+    \struct QXmpp::Muc::Member
+    \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
+
+    \brief Member, admin or owner of a \xep{0045}{Multi-User Chat} room.
+
+    \sa QXmppMucRoomV2::watchMembers()
+    \since QXmpp 1.18
+*/
+struct Member {
+    /*! Bare JID of the user. */
+    QXmpp::Jid jid;
+    /*! Affiliation::Member, Affiliation::Admin or Affiliation::Owner. */
+    Affiliation affiliation = Affiliation::Member;
+
+    /*! Returns true if both are equal. */
+    bool operator==(const Member &) const = default;
+};
+
+/*!
     \struct QXmpp::Muc::Avatar
     \inmodule QXmpp
     \inheaderfile QXmppMucData.h
