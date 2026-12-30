@@ -28,6 +28,8 @@ public:
     QXmppFileMetadata();
     QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(QXmppFileMetadata)
 
+    bool operator==(const QXmppFileMetadata &other) const;
+
     bool parse(const QDomElement &el);
     void toXml(QXmlStreamWriter *writer) const;
 

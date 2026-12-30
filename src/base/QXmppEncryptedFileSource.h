@@ -23,6 +23,8 @@ public:
     QXmppEncryptedFileSource();
     QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(QXmppEncryptedFileSource)
 
+    bool operator==(const QXmppEncryptedFileSource &other) const;
+
     QXmpp::Cipher cipher() const;
     void setCipher(QXmpp::Cipher newCipher);
 

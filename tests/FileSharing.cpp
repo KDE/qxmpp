@@ -2640,6 +2640,7 @@ private:
     Q_SLOT void downloadRequireTls();
     Q_SLOT void downloadThirdPartySources();
     Q_SLOT void storedFile();
+    Q_SLOT void equality();
     Q_SLOT void downloadFileName_data();
     Q_SLOT void downloadFileName();
     Q_SLOT void downloadDanglingSymlink();
@@ -4926,6 +4927,105 @@ static void verifyEquality(const std::function<T()> &create, Changes... changes)
         ...);
 }
 
+void tst_QXmppFileSharingManager::equality()
+{
+    auto hash = [](const QByteArray &value) {
+        QXmppHash hash;
+        hash.setAlgorithm(HashAlgorithm::Sha256);
+        hash.setHash(value);
+        return hash;
+    };
+    verifyEquality<QXmppHash>(
+        [&] { return hash("a"_ba); },
+        [](QXmppHash &h) { h.setAlgorithm(HashAlgorithm::Blake2b_256); },
+        [](QXmppHash &h) { h.setHash("b"_ba); });
+
+    auto thumbnail = [] {
+        QXmppThumbnail thumbnail;
+        thumbnail.setUri(u"cid:a"_s);
+        thumbnail.setMediaType(QMimeDatabase().mimeTypeForName(u"image/png"_s));
+        thumbnail.setWidth(1);
+        thumbnail.setHeight(2);
+        return thumbnail;
+    };
+    verifyEquality<QXmppThumbnail>(
+        thumbnail,
+        [](QXmppThumbnail &t) { t.setUri(u"cid:b"_s); },
+        [](QXmppThumbnail &t) { t.setMediaType(QMimeDatabase().mimeTypeForName(u"image/jpeg"_s)); },
+        [](QXmppThumbnail &t) { t.setWidth(3); },
+        [](QXmppThumbnail &t) { t.setHeight(3); });
+
+    verifyEquality<QXmppHttpFileSource>(
+        [] { return QXmppHttpFileSource(QUrl(u"https://example.org/a"_s)); },
+        [](QXmppHttpFileSource &source) { source.setUrl(QUrl(u"https://example.org/b"_s)); });
+
+    auto encryptedSource = [&] {
+        QXmppEncryptedFileSource source;
+        source.setCipher(Aes256GcmNoPad);
+        source.setKey(QByteArray(32, 'k'));
+        source.setIv(QByteArray(12, 'i'));
+        source.setHashes({ hash("a"_ba) });
+        source.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://example.org/a"_s)) });
+        return source;
+    };
+    verifyEquality<QXmppEncryptedFileSource>(
+        encryptedSource,
+        [](QXmppEncryptedFileSource &s) { s.setCipher(Aes256CbcPkcs7); },
+        [](QXmppEncryptedFileSource &s) { s.setKey(QByteArray(32, 'l')); },
+        [](QXmppEncryptedFileSource &s) { s.setIv(QByteArray(12, 'j')); },
+        [&](QXmppEncryptedFileSource &s) { s.setHashes({ hash("b"_ba) }); },
+        [](QXmppEncryptedFileSource &s) { s.setHttpSources({}); });
+
+    auto metadata = [&] {
+        QXmppFileMetadata metadata;
+        metadata.setLastModified(QDateTime({ 2026, 1, 1 }, {}, QTimeZone::utc()));
+        metadata.setDescription(u"description"_s);
+        metadata.setHashes({ hash("a"_ba) });
+        metadata.setHeight(1);
+        metadata.setLength(2);
+        metadata.setMediaType(QMimeDatabase().mimeTypeForName(u"image/png"_s));
+        metadata.setFilename(u"a.png"_s);
+        metadata.setSize(3);
+        metadata.setThumbnails({ thumbnail() });
+        metadata.setWidth(4);
+        return metadata;
+    };
+    verifyEquality<QXmppFileMetadata>(
+        metadata,
+        [](QXmppFileMetadata &m) { m.setLastModified(QDateTime({ 2026, 1, 2 }, {}, QTimeZone::utc())); },
+        [](QXmppFileMetadata &m) { m.setDescription({}); },
+        [&](QXmppFileMetadata &m) { m.setHashes({ hash("b"_ba) }); },
+        [](QXmppFileMetadata &m) { m.setHeight(5); },
+        [](QXmppFileMetadata &m) { m.setLength(5); },
+        [](QXmppFileMetadata &m) { m.setMediaType(QMimeDatabase().mimeTypeForName(u"image/jpeg"_s)); },
+        [](QXmppFileMetadata &m) { m.setFilename(u"b.png"_s); },
+        [](QXmppFileMetadata &m) { m.setSize(5); },
+        [](QXmppFileMetadata &m) { m.setThumbnails({}); },
+        [](QXmppFileMetadata &m) { m.setWidth(5); });
+
+    auto fileShare = [&] {
+        QXmppFileShare share;
+        share.setMetadata(metadata());
+        share.setId(u"id"_s);
+        share.setDisposition(QXmppFileShare::Attachment);
+        share.setHttpSources({ QXmppHttpFileSource(QUrl(u"https://example.org/a"_s)) });
+        share.setEncryptedSources({ encryptedSource() });
+        return share;
+    };
+    verifyEquality<QXmppFileShare>(
+        fileShare,
+        [](QXmppFileShare &f) { f.setMetadata({}); },
+        [](QXmppFileShare &f) { f.setId(u"other"_s); },
+        [](QXmppFileShare &f) { f.setDisposition(QXmppFileShare::Inline); },
+        [](QXmppFileShare &f) { f.setHttpSources({}); },
+        [](QXmppFileShare &f) { f.setEncryptedSources({}); });
+
+    verifyEquality<Uploaded>(
+        [&] { return Uploaded { fileShare(), QXmppBitsOfBinaryDataList(QList { QXmppBitsOfBinaryData::fromByteArray("data"_ba) }) }; },
+        [](Uploaded &u) { u.fileShare.setId(u"other"_s); },
+        [](Uploaded &u) { u.dataBlobs.clear(); });
+}
+
 void tst_QXmppFileSharingManager::storedFile()
 {
     auto accepted = [](const QString &url, const QByteArray &key, bool fromThirdParty) {
@@ -4984,6 +5084,24 @@ void tst_QXmppFileSharingManager::storedFile()
     QXmlStreamWriter writer2(&xml2);
     parsed->toXml(&writer2);
     QCOMPARE(xml2, xml);
+
+    QVERIFY(*parsed == file);
+    auto changed = file;
+    changed.thirdPartySources.first().senderId = u"carol"_s;
+    QVERIFY(changed != file);
+    changed = file;
+    auto encryptedSources = file.uploaded.fileShare.encryptedSources();
+    encryptedSources.first().setKey("other"_ba);
+    changed.uploaded.fileShare.setEncryptedSources(encryptedSources);
+    QVERIFY(changed != file);
+    changed = file;
+    auto metadata = file.uploaded.fileShare.metadata();
+    metadata.setHashes({ hash(HashAlgorithm::Sha256) });
+    changed.uploaded.fileShare.setMetadata(metadata);
+    QVERIFY(changed != file);
+    changed = file;
+    changed.uploaded.addThumbnail("thumbnail"_ba, QMimeDatabase().mimeTypeForName(u"image/png"_s), QSize(1, 1));
+    QVERIFY(changed != file);
 
     // the sender attaches the same URL
     file.addSources(accepted(otherUrl, "alice2"_ba, false), u"alice"_s);

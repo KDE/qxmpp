@@ -29,6 +29,16 @@ using namespace QXmpp::Private;
 /*! Default constructor. */
 QXmppHttpFileSource::QXmppHttpFileSource() = default;
 
+/*!
+    Returns whether \a other contains the same data.
+
+    \since QXmpp 1.18
+*/
+bool QXmppHttpFileSource::operator==(const QXmppHttpFileSource &other) const
+{
+    return m_url == other.m_url;
+}
+
 /*! Default constructor. */
 QXmppHttpFileSource::QXmppHttpFileSource(QUrl url)
     : m_url(std::move(url))

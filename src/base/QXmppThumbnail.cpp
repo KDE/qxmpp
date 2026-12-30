@@ -43,6 +43,20 @@ QXmppThumbnail::QXmppThumbnail()
     : d(new QXmppThumbnailPrivate)
 {
 }
+
+/*!
+    Returns whether \a other contains the same data.
+
+    \since QXmpp 1.18
+*/
+bool QXmppThumbnail::operator==(const QXmppThumbnail &other) const
+{
+    return d == other.d ||
+        (d->uri == other.d->uri &&
+         d->mediaType == other.d->mediaType &&
+         d->width == other.d->width &&
+         d->height == other.d->height);
+}
 /*! Default copy-constructor */
 QXmppThumbnail::QXmppThumbnail(const QXmppThumbnail &) = default;
 /*! Default move-constructor */

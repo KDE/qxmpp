@@ -63,6 +63,8 @@ class QXMPP_EXPORT QXmppHash
 public:
     QXmppHash();
 
+    bool operator==(const QXmppHash &other) const;
+
     static constexpr std::tuple XmlTag = { u"hash", QXmpp::Private::ns_hashes };
     bool parse(const QDomElement &el);
     void toXml(QXmlStreamWriter *writer) const;

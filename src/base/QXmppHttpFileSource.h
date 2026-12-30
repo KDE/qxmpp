@@ -20,6 +20,8 @@ public:
     QXmppHttpFileSource(QUrl url);
     QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(QXmppHttpFileSource)
 
+    bool operator==(const QXmppHttpFileSource &other) const;
+
     const QUrl &url() const;
     void setUrl(QUrl url);
 

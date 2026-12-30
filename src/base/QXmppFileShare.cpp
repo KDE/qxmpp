@@ -45,6 +45,8 @@ struct FileSources {
 
     QList<QXmppHttpFileSource> httpSources;
     QList<QXmppEncryptedFileSource> encryptedSources;
+
+    bool operator==(const FileSources &other) const = default;
 };
 
 FileSources FileSources::fromDom(const QDomElement &el)
@@ -86,6 +88,18 @@ public:
 QXmppFileSourcesAttachment::QXmppFileSourcesAttachment()
     : d(new QXmppFileSourcesAttachmentPrivate)
 {
+}
+
+/*!
+    Returns whether \a other contains the same data.
+
+    \since QXmpp 1.18
+*/
+bool QXmppFileSourcesAttachment::operator==(const QXmppFileSourcesAttachment &other) const
+{
+    return d == other.d ||
+        (d->id == other.d->id &&
+         d->sources == other.d->sources);
 }
 
 QXMPP_PRIVATE_DEFINE_RULE_OF_SIX(QXmppFileSourcesAttachment)
@@ -197,6 +211,20 @@ public:
 QXmppFileShare::QXmppFileShare()
     : d(new QXmppFileSharePrivate)
 {
+}
+
+/*!
+    Returns whether \a other contains the same data.
+
+    \since QXmpp 1.18
+*/
+bool QXmppFileShare::operator==(const QXmppFileShare &other) const
+{
+    return d == other.d ||
+        (d->metadata == other.d->metadata &&
+         d->id == other.d->id &&
+         d->sources == other.d->sources &&
+         d->disposition == other.d->disposition);
 }
 
 QXMPP_PRIVATE_DEFINE_RULE_OF_SIX(QXmppFileShare)

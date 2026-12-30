@@ -30,6 +30,16 @@ using namespace QXmpp::Private;
 
 QXmppHash::QXmppHash() = default;
 
+/*!
+    Returns whether \a other contains the same data.
+
+    \since QXmpp 1.18
+*/
+bool QXmppHash::operator==(const QXmppHash &other) const
+{
+    return m_algorithm == other.m_algorithm && m_hash == other.m_hash;
+}
+
 bool QXmppHash::parse(const QDomElement &el)
 {
     if (elementXmlTag(el) == XmlTag) {

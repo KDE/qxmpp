@@ -28,6 +28,8 @@ public:
     QXmppThumbnail &operator=(const QXmppThumbnail &);
     QXmppThumbnail &operator=(QXmppThumbnail &&) noexcept;
 
+    bool operator==(const QXmppThumbnail &other) const;
+
     const QString &uri() const;
     void setUri(const QString &newUri);
 

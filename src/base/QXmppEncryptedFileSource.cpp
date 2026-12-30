@@ -57,6 +57,21 @@ QXmppEncryptedFileSource::QXmppEncryptedFileSource()
 {
 }
 
+/*!
+    Returns whether \a other contains the same data.
+
+    \since QXmpp 1.18
+*/
+bool QXmppEncryptedFileSource::operator==(const QXmppEncryptedFileSource &other) const
+{
+    return d == other.d ||
+        (d->cipher == other.d->cipher &&
+         d->key == other.d->key &&
+         d->iv == other.d->iv &&
+         d->hashes == other.d->hashes &&
+         d->httpSources == other.d->httpSources);
+}
+
 /*! Returns the cipher that was used to encrypt the data in this file source */
 Cipher QXmppEncryptedFileSource::cipher() const
 {

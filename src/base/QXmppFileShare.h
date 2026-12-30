@@ -34,6 +34,8 @@ public:
     QXmppFileSourcesAttachment();
     QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(QXmppFileSourcesAttachment)
 
+    bool operator==(const QXmppFileSourcesAttachment &other) const;
+
     const QString &id() const;
     void setId(const QString &);
 
@@ -63,6 +65,8 @@ public:
 
     QXmppFileShare();
     QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(QXmppFileShare)
+
+    bool operator==(const QXmppFileShare &other) const;
 
 #if QXMPP_DEPRECATED_SINCE(1, 16)
     [[deprecated("Use dispositionOpt() instead.")]]

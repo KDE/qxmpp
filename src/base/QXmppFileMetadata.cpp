@@ -72,6 +72,26 @@ QXmppFileMetadata::QXmppFileMetadata()
 {
 }
 
+/*!
+    Returns whether \a other contains the same data.
+
+    \since QXmpp 1.18
+*/
+bool QXmppFileMetadata::operator==(const QXmppFileMetadata &other) const
+{
+    return d == other.d ||
+        (d->date == other.d->date &&
+         d->desc == other.d->desc &&
+         d->hashes == other.d->hashes &&
+         d->height == other.d->height &&
+         d->length == other.d->length &&
+         d->mediaType == other.d->mediaType &&
+         d->name == other.d->name &&
+         d->size == other.d->size &&
+         d->thumbnails == other.d->thumbnails &&
+         d->width == other.d->width);
+}
+
 QXMPP_PRIVATE_DEFINE_RULE_OF_SIX(QXmppFileMetadata)
 
 bool QXmppFileMetadata::parse(const QDomElement &el)

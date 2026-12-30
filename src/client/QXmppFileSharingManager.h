@@ -46,6 +46,8 @@ struct QXMPP_EXPORT Uploaded {
     QXmppFileShare fileShare = {};
     QXmppBitsOfBinaryDataList dataBlobs = {};
 
+    bool operator==(const Uploaded &other) const = default;
+
     void addThumbnail(const QByteArray &data, const QMimeType &mediaType, QSize dimensions);
 
     static std::optional<Uploaded> fromDom(const QDomElement &el);
@@ -443,11 +445,15 @@ struct AcceptedSources {
 struct ThirdPartySources {
     QString senderId = {};
     QXmppFileSourcesAttachment sources = {};
+
+    bool operator==(const ThirdPartySources &other) const = default;
 };
 
 struct QXMPP_EXPORT StoredFile {
     Uploaded uploaded = {};
     QList<ThirdPartySources> thirdPartySources = {};
+
+    bool operator==(const StoredFile &other) const = default;
 
     void addSources(const AcceptedSources &accepted, const QString &senderId);
 
