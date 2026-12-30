@@ -7,7 +7,6 @@
 
 #include "QXmppClient.h"
 #include "QXmppDiscoveryManager_p.h"
-#include "QXmppFileSharingManager.h"
 #include "QXmppHttpTransfers_p.h"
 #include "QXmppHttpUploadIq.h"
 #include "QXmppTask.h"
@@ -182,6 +181,62 @@ private:
     Object that represents an ongoing or finished upload.
 
     \since QXmpp 1.5
+*/
+
+/*!
+    \typealias QXmppHttpUpload::Result
+
+    Contains the URL of the uploaded file, QXmpp::Cancelled or an error.
+
+    The details of the error (QXmppError::value()) are a QXmpp::HttpUpload::Error, a
+    QNetworkReply::NetworkError if uploading the data failed, or a QXmppStanza::Error or a
+    QXmpp::SendError if requesting the upload slot failed.
+*/
+
+/*!
+    \typealias QXmppHttpUpload::Error
+
+    Alias of QXmpp::HttpUpload::Error.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \namespace QXmpp::HttpUpload
+    \inmodule QXmpp
+    \inheaderfile QXmppHttpUploadManager.h
+
+    \brief Types of \xep{0363}{HTTP File Upload}.
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \struct QXmpp::HttpUpload::Error
+    \inmodule QXmpp
+    \inheaderfile QXmppHttpUploadManager.h
+
+    \brief Reason why the upload service can not be used for a file, contained in the QXmppError of
+    QXmppHttpUpload::Result and QXmppHttpUploadManager::requestSlot().
+
+    \since QXmpp 1.18
+*/
+
+/*!
+    \enum QXmpp::HttpUpload::Error::Type
+
+    \value NoService No upload service has been found.
+    \value FileTooLarge The file is larger than the service or its HTTP server (status 413) accepts.
+*/
+
+/*!
+    \variable QXmpp::HttpUpload::Error::type
+    \brief The type of the error. NoService for a value-initialized error.
+*/
+
+/*!
+    \variable QXmpp::HttpUpload::Error::sizeLimit
+    \brief The maximum size of files in bytes announced by the service, if known.
 */
 
 /*!
@@ -536,11 +591,10 @@ std::shared_ptr<QXmppHttpUpload> QXmppHttpUploadManager::uploadFile(std::unique_
             });
 
             connect(reply, &QNetworkReply::errorOccurred, this,
-                    [upload, reply](QNetworkReply::NetworkError error) {
+                    [upload, reply]() {
                         // RFC 9110, section 15.5.14: the file is larger than the service accepts
-                        if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 413) {
-                            const auto description = reply->errorString();
-                            upload->d->reportError({ description, QXmpp::FileSharing::TransferError { QXmpp::FileSharing::TransferError::Type::FileTooLarge, QXmpp::FileSharing::TransferError::Stage::Transfer, description, error } });
+                        if (httpStatus(*reply) == 413) {
+                            upload->d->reportError({ reply->errorString(), HttpUpload::Error { HttpUpload::Error::Type::FileTooLarge } });
                         } else {
                             upload->d->reportError(httpReplyError(*reply));
                         }
@@ -667,8 +721,7 @@ QXmppTask<QXmppHttpUploadManager::SlotResult> QXmppHttpUploadManager::requestSlo
     the upload slot. If this is empty, the first discovered one is used.
 
     If the service announced a size limit and the file is larger, no slot is
-    requested and the request fails with a QXmpp::FileSharing::TransferError of
-    type FileTooLarge.
+    requested and the request fails with QXmpp::HttpUpload::Error::Type::FileTooLarge.
 
     \since QXmpp 1.13
 */
@@ -694,8 +747,7 @@ QXmppTask<QXmppHttpUploadManager::SlotResult> QXmppHttpUploadManager::requestSlo
     std::optional<QXmppHttpUploadService> service;
     if (iq.to().isEmpty()) {
         if (services.isEmpty()) {
-            const auto description = u"Couldn't request upload slot: No service found."_s;
-            co_return SlotResult(QXmppError { description, QXmpp::FileSharing::TransferError { QXmpp::FileSharing::TransferError::Type::NoUploadService, QXmpp::FileSharing::TransferError::Stage::Transfer, description, {} } });
+            co_return SlotResult(QXmppError { u"Couldn't request upload slot: No service found."_s, HttpUpload::Error { HttpUpload::Error::Type::NoService } });
         }
         service = services.first();
         iq.setTo(service->jid());
@@ -706,7 +758,7 @@ QXmppTask<QXmppHttpUploadManager::SlotResult> QXmppHttpUploadManager::requestSlo
     // XEP-0363, 3. Discovering Support: the size limit avoids unnecessary round trips
     if (service && service->sizeLimit() && fileSize >= 0 && quint64(fileSize) > *service->sizeLimit()) {
         const auto description = u"The file is larger than the upload service accepts (%1 bytes)."_s.arg(*service->sizeLimit());
-        co_return SlotResult(QXmppError { description, QXmpp::FileSharing::TransferError { QXmpp::FileSharing::TransferError::Type::FileTooLarge, QXmpp::FileSharing::TransferError::Stage::Transfer, description, {} } });
+        co_return SlotResult(QXmppError { description, HttpUpload::Error { HttpUpload::Error::Type::FileTooLarge, service->sizeLimit() } });
     }
 
     co_return parseIq<QXmppHttpUploadSlotIq>(co_await client()->sendIq(std::move(iq)));

@@ -286,8 +286,9 @@ void tst_QXmppHttpUploadManager::testUploadSizeLimit()
     for (const auto &service : { QString(), u"upload.capulet.example"_s }) {
         auto tooLarge = upload("12345"_ba, service);
         QVERIFY(tooLarge->isFinished());
-        QCOMPARE(std::get<QXmppError>(unwrap(tooLarge->result())).value<QXmpp::FileSharing::TransferError>()->type,
-                 QXmpp::FileSharing::TransferError::Type::FileTooLarge);
+        const auto error = unwrap(std::get<QXmppError>(unwrap(tooLarge->result())).value<QXmpp::HttpUpload::Error>());
+        QCOMPARE(error.type, QXmpp::HttpUpload::Error::Type::FileTooLarge);
+        QCOMPARE(error.sizeLimit, 4);
         test.expectNoPacket();
     }
 
@@ -425,10 +426,12 @@ void tst_QXmppHttpUploadManager::testUploadErrors_data()
     QTest::addColumn<int>("status");
     QTest::addColumn<qsizetype>("closeAfter");
     QTest::addColumn<int>("networkError");
-    QTest::addColumn<int>("transferErrorType");
+    QTest::addColumn<int>("uploadErrorType");
 
-    using Type = QXmpp::FileSharing::TransferError::Type;
+    using Type = QXmpp::HttpUpload::Error::Type;
+    static_assert(std::is_same_v<QXmppHttpUpload::Error, QXmpp::HttpUpload::Error>);
     QTest::newRow("created") << 201 << qsizetype(-1) << int(QNetworkReply::NoError) << -1;
+    QTest::newRow("ok") << 200 << qsizetype(-1) << int(QNetworkReply::NoError) << -1;
     QTest::newRow("forbidden") << 403 << qsizetype(-1) << int(QNetworkReply::ContentAccessDenied) << -1;
     QTest::newRow("too-large") << 413 << qsizetype(-1) << -1 << int(Type::FileTooLarge);
     QTest::newRow("server-error") << 500 << qsizetype(-1) << int(QNetworkReply::InternalServerError) << -1;
@@ -441,7 +444,7 @@ void tst_QXmppHttpUploadManager::testUploadErrors()
     QFETCH(int, status);
     QFETCH(qsizetype, closeAfter);
     QFETCH(int, networkError);
-    QFETCH(int, transferErrorType);
+    QFETCH(int, uploadErrorType);
 
     if (!QSslSocket::supportsSsl()) {
         QSKIP("TLS is not supported");
@@ -458,8 +461,13 @@ void tst_QXmppHttpUploadManager::testUploadErrors()
     }
     QVERIFY(std::holds_alternative<QXmppError>(result));
     const auto &error = std::get<QXmppError>(result);
-    if (transferErrorType >= 0) {
-        QCOMPARE(int(unwrap(error.value<QXmpp::FileSharing::TransferError>()).type), transferErrorType);
+    if (uploadErrorType >= 0) {
+        QCOMPARE(int(unwrap(error.value<QXmpp::HttpUpload::Error>()).type), uploadErrorType);
+    } else if (networkError == QNetworkReply::RemoteHostClosedError) {
+        // depending on the timing, Windows reports the closed connection as reset
+        const auto reported = unwrap(error.value<QNetworkReply::NetworkError>());
+        QVERIFY2(reported == QNetworkReply::RemoteHostClosedError || reported == QNetworkReply::UnknownNetworkError,
+                 QByteArray::number(int(reported)).constData());
     } else {
         QCOMPARE(int(unwrap(error.value<QNetworkReply::NetworkError>())), networkError);
     }
@@ -3459,10 +3467,20 @@ void tst_QXmppFileSharingManager::uploadErrorTypes_data()
     QTest::newRow("access denied") << std::any(QNetworkReply::ContentAccessDenied) << Type::NotAllowed;
     QTest::newRow("authentication required") << std::any(QNetworkReply::AuthenticationRequiredError) << Type::NotAllowed;
     QTest::newRow("stanza forbidden") << std::any(QXmppStanza::Error(QXmppStanza::Error::Auth, QXmppStanza::Error::Forbidden)) << Type::NotAllowed;
+    QTest::newRow("stanza not allowed") << std::any(QXmppStanza::Error(QXmppStanza::Error::Cancel, QXmppStanza::Error::NotAllowed)) << Type::NotAllowed;
+    QTest::newRow("stanza not authorized") << std::any(QXmppStanza::Error(QXmppStanza::Error::Auth, QXmppStanza::Error::NotAuthorized)) << Type::NotAllowed;
+    QTest::newRow("stanza other") << std::any(QXmppStanza::Error(QXmppStanza::Error::Cancel, QXmppStanza::Error::InternalServerError)) << Type::Other;
     QTest::newRow("stanza wait") << std::any(QXmppStanza::Error(QXmppStanza::Error::Wait, QXmppStanza::Error::ResourceConstraint)) << Type::ServiceUnavailable;
     QTest::newRow("file too large") << std::any(tooLarge) << Type::FileTooLarge;
+    QTest::newRow("too large for service") << std::any(QXmpp::HttpUpload::Error { QXmpp::HttpUpload::Error::Type::FileTooLarge }) << Type::FileTooLarge;
+    QTest::newRow("no service") << std::any(QXmpp::HttpUpload::Error { QXmpp::HttpUpload::Error::Type::NoService }) << Type::NoUploadService;
     QTest::newRow("disconnected") << std::any(SendError::Disconnected) << Type::ConnectionFailed;
+    QTest::newRow("socket write") << std::any(SendError::SocketWriteError) << Type::ConnectionFailed;
     QTest::newRow("unconfirmed") << std::any(SendError::ConfirmationTimeout) << Type::DeliveryUnconfirmed;
+    QTest::newRow("encryption") << std::any(SendError::EncryptionError) << Type::EncryptionError;
+    QTest::newRow("no recipients") << std::any(SendError::NoEncryptionRecipients) << Type::EncryptionError;
+    QTest::newRow("iq timeout") << std::any(QXmpp::TimeoutError()) << Type::ConnectionFailed;
+    QTest::newRow("restart required") << std::any(QXmpp::Private::HttpDownloadRestartRequired()) << Type::ConnectionFailed;
     QTest::newRow("prepare cancelled") << std::any(SendError::Cancelled) << Type::Other;
     QTest::newRow("file") << std::any(QFileDevice::ReadError) << Type::FileError;
     QTest::newRow("unknown") << std::any() << Type::Other;

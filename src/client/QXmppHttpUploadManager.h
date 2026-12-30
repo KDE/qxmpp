@@ -40,6 +40,20 @@ private:
     QSharedDataPointer<QXmppHttpUploadServicePrivate> d;
 };
 
+namespace QXmpp::HttpUpload {
+
+struct Error {
+    enum class Type {
+        NoService,
+        FileTooLarge,
+    };
+
+    Type type = Type::NoService;
+    std::optional<quint64> sizeLimit = {};
+};
+
+}  // namespace QXmpp::HttpUpload
+
 class QXMPP_EXPORT QXmppHttpUpload : public QObject
 {
     Q_OBJECT
@@ -49,6 +63,7 @@ class QXMPP_EXPORT QXmppHttpUpload : public QObject
 
 public:
     using Result = std::variant<QUrl, QXmpp::Cancelled, QXmppError>;
+    using Error = QXmpp::HttpUpload::Error;
 
     ~QXmppHttpUpload();
 

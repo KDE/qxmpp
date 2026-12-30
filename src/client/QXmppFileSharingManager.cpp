@@ -21,6 +21,7 @@
 #include "QXmppHttpFileSharingProvider.h"
 #include "QXmppHttpFileSource.h"
 #include "QXmppHttpTransfers_p.h"
+#include "QXmppHttpUploadManager.h"
 #include "QXmppJid.h"
 #include "QXmppJid_p.h"
 #include "QXmppMessageContext.h"
@@ -97,7 +98,15 @@ static FileSharing::TransferError::Type transferErrorType(const QXmppError &erro
             return Type::ServiceUnavailable;
         default:
             // errors of the network and of proxies
-            return *networkError < QNetworkReply::ContentAccessDenied ? Type::ConnectionFailed : Type::Other;
+            return isConnectionError(*networkError) ? Type::ConnectionFailed : Type::Other;
+        }
+    }
+    if (const auto uploadError = error.value<HttpUpload::Error>()) {
+        switch (uploadError->type) {
+        case HttpUpload::Error::Type::NoService:
+            return Type::NoUploadService;
+        case HttpUpload::Error::Type::FileTooLarge:
+            return Type::FileTooLarge;
         }
     }
     if (const auto stanzaError = error.value<QXmppStanza::Error>()) {
@@ -1111,7 +1120,19 @@ struct FileSharing::Sending::Data {
 /*!
     \variable QXmpp::FileSharing::TransferError::details
     \brief The error causing it, if any, e.g. a QNetworkReply::NetworkError, a QXmppStanza::Error, a
-    QXmpp::SendError or a QFileDevice::FileError.
+    QXmpp::HttpUpload::Error, a QXmpp::SendError or a QFileDevice::FileError.
+*/
+
+/*!
+    \fn template<typename T> bool QXmpp::FileSharing::TransferError::holdsType() const
+
+    Returns whether the details are of type \c T.
+*/
+
+/*!
+    \fn template<typename T> std::optional<T> QXmpp::FileSharing::TransferError::value() const
+
+    Returns the details if they are of type \c T, e.g. a QNetworkReply::NetworkError.
 */
 
 /*!
