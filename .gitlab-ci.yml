@@ -21,3 +21,14 @@ include:
       - if: '$CI_COMMIT_BRANCH == "master"'
 
   - local: /utils/ci/macos-craft-x86-64.yml
+
+# Build the QDoc API documentation and fail if QDoc reports errors.
+# The documentation target is not part of the default build, so run it explicitly.
+suse_tumbleweed_qt613_qdoc:
+  extends: .suse_tumbleweed_qt6next
+  script:
+    - git config --global --add safe.directory $CI_PROJECT_DIR
+    - python3 -u ci-utilities/run-ci-build.py --project $CI_PROJECT_NAME --branch $CI_COMMIT_REF_NAME --platform Linux/Qt6Next/Shared --extra-cmake-args=-DBUILD_WITH_QT6=ON --extra-cmake-args=-DQT_MAJOR_VERSION=6 --extra-cmake-args=-DBUILD_PYTHON_BINDINGS=OFF --extra-cmake-args=-DBUILD_DOCUMENTATION=ON --extra-cmake-args=-DBUILD_TESTING=OFF --extra-cmake-args=-DBUILD_EXAMPLES=OFF
+    - cmake --build _build --target generate_docs_QXmppQt6
+  after_script:
+    - ci-utilities/run-collect-crashes.py
