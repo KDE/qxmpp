@@ -252,6 +252,7 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
     {
         QNetworkRequest request(url);
         setHttpTransferTimeout(*netManager, request, HttpDownloadTimeout);
+        prepareAnonymousRequest(request);
         // Ranges refer to the representation including its content coding (RFC 9110, sections 8.4
         // and 14), but only the decoded data is counted, so compressed responses could not be
         // continued.
@@ -466,6 +467,7 @@ void QXmppHttpFileSharingProvider::fetchSize(const QUrl &url, std::function<void
 
     QNetworkRequest request(url);
     setHttpTransferTimeout(*d->netManager, request, HttpDownloadTimeout);
+    prepareAnonymousRequest(request);
     // the size of the file, not of a compressed response
     request.setRawHeader("Accept-Encoding", "identity");
     auto *reply = d->netManager->head(request);

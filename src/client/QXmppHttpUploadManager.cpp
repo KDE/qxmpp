@@ -517,6 +517,7 @@ std::shared_ptr<QXmppHttpUpload> QXmppHttpUploadManager::uploadFile(std::unique_
             }
 
             setHttpTransferTimeout(*d->netManager, request, HttpUploadTimeout);
+            prepareAnonymousRequest(request);
             auto *reply = d->netManager->put(request, rawSourceDevice);
             abortOnNetworkChange(reply);
             rawSourceDevice->setParent(reply);

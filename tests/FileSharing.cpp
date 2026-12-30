@@ -62,6 +62,9 @@
 #include <QFile>
 #include <QMimeDatabase>
 #include <QNetworkAccessManager>
+#include <QNetworkCookie>
+#include <QNetworkCookieJar>
+#include <QNetworkDiskCache>
 #include <QNetworkReply>
 #include <QObject>
 #include <QSignalSpy>
@@ -1768,6 +1771,8 @@ public:
     QByteArray date;
     // the file is changed after the first request if set
     QByteArray changedEtag;
+    // sent as a cookie if not empty
+    QByteArray cookie;
     bool rangesSupported = true;
     // unit of the Content-Range in responses
     QByteArray rangeUnit = "bytes";
@@ -1858,6 +1863,9 @@ private:
         }
         if (!date.isEmpty()) {
             response += "Date: " + date + "\r\n";
+        }
+        if (!cookie.isEmpty()) {
+            response += "Set-Cookie: " + cookie + "\r\n";
         }
         response += "Connection: close\r\n\r\n";
         const auto sent = index < dropAfter.size() ? std::min(dropAfter.at(index), body.size()) : body.size();
@@ -2626,6 +2634,7 @@ private:
     Q_SLOT void downloadDanglingSymlink();
     Q_SLOT void downloadRemovesStalePartialFiles();
     Q_SLOT void fetchSize();
+    Q_SLOT void downloadAnonymous();
     Q_SLOT void downloadRestarted();
     Q_SLOT void downloadInsecureSources();
     Q_SLOT void downloadQueue();
@@ -4980,6 +4989,43 @@ void tst_QXmppFileSharingManager::fetchSize()
     task = manager->fetchSize(notFound);
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::ConnectionFailed);
+}
+
+// Servers can not recognize the user via cookies.
+// No cookies, cached data or languages of the user are sent to the server.
+void tst_QXmppFileSharingManager::downloadAnonymous()
+{
+    using HttpFileSharingProvider::TestHttpServer;
+
+    TestHttpServer server;
+    server.data = "data"_ba;
+    server.cookie = "tracking=1";
+    QNetworkAccessManager netManager;
+    netManager.cookieJar()->setCookiesFromUrl({ QNetworkCookie("other", "2") }, server.url());
+    QCOMPARE(netManager.cookieJar()->cookiesForUrl(server.url()).size(), 1);
+    QTemporaryDir cacheDirectory;
+    auto *cache = new QNetworkDiskCache(&netManager);
+    cache->setCacheDirectory(cacheDirectory.path());
+    netManager.setCache(cache);
+    manager->registerProvider(std::make_shared<QXmppHttpFileSharingProvider>(nullptr, &netManager));
+
+    auto file = withHashes(downloadableFile(u"a.txt"_s), { sha256Hash(server.data) });
+    file.setHttpSources({ QXmppHttpFileSource(server.url()) });
+    auto sizeTask = manager->fetchSize(file);
+    QTRY_VERIFY(sizeTask.isFinished());
+    QTemporaryDir directory;
+    auto task = manager->downloadFile(file, directory.path()).result();
+    QTRY_VERIFY(task.isFinished());
+    expectFutureVariant<Downloaded>(task);
+
+    QCOMPARE(server.requests.size(), 3);
+    for (const auto &request : std::as_const(server.requests)) {
+        QVERIFY(!request.contains("Cookie:"));
+        QVERIFY(!request.contains("If-None-Match:"));
+        QVERIFY(request.contains("Accept-Language: *"));
+    }
+    QCOMPARE(netManager.cookieJar()->cookiesForUrl(server.url()).size(), 1);
+    QVERIFY(!cache->metaData(server.url()).isValid());
 }
 
 // Interrupted downloads that can not be continued are started again with an empty file.

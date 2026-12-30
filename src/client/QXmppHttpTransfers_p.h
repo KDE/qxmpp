@@ -63,6 +63,24 @@ inline void setHttpTransferTimeout(const QNetworkAccessManager &manager, QNetwor
 #endif
 }
 
+// Requests to servers chosen by the senders of files do not contain anything that allows them to
+// recognize the user, also with another IP address or account:
+// - no cookies; the cookies of an upload slot (XEP-0363) are set as a header, which would be
+//   replaced by those of the network access manager
+// - no cache of the network access manager, which would store the files and send their validators
+//   (If-None-Match, If-Modified-Since) to the server
+// - no credentials the user entered for the server before
+// - no languages of the user (Accept-Language)
+inline void prepareAnonymousRequest(QNetworkRequest &request)
+{
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+    request.setRawHeader("Accept-Language", "*");
+}
+
 // The error of a response with an HTTP status that is not successful. Unlike the errors of
 // QNetworkReply, it tells that 408 (Request Timeout) and 429 (Too Many Requests) are temporary.
 inline QNetworkReply::NetworkError httpStatusError(int status)
