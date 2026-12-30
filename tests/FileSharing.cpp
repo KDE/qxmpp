@@ -2429,6 +2429,8 @@ public:
         QUrl url;
         if (const auto *httpSource = std::any_cast<QXmppHttpFileSource>(&source)) {
             url = httpSource->url();
+        } else if (const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&source)) {
+            url = encryptedSource->httpSources().constFirst().url();
         }
         const auto index = downloads.size();
         downloads.push_back({ url, std::move(target), std::move(reportProgress), std::move(reportFinished) });
@@ -2645,6 +2647,7 @@ private:
     Q_SLOT void downloadToDeviceFailure();
     Q_SLOT void downloadMaxSizeAnnounced();
     Q_SLOT void downloadMaxSizeIfUnknown();
+    Q_SLOT void downloadEncryptedSourceUrls();
     Q_SLOT void downloadRequireTls();
     Q_SLOT void downloadThirdPartySources();
     Q_SLOT void storedFile();
@@ -2661,6 +2664,7 @@ private:
     Q_SLOT void downloadQueueManagerDestroyed();
     Q_SLOT void downloadMarked();
     Q_SLOT void downloadSources();
+    Q_SLOT void downloadSourcesLimited();
     Q_SLOT void downloadCancel();
     Q_SLOT void downloadFailure();
     Q_SLOT void thumbnails();
@@ -4900,6 +4904,28 @@ void tst_QXmppFileSharingManager::downloadMaxSizeIfUnknown()
     download.cancel();
 }
 
+// All URLs of an encrypted source are tried.
+void tst_QXmppFileSharingManager::downloadEncryptedSourceUrls()
+{
+    auto encryptedProvider = std::make_shared<EncryptedProvider>();
+    manager->registerProvider(encryptedProvider);
+    auto source = EncryptedProvider::createSource(0);
+    source.setHttpSources({ HttpProvider::createSource(1), HttpProvider::createSource(2) });
+    auto file = downloadableFile(u"a.txt"_s, 0);
+    file.setEncryptedSources({ source });
+
+    QTemporaryDir directory;
+    auto task = manager->downloadFile(file, directory.path()).result();
+    QCOMPARE(encryptedProvider->downloads.size(), 1);
+    QCOMPARE(encryptedProvider->downloads.at(0).url, HttpProvider::createSource(1).url());
+    encryptedProvider->finishDownload(0, QXmppError { u"Not found"_s, {} });
+    QTRY_COMPARE(encryptedProvider->downloads.size(), 2);
+    QCOMPARE(encryptedProvider->downloads.at(1).url, HttpProvider::createSource(2).url());
+    encryptedProvider->finishDownload(1, Success(), "data"_ba);
+    QTRY_VERIFY(task.isFinished());
+    expectFutureVariant<Downloaded>(task);
+}
+
 static QXmppHash hash(HashAlgorithm algorithm)
 {
     QXmppHash hash;
@@ -5590,6 +5616,20 @@ void tst_QXmppFileSharingManager::downloadSources()
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(fileData(expectFutureVariant<Downloaded>(task).filePath), "data"_ba);
     QCOMPARE(allFiles(directory.path()), QStringList { u"a.txt"_s });
+}
+
+void tst_QXmppFileSharingManager::downloadSourcesLimited()
+{
+    // at most eight sources are tried
+    QTemporaryDir directory;
+    auto task = manager->downloadFile(downloadableFile(u"a.txt"_s, 10), directory.path()).result();
+    for (int i = 0; i < 8; i++) {
+        QTRY_COMPARE(httpProvider->downloads.size(), i + 1);
+        httpProvider->finishDownload(i, QXmppError { u"Not found"_s, {} }, {});
+    }
+    QTRY_VERIFY(task.isFinished());
+    expectFutureVariant<TransferError>(task);
+    QCOMPARE(httpProvider->downloads.size(), 8);
 }
 
 void tst_QXmppFileSharingManager::downloadCancel()

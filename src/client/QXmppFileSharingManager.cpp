@@ -2194,6 +2194,8 @@ static void markAsDownloaded(const QString &filePath)
 constexpr auto PartialFileLifetime = std::chrono::days(7);
 // how often an interrupted download that can not be continued is started again
 constexpr int MaxDownloadRestarts = 3;
+// Each URL of the sources is requested, so their number is limited.
+constexpr qsizetype MaxDownloadSources = 8;
 constexpr int PartialFileNameLength = 16;
 
 static QString createPartialFileName()
@@ -4063,8 +4065,10 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
     On Windows and macOS, the file is marked as downloaded from the internet (Mark of the Web,
     quarantine), so the system warns before opening e.g. an executable.
 
-    If the file has several sources, the next one is used if downloading fails. Without a strong
-    hash, sources using HTTP without TLS are ignored (\xep{0447}{Stateless file sharing}).
+    If the file has several sources, the next one is used if downloading fails. At most eight
+    sources are tried, so a sender can not make many clients send requests to many servers.
+    Without a strong hash, sources using HTTP without TLS are ignored
+    (\xep{0447}{Stateless file sharing}).
     Downloads of unencrypted files fail if their size differs from the size in the metadata, as soon
     as they exceed it.
 
@@ -4194,7 +4198,16 @@ void QXmppFileSharingManagerPrivate::queueDownload(const std::shared_ptr<FileSha
     auto addSource = [&](const std::any &source) {
         if (q->providerForSource(source)) {
             if (auto secure = secureSource(source, hasHash && !options.requireTls)) {
-                sources.append(std::move(*secure));
+                // each URL of an encrypted source is tried
+                if (const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&*secure)) {
+                    for (const auto &httpSource : encryptedSource->httpSources()) {
+                        auto singleSource = *encryptedSource;
+                        singleSource.setHttpSources({ httpSource });
+                        sources.append(std::any(std::move(singleSource)));
+                    }
+                } else {
+                    sources.append(std::move(*secure));
+                }
             } else {
                 insecureSources = true;
             }
@@ -4209,9 +4222,12 @@ void QXmppFileSharingManagerPrivate::queueDownload(const std::shared_ptr<FileSha
             std::ranges::for_each(entry.sources.encryptedSources(), addSource);
         }
     }
+    if (sources.size() > MaxDownloadSources) {
+        sources.resize(MaxDownloadSources);
+    }
     if (sources.isEmpty()) {
         data.finish(makeTransferError(insecureSources ? u"The file has only sources without TLS, which are not allowed or need a strong hash"_s : u"The file has no source that can be downloaded"_s,
-                                  FileSharing::TransferError::Type::NoSupportedSource));
+                                      FileSharing::TransferError::Type::NoSupportedSource));
         return;
     }
 
