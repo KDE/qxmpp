@@ -284,7 +284,7 @@ public:
     QXmppTask<QXmpp::Result<>> setAvatar(std::optional<QXmpp::Muc::Avatar> avatar);
 
     QXmppTask<QXmpp::Result<>> setSubject(const QString &subject);
-    QXmppTask<QXmpp::Result<>> setNickname(const QString &newNick);
+    QXmppTask<QXmpp::Result<>> setNickname(const QString &nickname);
     QXmppTask<QXmpp::SendResult> setPresence(QXmppPresence presence);
     QXmppTask<QXmpp::Result<>> leave();
 

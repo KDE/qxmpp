@@ -563,6 +563,19 @@ static QDateTime sentTime(const QXmppMessage &message)
     return message.stamp().isValid() ? std::min(message.stamp().toUTC(), now) : now;
 }
 
+// The nickname as it is used in the JIDs of the room (RFC 7622 §3.4).
+static Result<QString> normalizeNickname(const Jid &roomJid, const QString &nickname)
+{
+    if (nickname.isEmpty()) {
+        return QXmppError { u"Nickname must not be empty."_s };
+    }
+    const auto occupantJid = roomJid.withResource(nickname);
+    if (const auto *jid = std::get_if<Jid>(&occupantJid)) {
+        return jid->resource().toString();
+    }
+    return QXmppError { u"Invalid nickname '%1'"_s.arg(nickname) };
+}
+
 #include "QXmppMucManagerV2_p.h"
 #include "QXmppStanzaHandling_p.h"
 
@@ -1088,18 +1101,19 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &jid
     return joinRoom(jid, nickname, std::nullopt);
 }
 
-QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &requestedJid, const QString &nickname,
+QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &requestedJid, const QString &requestedNickname,
                                                               std::optional<QXmpp::Muc::HistoryOptions> history,
                                                               const QString &password)
 {
-    // nickname empty check
-    if (nickname.isEmpty()) {
-        return makeReadyTask<Result<QXmppMucRoomV2>>(QXmppError { u"Nickname must not be empty."_s });
-    }
     auto parsedJid = parseRoomJid(requestedJid);
     if (auto *error = std::get_if<QXmppError>(&parsedJid)) {
         return makeReadyTask<Result<QXmppMucRoomV2>>(std::move(*error));
     }
+    auto normalizedNickname = normalizeNickname(std::get<Jid>(parsedJid), requestedNickname);
+    if (auto *error = std::get_if<QXmppError>(&normalizedNickname)) {
+        return makeReadyTask<Result<QXmppMucRoomV2>>(std::move(*error));
+    }
+    const auto nickname = std::get<QString>(std::move(normalizedNickname));
     const auto jid = std::get<Jid>(parsedJid).toString();
     if (auto itr = d->activeRooms.find(jid); itr != d->activeRooms.end()) {
         if (itr->second->state == MucRoomState::Joined) {
@@ -1178,15 +1192,17 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoom(QString serviceJ
     co_return co_await createRoomAtJid(roomJid, nickname).withContext(this);
 }
 
-QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoomAtJid(const QString &requestedJid, const QString &nickname)
+QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoomAtJid(const QString &requestedJid, const QString &requestedNickname)
 {
-    if (nickname.isEmpty()) {
-        return makeReadyTask<Result<QXmppMucRoomV2>>(QXmppError { u"Nickname must not be empty."_s });
-    }
     auto parsedJid = parseRoomJid(requestedJid);
     if (auto *error = std::get_if<QXmppError>(&parsedJid)) {
         return makeReadyTask<Result<QXmppMucRoomV2>>(std::move(*error));
     }
+    auto normalizedNickname = normalizeNickname(std::get<Jid>(parsedJid), requestedNickname);
+    if (auto *error = std::get_if<QXmppError>(&normalizedNickname)) {
+        return makeReadyTask<Result<QXmppMucRoomV2>>(std::move(*error));
+    }
+    const auto nickname = std::get<QString>(std::move(normalizedNickname));
     const auto jid = std::get<Jid>(parsedJid).toString();
     if (d->activeRooms.count(jid)) {
         return makeReadyTask<Result<QXmppMucRoomV2>>(QXmppError { u"Room is already tracked (join or create already in progress)."_s });
@@ -1495,13 +1511,21 @@ void QXmppMucManagerV2Private::handlePresence(const QXmppPresence &p)
     }
 }
 
+// Whether a presence is from the own occupant. Others could inject status code 110 if the service
+// does not remove it. While joining, the service may have assigned another nickname.
+static bool isSelfPresence(const QXmppPresence &presence, const MucRoomData &data)
+{
+    return presence.mucStatusCodes().contains(110) &&
+        (data.state == MucRoomState::JoiningOccupantPresences || jidResource(presence.from()) == data.nickname);
+}
+
 // Self-unavailable without 303: we left the room.
 // A room destruction is only sent to each occupant itself (XEP-0045 §10.9), and some services
 // (e.g. ejabberd) omit status code 110 there.
 static bool isSelfUnavailable(const QXmppPresence &presence, const MucRoomData &data)
 {
     return presence.type() == QXmppPresence::Unavailable && !presence.mucStatusCodes().contains(303) &&
-        (presence.mucStatusCodes().contains(110) || (presence.mucDestroy() && jidResource(presence.from()) == data.nickname));
+        (isSelfPresence(presence, data) || (presence.mucDestroy() && jidResource(presence.from()) == data.nickname));
 }
 
 void QXmppMucManagerV2Private::handleSelfUnavailable(const QString &roomJid, MucRoomData &data, const QXmppPresence &presence)
@@ -1573,21 +1597,16 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
         break;
     case JoiningOccupantPresences:
         if (presence.type() == QXmppPresence::Available) {
-            for (const auto &[pId, participant] : data.participants) {
-                // The occupant ID may be used twice: it identifies the user (XEP-0421 §4.1), who
-                // may be in the room with several nicknames.
-                if (participant->nickname.value() == nickname) {
-                    // room sent two presences for the same nickname
-                    sendLeavePresence(roomJid, data.nickname.value());
-                    throwRoomError(roomJid, QXmppError { u"MUC reported two presences for the same nickname"_s });
-                    return;
-                }
+            // Store the presence, keyed by the nickname, which is unique (XEP-0045). The occupant
+            // ID may be used twice: it identifies the user (XEP-0421 §4.1), who may be in the
+            // room with several nicknames.
+            // An occupant may also change the presence while we are joining.
+            auto &newParticipant = data.participants[nickname];
+            if (newParticipant) {
+                newParticipant->setPresence(presence);
+            } else {
+                newParticipant = std::make_shared<MucParticipantData>(presence);
             }
-
-            // store new presence (keyed by nickname, unique per XEP-0045)
-            auto newParticipant = std::make_shared<MucParticipantData>(presence);
-            auto [itr, inserted] = data.participants.emplace(nickname, newParticipant);
-            QX_ALWAYS_ASSERT(inserted);
 
             // this is our presence (must be last)
             if (presence.mucStatusCodes().contains(110)) {
@@ -1649,6 +1668,10 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
             auto description = (data.createPromise ? u"Cannot create MUC: "_s : u"Cannot join MUC: "_s) + text;
             throwRoomError(roomJid, QXmppError { std::move(description), std::move(error) });
             return;
+        } else if (presence.type() == QXmppPresence::Unavailable) {
+            // Another occupant left or changed the nickname, the room sends an available presence
+            // for the new one. Messages must not be encrypted for occupants who have left.
+            data.participants.erase(nickname);
         }
         break;
     case JoiningRoomHistory:
@@ -1658,7 +1681,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
         if (presence.type() == QXmppPresence::Unavailable && presence.mucStatusCodes().contains(303)) {
             // Nickname change (XEP-0045 §7.6): unavailable with 303 + new nick in item
             auto newNick = presence.mucParticipantItem().nick().value_or(QString());
-            auto isSelf = presence.mucStatusCodes().contains(110);
+            auto isSelf = isSelfPresence(presence, data);
 
             if (isSelf && !newNick.isEmpty()) {
                 data.nickname = newNick;
@@ -3817,7 +3840,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setSubject(const QString &subject)
 
 /*!
 
-    Changes the user's nickname in the room to \a newNick.
+    Changes the user's nickname in the room to \a nickname.
 
     Sends a presence to the new occupant JID. The returned task completes
     when the MUC service confirms the change (status code 303), or with an
@@ -3825,11 +3848,16 @@ QXmppTask<Result<>> QXmppMucRoomV2::setSubject(const QString &subject)
 
     \sa nickname()
 */
-QXmppTask<Result<>> QXmppMucRoomV2::setNickname(const QString &newNick)
+QXmppTask<Result<>> QXmppMucRoomV2::setNickname(const QString &nickname)
 {
     if (m_data->state != MucRoomState::Joined) {
         return makeReadyTask<Result<>>(QXmppError { u"Room is not joined."_s });
     }
+    auto normalizedNickname = normalizeNickname(jidOrNull(m_data->roomJid), nickname);
+    if (auto *error = std::get_if<QXmppError>(&normalizedNickname)) {
+        return makeReadyTask<Result<>>(std::move(*error));
+    }
+    const auto newNick = std::get<QString>(std::move(normalizedNickname));
 
     auto &data = *m_data;
 
@@ -3946,8 +3974,14 @@ QXmppTask<Result<>> QXmppMucRoomV2::leave()
 */
 QXmppTask<Result<>> QXmppMucRoomV2::setRole(const QXmppMucParticipant &participant, QXmpp::Muc::Role role, const QString &reason)
 {
+    // someone else may use the nickname of an occupant who has left
+    const auto nickname = participant.m_data->nickname.value();
+    if (auto itr = m_data->participants.find(nickname); itr == m_data->participants.end() || itr->second != participant.m_data) {
+        return makeReadyTask<Result<>>(QXmppError { u"The participant is not in the room."_s });
+    }
+
     Muc::Item item;
-    item.setNick(participant.m_data->nickname.value());
+    item.setNick(nickname);
     item.setRole(role);
     item.setReason(reason);
 

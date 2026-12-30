@@ -84,7 +84,8 @@ private:
     Q_SLOT void joinRoomWithoutSubjectLiveMessage();
     Q_SLOT void joinRoomPresenceError();
     Q_SLOT void joinRoomUnrelatedPresenceError();
-    Q_SLOT void joinRoomDuplicateNickname();
+    Q_SLOT void joinRoomOccupantChanges();
+    Q_SLOT void joinRoomNicknameNormalization();
     Q_SLOT void joinRoomSharedOccupantId();
     Q_SLOT void joinRoomNicknameModifiedByService();
     Q_SLOT void joinRoomNicknameModifiedWithoutStatus210();
@@ -1481,7 +1482,8 @@ void tst_QXmppMuc::joinRoomUnrelatedPresenceError()
     QVERIFY(!leaveTask.isFinished());
 }
 
-void tst_QXmppMuc::joinRoomDuplicateNickname()
+// The occupants may change their presences, leave or change their nicknames while we are joining.
+void tst_QXmppMuc::joinRoomOccupantChanges()
 {
     TestClient test(true);
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
@@ -1492,30 +1494,36 @@ void tst_QXmppMuc::joinRoomDuplicateNickname()
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
-    auto injectFirstWitch = [&]() {
+    auto injectOccupantPresence = [&](const QString &nickname, const QString &role, const QString &type = {}, const QString &status = {}) {
         QXmppPresence presence;
-        parsePacket(presence,
-                    "<presence from='coven@chat.shakespeare.lit/firstwitch'>"
-                    "<x xmlns='http://jabber.org/protocol/muc#user'>"
-                    "<item affiliation='member' role='participant'/>"
-                    "</x>"
-                    "</presence>");
+        parsePacket(presence, (u"<presence from='coven@chat.shakespeare.lit/"_s + nickname + u"'"_s + type + u"><x xmlns='http://jabber.org/protocol/muc#user'><item affiliation='member' role='"_s + role + u"'/>"_s + status + u"</x></presence>"_s).toUtf8());
         test.injectPresence(presence);
     };
+    const auto unavailable = u" type='unavailable'"_s;
 
-    injectFirstWitch();
+    injectOccupantPresence(u"firstwitch"_s, u"participant"_s);
+    injectOccupantPresence(u"firstwitch"_s, u"moderator"_s);
+    injectOccupantPresence(u"secondwitch"_s, u"participant"_s);
+    injectOccupantPresence(u"secondwitch"_s, u"none"_s, unavailable, u"<status code='307'/>"_s);
+    injectOccupantPresence(u"fourthwitch"_s, u"participant"_s);
+    injectOccupantPresence(u"fourthwitch"_s, u"participant"_s, unavailable, u"<status code='303'/>"_s);
+    injectOccupantPresence(u"fifthwitch"_s, u"participant"_s);
     QVERIFY(!task.isFinished());
 
-    // Nicknames are unique per XEP-0045: a second presence for the same one
-    // means the service is misbehaving, so the join fails.
-    injectFirstWitch();
-
-    QVERIFY(task.isFinished());
-    auto error = expectVariant<QXmppError>(task.result());
-    QCOMPARE(error.description, u"MUC reported two presences for the same nickname"_s);
-    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
+    auto room = muc->findRoom(u"coven@chat.shakespeare.lit"_s);
+    QVERIFY(room);
+    QStringList nicknames;
+    for (const auto &participant : room->participants()) {
+        nicknames << participant.nickname().value();
+        if (participant.nickname().value() == u"firstwitch"_s) {
+            QCOMPARE(participant.role().value(), Muc::Role::Moderator);
+        }
+    }
+    nicknames.sort();
+    QCOMPARE(nicknames, (QStringList { u"fifthwitch"_s, u"firstwitch"_s }));
 }
 
+// The nickname is compared with the ones in the JIDs of the room, which are normalized.
 void tst_QXmppMuc::joinRoomSharedOccupantId()
 {
     TestClient test(true);
@@ -2239,6 +2247,22 @@ void tst_QXmppMuc::sendMessageEncryptedOpenRoomError()
     QCOMPARE(sorted(e2ee->recipientJids), (QList<QXmpp::Jid> { u"crone1@shakespeare.lit"_jid, u"crone3@shakespeare.lit"_jid }));
     test.injectMessage(reflection(u"thirdwitch"_s, sentOriginId(test)));
     expectFutureVariant<QXmpp::Messages::Sent>(task);
+}
+
+void tst_QXmppMuc::joinRoomNicknameNormalization()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+
+    // decomposed
+    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"Zoe\u0308"_s);
+    QCOMPARE(room.nickname().value(), u"Zo\u00eb"_s);
+
+    auto emptyTask = room.setNickname({});
+    expectFutureVariant<QXmppError>(emptyTask);
+    test.expectNoPacket();
 }
 
 void tst_QXmppMuc::sendMessageEncryptedAnonymous()
@@ -4179,6 +4203,15 @@ void tst_QXmppMuc::setRole()
     test.inject(u"<iq id='qx1' type='result'/>"_s);
     QVERIFY(task.isFinished());
     expectVariant<QXmpp::Success>(task.result());
+
+    // someone else has the nickname after the participant left
+    presence.setType(QXmppPresence::Unavailable);
+    test.injectPresence(presence);
+    presence.setType(QXmppPresence::Available);
+    test.injectPresence(presence);
+    task = room.setRole(pistol, QXmpp::Muc::Role::None);
+    expectFutureVariant<QXmppError>(task);
+    test.expectNoPacket();
 }
 
 void tst_QXmppMuc::setRoleParticipantGone()
@@ -4215,18 +4248,10 @@ void tst_QXmppMuc::setRoleParticipantGone()
                 "</presence>");
     test.injectPresence(leavePresence);
 
-    // In the shared_ptr model, participant handles survive leave as frozen snapshots.
-    // setRole sends the IQ using the snapshot nickname — the server decides whether it's valid.
+    // the nickname may already be used by someone else
     auto task = room.setRole(pistol, QXmpp::Muc::Role::Moderator);
-    test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='set'>"
-                "<query xmlns='http://jabber.org/protocol/muc#admin'>"
-                "<item nick='pistol' role='moderator'/>"
-                "</query></iq>"_s);
-    test.inject(u"<iq id='qx1' type='error'>"
-                "<error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
-                "</iq>"_s);
-    QVERIFY(task.isFinished());
-    expectVariant<QXmppError>(task.result());
+    expectFutureVariant<QXmppError>(task);
+    test.expectNoPacket();
 }
 
 void tst_QXmppMuc::setRoles()
