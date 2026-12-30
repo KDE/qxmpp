@@ -1730,6 +1730,8 @@ private:
     Q_SLOT void downloadContinuedLastModified_data();
     Q_SLOT void downloadContinuedLastModified();
     Q_SLOT void downloadNotFound();
+    Q_SLOT void downloadEndlessErrorBody();
+    Q_SLOT void downloadTemporaryErrors();
     Q_SLOT void downloadRedirectNotFollowed();
     Q_SLOT void downloadRangeNotSatisfiable_data();
     Q_SLOT void downloadRangeNotSatisfiable();
@@ -1773,6 +1775,9 @@ public:
     QList<qsizetype> dropAfter;
     // status of the response for each request, the file is sent if missing or 0
     QList<int> statuses;
+    QByteArray errorBody = "<html>Error</html>";
+    // whether the connection stays open after sending an error, as if more data follows
+    bool endlessErrorBody = false;
     // bytes added to the Content-Length of each request if set
     QList<qsizetype> lengthExcess;
     // start of the range sent for each request if set and not negative
@@ -1812,15 +1817,19 @@ private:
             }
         }
         if (const auto status = index < statuses.size() ? statuses.at(index) : 0; status != 0) {
-            QByteArray errorBody = "<html>Error</html>";
-            QByteArray response = "HTTP/1.1 " + QByteArray::number(status) + " Status\r\nContent-Length: " + QByteArray::number(errorBody.size()) + "\r\n";
+            QByteArray response = "HTTP/1.1 " + QByteArray::number(status) + " Status\r\n";
+            if (!endlessErrorBody) {
+                response += "Content-Length: " + QByteArray::number(errorBody.size()) + "\r\n";
+            }
             if (status == 416) {
                 response += "Content-Range: " + rangeUnit + " */" + QByteArray::number(data.size()) + "\r\n";
             } else if (status >= 300 && status < 400) {
                 response += "Location: " + url().toEncoded() + "?redirected\r\n";
             }
             socket->write(response + "Connection: close\r\n\r\n" + errorBody);
-            socket->disconnectFromHost();
+            if (!endlessErrorBody) {
+                socket->disconnectFromHost();
+            }
             return;
         }
 
@@ -2102,6 +2111,34 @@ void tst_QXmppHttpFileSharingProvider::downloadNotFound()
     QVERIFY(std::holds_alternative<QXmppError>(result));
     QCOMPARE(std::get<QXmppError>(result).value<QNetworkReply::NetworkError>(), QNetworkReply::ContentNotFoundError);
     QCOMPARE(data, continuedServer.data.first(1000));
+}
+
+// The body of an error response is not read until the server ends it.
+void tst_QXmppHttpFileSharingProvider::downloadEndlessErrorBody()
+{
+    TestHttpServer server;
+    server.statuses = { 404 };
+    server.errorBody = QByteArray(1024 * 1024, 'e');
+    server.endlessErrorBody = true;
+    auto [result, data] = download(server);
+    QVERIFY(std::holds_alternative<QXmppError>(result));
+    QCOMPARE(std::get<QXmppError>(result).value<QNetworkReply::NetworkError>(), QNetworkReply::ContentNotFoundError);
+    QVERIFY(data.isEmpty());
+    QCOMPARE(server.requests.size(), 1);
+}
+
+// QNetworkReply only has a generic error for them
+void tst_QXmppHttpFileSharingProvider::downloadTemporaryErrors()
+{
+    TestHttpServer server;
+    server.statuses = { 429, 408 };
+    auto [result, data] = download(server);
+    QVERIFY(std::holds_alternative<QXmppError>(result));
+    QCOMPARE(std::get<QXmppError>(result).value<QNetworkReply::NetworkError>(), QNetworkReply::ServiceUnavailableError);
+
+    std::tie(result, data) = download(server);
+    QVERIFY(std::holds_alternative<QXmppError>(result));
+    QCOMPARE(std::get<QXmppError>(result).value<QNetworkReply::NetworkError>(), QNetworkReply::TimeoutError);
 }
 
 void tst_QXmppHttpFileSharingProvider::downloadRedirectNotFollowed()

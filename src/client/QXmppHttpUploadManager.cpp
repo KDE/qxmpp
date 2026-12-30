@@ -541,7 +541,7 @@ std::shared_ptr<QXmppHttpUpload> QXmppHttpUploadManager::uploadFile(std::unique_
                             const auto description = reply->errorString();
                             upload->d->reportError({ description, QXmpp::FileSharing::TransferError { QXmpp::FileSharing::TransferError::Type::FileTooLarge, QXmpp::FileSharing::TransferError::Stage::Transfer, description, error } });
                         } else {
-                            upload->d->reportError({ reply->errorString(), error });
+                            upload->d->reportError(httpReplyError(*reply));
                         }
                         upload->d->reportFinished();
                         reply->deleteLater();

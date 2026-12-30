@@ -64,13 +64,8 @@ std::chrono::milliseconds retryDelay = std::chrono::seconds(1);
 constexpr int MaxRetries = 5;
 // how long a lost network is waited for
 constexpr auto NetworkWaitTimeout = std::chrono::seconds(60);
-
-// Whether the connection has failed, e.g. it has been closed, has timed out or has been aborted
-// because the network has changed, so the download can be continued.
-bool isConnectionError(QNetworkReply::NetworkError error)
-{
-    return error != QNetworkReply::NoError && error < QNetworkReply::ContentAccessDenied;
-}
+// bytes of the body of an error response that are read before the download is aborted
+constexpr quint64 MaxErrorBodySize = 256 * 1024;
 
 // Parses a date in one of the formats of HTTP (RFC 9110, section 5.6.7), e.g.
 // "Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT" or "Sun Nov  6 08:49:37 1994".
@@ -210,6 +205,8 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
     bool checked = false;
     // the body of the current response is not part of the file
     bool discard = false;
+    // bytes of the current response that have been discarded
+    quint64 discarded = 0;
     int retries = 0;
     // number of the current request, timers of earlier waits are ignored
     int attempt = 0;
@@ -267,6 +264,7 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
         }
         checked = false;
         discard = false;
+        discarded = 0;
         skip = 0;
         attempt++;
         reply = netManager->get(request);
@@ -346,8 +344,15 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
                 return;
             }
         }
-        auto data = reply->readAll();
+        auto data = response.readAll();
         if (discard) {
+            // the server could send data forever
+            discarded += quint64(data.size());
+            if (discarded > MaxErrorBodySize) {
+                const auto status = httpStatus(response);
+                error = unexpectedStatusError(status, httpStatusError(status));
+                response.abort();
+            }
             return;
         }
         if (skip > 0) {
@@ -403,7 +408,7 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
             retries++;
             retryLater(QXmppError::fromNetworkReply(*doneReply));
         } else {
-            finish(QXmppError::fromNetworkReply(*doneReply));
+            finish(httpReplyError(*doneReply));
         }
     }
 
@@ -468,7 +473,7 @@ void QXmppHttpFileSharingProvider::fetchSize(const QUrl &url, std::function<void
     QObject::connect(reply, &QNetworkReply::finished, reply, [reply, reportFinished = std::move(reportFinished)] {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
-            reportFinished(QXmppError::fromNetworkReply(*reply));
+            reportFinished(httpReplyError(*reply));
             return;
         }
         bool ok = false;

@@ -63,6 +63,35 @@ inline void setHttpTransferTimeout(const QNetworkAccessManager &manager, QNetwor
 #endif
 }
 
+// The error of a response with an HTTP status that is not successful. Unlike the errors of
+// QNetworkReply, it tells that 408 (Request Timeout) and 429 (Too Many Requests) are temporary.
+inline QNetworkReply::NetworkError httpStatusError(int status)
+{
+    switch (status) {
+    case 401:
+        return QNetworkReply::AuthenticationRequiredError;
+    case 403:
+        return QNetworkReply::ContentAccessDenied;
+    case 404:
+        return QNetworkReply::ContentNotFoundError;
+    case 408:
+        return QNetworkReply::TimeoutError;
+    case 410:
+        return QNetworkReply::ContentGoneError;
+    case 429:
+    case 503:
+        return QNetworkReply::ServiceUnavailableError;
+    case 500:
+        return QNetworkReply::InternalServerError;
+    default:
+        break;
+    }
+    if (status >= 500) {
+        return QNetworkReply::UnknownServerError;
+    }
+    return status >= 400 ? QNetworkReply::UnknownContentError : QNetworkReply::ProtocolFailure;
+}
+
 // The HTTP status of the response, 0 if there is none.
 inline int httpStatus(const QNetworkReply &reply)
 {
@@ -92,6 +121,16 @@ inline bool isConnectionError(QNetworkReply::NetworkError error)
 inline QXmppError unexpectedStatusError(int status, QNetworkReply::NetworkError error)
 {
     return { QStringLiteral("The server sent an unexpected response (HTTP status %1)").arg(status), error };
+}
+
+// The error of a failed reply.
+inline QXmppError httpReplyError(const QNetworkReply &reply)
+{
+    const auto status = httpStatus(reply);
+    if (status == 408 || status == 429) {
+        return { reply.errorString(), httpStatusError(status) };
+    }
+    return QXmppError::fromNetworkReply(reply);
 }
 
 // Aborts the transfer if the network changes (e.g. from Wi-Fi to mobile data) or is lost, since
