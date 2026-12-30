@@ -1052,7 +1052,7 @@ struct FileSharing::Sending::Data {
     \value NoUploadService The server does not provide a service for uploading files, or no
     provider for uploading such files has been registered.
     \value FileTooLarge The file is larger than the service accepts, or than
-    QXmpp::FileSharing::DownloadOptions::maxSize when downloading it.
+    QXmpp::FileSharing::DownloadOptions::maxSize or maxSizeIfUnknown when downloading it.
     \value NotFound The file is not available anymore, e.g. because it has been deleted from the
     server.
     \value NoSupportedSource The file has no source that can be downloaded, or only sources without
@@ -1286,8 +1286,18 @@ QXmppError FileSharing::TransferError::toError() const
 
     The size in the metadata is only a claim of the sender. The download fails with
     TransferError::Type::FileTooLarge if that size is larger, or as soon as the server reports a
-    larger size or sends more data. Other sources are not tried then. For encrypted files, this
-    includes a padding.
+    larger size or sends more data. Other sources are not tried then. The limit applies to the
+    decrypted data, the transferred data of encrypted files may be larger by a padding.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::DownloadOptions::maxSizeIfUnknown
+    \brief The maximum size of the file in bytes if neither the metadata nor the server tells its
+    size.
+
+    The user can not know how large such a file is before downloading it, and the server could send
+    data without an end. The download fails with TransferError::Type::FileTooLarge once more data
+    has been received. Other sources are not tried then.
 */
 
 /*!
@@ -1347,6 +1357,7 @@ struct FileSharing::Download::Data {
     QProperty<quint64> bytesTotal { 0 };
     SharedResult<Result> result;
     std::optional<quint64> maxSize;
+    std::optional<quint64> maxSizeIfUnknown;
     // name and directory of the resulting file
     QDir directory;
     QString filename;
@@ -3043,7 +3054,7 @@ public:
     };
     std::shared_ptr<QXmppFileUpload> createUpload(std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description, const StartUploadOptions &options = {});
     void queueProviderUpload(const std::shared_ptr<QXmppFileUpload> &upload, std::shared_ptr<QXmppFileSharingProvider> provider, std::function<void(quint64, quint64)> onProgress, std::function<void(QXmppFileSharingProvider::UploadResult)> onFinished);
-    std::shared_ptr<QXmppFileDownload> startDownload(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, std::optional<quint64> maxSize = {});
+    std::shared_ptr<QXmppFileDownload> startDownload(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, std::optional<quint64> maxSize = {}, std::optional<quint64> maxSizeIfUnknown = {});
     void queueDownload(const std::shared_ptr<FileSharing::Download::Data> &data, const FileSharing::StoredFile &file, const FileSharing::DownloadOptions &options);
     static void addFileSource(QXmppFileShare &fileShare, const std::any &source) { fileShare.addSource(source); }
     // Registers a transfer that is finished via finish when the manager is destroyed.
@@ -4106,6 +4117,7 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const FileSharing::S
     }
     data.filename = FileSharing::safeFilename(metadata);
     data.maxSize = options.maxSize;
+    data.maxSizeIfUnknown = options.maxSizeIfUnknown;
     d->queueDownload(download.d, file, options);
     return download;
 }
@@ -4161,6 +4173,7 @@ FileSharing::Download QXmppFileSharingManager::downloadToDevice(const FileSharin
     data.outputStart = output->isSequential() ? 0 : output->pos();
     data.output = std::move(output);
     data.maxSize = options.maxSize;
+    data.maxSizeIfUnknown = options.maxSizeIfUnknown;
     d->queueDownload(download.d, file, options);
     return download;
 }
@@ -4306,7 +4319,7 @@ QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingMan
 }
 
 // Downloads a file into output, verifying its hash.
-std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, std::optional<quint64> maxSize)
+std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, std::optional<quint64> maxSize, std::optional<quint64> maxSizeIfUnknown)
 {
     std::shared_ptr<QXmppFileDownload> download(new QXmppFileDownload());
 
@@ -4328,8 +4341,11 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload
     if (maxSize && !fileShare.encryptedSources().isEmpty() && *maxSize <= std::numeric_limits<quint64>::max() - MaxEncryptionOverhead) {
         *maxTransferSize += MaxEncryptionOverhead;
     }
-    auto onProgress = [download, verification, maxTransferSize](quint64 received, quint64 total) {
-        if (maxTransferSize && std::max(received, total) > *maxTransferSize) {
+    if (fileShare.metadata().size()) {
+        maxSizeIfUnknown.reset();
+    }
+    auto onProgress = [download, verification, maxTransferSize, maxSizeIfUnknown](quint64 received, quint64 total) {
+        if ((maxTransferSize && std::max(received, total) > *maxTransferSize) || (maxSizeIfUnknown && total == 0 && received > *maxSizeIfUnknown)) {
             verification->maxSizeExceeded = true;
             download->cancel();
             return;
@@ -4455,7 +4471,7 @@ void QXmppFileSharingManagerPrivate::tryNextSource(std::shared_ptr<FileSharing::
     QXmppFileShare source;
     source.setMetadata(fileShare.metadata());
     source.addSource(nextSource);
-    auto transfer = startDownload(source, std::move(output), data->maxSize);
+    auto transfer = startDownload(source, std::move(output), data->maxSize, data->maxSizeIfUnknown);
 
     std::weak_ptr<QXmppFileDownload> weakTransfer = transfer;
     auto onFinished = [this, data, weakTransfer, fileShare, sources, nextSource]() {

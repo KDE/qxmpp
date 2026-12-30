@@ -1791,6 +1791,8 @@ public:
     QByteArray errorBody = "<html>Error</html>";
     // whether the connection stays open after sending an error, as if more data follows
     bool endlessErrorBody = false;
+    // whether only the headers are sent, as if the file follows later
+    bool withholdBody = false;
     // bytes added to the Content-Length of each request if set
     QList<qsizetype> lengthExcess;
     // start of the range sent for each request if set and not negative
@@ -1876,6 +1878,10 @@ private:
             response += "Set-Cookie: " + cookie + "\r\n";
         }
         response += "Connection: close\r\n\r\n";
+        if (withholdBody) {
+            socket->write(response);
+            return;
+        }
         const auto sent = index < dropAfter.size() ? std::min(dropAfter.at(index), body.size()) : body.size();
         if (!head.startsWith("HEAD ")) {
             response += body.first(sent);
@@ -2637,6 +2643,8 @@ private:
     Q_SLOT void downloadMaxSize();
     Q_SLOT void downloadToDevice();
     Q_SLOT void downloadToDeviceFailure();
+    Q_SLOT void downloadMaxSizeAnnounced();
+    Q_SLOT void downloadMaxSizeIfUnknown();
     Q_SLOT void downloadRequireTls();
     Q_SLOT void downloadThirdPartySources();
     Q_SLOT void storedFile();
@@ -4835,6 +4843,61 @@ void tst_QXmppFileSharingManager::downloadToDeviceFailure()
     QTRY_VERIFY(cancelledTask.isFinished());
     expectFutureVariant<Cancelled>(cancelledTask);
     QCOMPARE(data, "kept"_ba);
+}
+
+// The download is stopped once the server has announced a too large file, before receiving its data.
+void tst_QXmppFileSharingManager::downloadMaxSizeAnnounced()
+{
+    HttpFileSharingProvider::TestHttpServer server;
+    server.data = QByteArray(20000, 'a');
+    server.withholdBody = true;
+    QNetworkAccessManager netManager;
+    manager->registerProvider(std::make_shared<QXmppHttpFileSharingProvider>(nullptr, &netManager));
+
+    QTemporaryDir directory;
+    auto file = withHashes(downloadableFile(u"a.txt"_s), { sha256Hash(server.data) });
+    auto metadata = file.metadata();
+    metadata.setSize({});
+    file.setMetadata(metadata);
+    file.setHttpSources({ QXmppHttpFileSource(server.url()) });
+    auto download = manager->downloadFile(file, directory.path(), { .maxSize = 10000 });
+    auto task = download.result();
+    QTRY_VERIFY(task.isFinished());
+    QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::FileTooLarge);
+    QCOMPARE(server.requests.size(), 1);
+    QVERIFY(allFiles(directory.path()).isEmpty());
+}
+
+void tst_QXmppFileSharingManager::downloadMaxSizeIfUnknown()
+{
+    QTemporaryDir directory;
+    auto file = downloadableFile(u"a.txt"_s, 2);
+    file.setMetadata({});
+
+    // neither the metadata nor the server tells the size
+    auto task = manager->downloadFile(file, directory.path(), { .maxSizeIfUnknown = 4 }).result();
+    httpProvider->downloads.at(0).reportProgress(4, 0);
+    QVERIFY(!task.isFinished());
+    httpProvider->downloads.at(0).reportProgress(5, 0);
+    QTRY_VERIFY(task.isFinished());
+    QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::FileTooLarge);
+    QCOMPARE(httpProvider->downloads.size(), 1);
+    QVERIFY(allFiles(directory.path()).isEmpty());
+
+    // larger files are downloaded if the server tells their size
+    auto download = manager->downloadFile(file, directory.path(), { .maxSizeIfUnknown = 4 });
+    httpProvider->downloads.at(1).reportProgress(5, 10);
+    QCOMPARE(download.state().value(), Download::State::Downloading);
+    download.cancel();
+
+    // or if it is contained in the metadata
+    QXmppFileMetadata metadata;
+    metadata.setSize(10);
+    file.setMetadata(metadata);
+    download = manager->downloadFile(file, directory.path(), { .maxSizeIfUnknown = 4 });
+    httpProvider->downloads.at(2).reportProgress(5, 0);
+    QCOMPARE(download.state().value(), Download::State::Downloading);
+    download.cancel();
 }
 
 static QXmppHash hash(HashAlgorithm algorithm)

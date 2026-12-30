@@ -273,8 +273,19 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
 
         auto *currentReply = reply;
         std::weak_ptr<HttpDownload> weakThis = shared_from_this();
+        // The size is reported before receiving data, so files that are too large are not downloaded.
+        QObject::connect(reply, &QNetworkReply::metaDataChanged, reply, [weakThis, currentReply] {
+            auto self = weakThis.lock();
+            if (!self || self->reply != currentReply || !isFileResponse(currentReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt())) {
+                return;
+            }
+            self->readData();
+            if (self->reply == currentReply && !self->error && !self->finished) {
+                self->reportProgress(self->written, self->total);
+            }
+        });
         QObject::connect(reply, &QNetworkReply::readyRead, reply, [weakThis, currentReply] {
-            if (auto self = weakThis.lock(); self && self->reply == currentReply) {
+            if (auto self = current(weakThis, currentReply)) {
                 self->readData();
             }
         });
@@ -364,9 +375,15 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
         if (data.isEmpty()) {
             return;
         }
+        // The announced size limits the download, e.g. for a chunked body with a Content-Range.
+        if (total > 0 && written + quint64(data.size()) > total) {
+            error = QXmppError { u"The server sent more data than the announced size of the file"_s, QNetworkReply::ProtocolFailure };
+            response.abort();
+            return;
+        }
         if (output->write(data) != data.size()) {
             error = QXmppError::fromIoDevice(*output);
-            reply->abort();
+            response.abort();
             return;
         }
         written += quint64(data.size());

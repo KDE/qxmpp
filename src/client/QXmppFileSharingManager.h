@@ -393,6 +393,7 @@ enum class Integrity {
 struct DownloadOptions {
     std::optional<QString> filename = {};
     std::optional<quint64> maxSize = {};
+    std::optional<quint64> maxSizeIfUnknown = {};
     bool requireTls = false;
     bool useThirdPartySources = false;
 };
