@@ -99,11 +99,15 @@ QXmppCallStreamPrivate::QXmppCallStreamPrivate(QXmppCallStream *parent, GstEleme
         q->debug(u"DTLS-SRTP own certificate fingerprint: %1"_s.arg(QString::fromUtf8(ownCertificateDigest.toHex())));
 
         // peer certificate received
-        g_signal_connect_swapped(
-            dtlsSrtpDecoder, "notify::peer-pem", G_CALLBACK(+[](QXmppCallStreamPrivate *p) {
-                p->onPeerCertificateReceived(getCharProperty(p->dtlsSrtpDecoder, "peer-pem"_L1));
-            }),
-            this);
+        for (auto *decoder : { dtlsSrtpDecoder, dtlsSrtcpDecoder }) {
+            g_signal_connect_swapped(
+                decoder, "notify::peer-pem", G_CALLBACK(+[](QXmppCallStreamPrivate *p, GParamSpec *, GstElement *decoder) {
+                    const QSslCertificate certificate(getCharProperty(decoder, "peer-pem"_L1).get());
+                    // called on a streaming thread
+                    QMetaObject::invokeMethod(p, [p, digest = certificate.digest(QCryptographicHash::Sha256)] { p->onPeerCertificateReceived(digest); }, Qt::QueuedConnection);
+                }),
+                this);
+        }
 
         g_signal_connect_swapped(
             dtlsSrtpDecoder, "notify::connection-state", G_CALLBACK(+[](QXmppCallStreamPrivate *p) {
@@ -500,19 +504,17 @@ void QXmppCallStreamPrivate::onDtlsConnectionStateChanged(GstDtlsConnectionState
     }
 }
 
-void QXmppCallStreamPrivate::onPeerCertificateReceived(GCharPtr pem)
+void QXmppCallStreamPrivate::onPeerCertificateReceived(const QByteArray &digest)
 {
-    QSslCertificate peerCertificate(pem.get());
-    auto digest = peerCertificate.digest(QCryptographicHash::Sha256);
-
-    // ignore subsequent calls with the same certificate (happens)
-    if (peerCertificateDigest == digest) {
+    // ignore subsequent calls with the same certificate (happens) or after a mismatch
+    if (peerCertificateDigest == digest || peerCertificateMismatch) {
         return;
     }
     peerCertificateDigest = digest;
 
     q->debug(u"DTLS-SRTP remote peer fingerprint received: %1"_s.arg(QString::fromUtf8(peerCertificateDigest.toHex())));
-    Q_EMIT peerCertificateReceived(expectedPeerCertificateDigest == peerCertificateDigest);
+    peerCertificateMismatch = expectedPeerCertificateDigest != peerCertificateDigest;
+    Q_EMIT peerCertificateReceived(!peerCertificateMismatch);
 }
 
 /*!

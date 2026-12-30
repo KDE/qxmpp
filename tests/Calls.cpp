@@ -31,6 +31,7 @@
 #include "QXmppCall.h"
 #include "QXmppCallManager.h"
 #include "QXmppCallStream.h"
+#include "QXmppCallStream_p.h"
 #include "QXmppCall_p.h"
 
 #include <atomic>
@@ -1450,6 +1451,8 @@ private:
     Q_SLOT void testCallAcceptedLater();
     Q_SLOT void testAddVideo_data();
     Q_SLOT void testAddVideo();
+    Q_SLOT void testRtcpCertificateMismatch();
+    Q_SLOT void testVideoCertificateMismatch();
 };
 
 void tst_QXmppCallManager::initTestCase()
@@ -1808,6 +1811,95 @@ void tst_QXmppCallManager::testAddVideo()
     QTRY_VERIFY_WITH_TIMEOUT(s.senderReady && s.receiverReady, 10000);
     qDebug() << "Video ready after" << timer.elapsed() << "ms";
     QCOMPARE_LT(timer.elapsed(), 1000);
+
+    s.senderCall->hangUp();
+    QTRY_COMPARE(s.senderCall->state(), QXmppCall::FinishedState);
+    QTRY_COMPARE(s.receiverCall->state(), QXmppCall::FinishedState);
+}
+
+constexpr auto OTHER_CERTIFICATE_PEM =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIBdzCCAR2gAwIBAgIUTmz1tMyrZSEggSPABUyiHZlCOE8wCgYIKoZIzj0EAwIw\n"
+    "EDEOMAwGA1UEAwwFb3RoZXIwIBcNMjYxMjMwMjMzODAyWhgPMjEyNjEyMDYyMzM4\n"
+    "MDJaMBAxDjAMBgNVBAMMBW90aGVyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\n"
+    "6Qxw8P7CFpf02UCzzlqi+WPaa0q+bhXlVvM1JzIs9KvP4nUfVGBVQcq16NHgPqmN\n"
+    "6YFNgAgXevas8Nt1PI1R9KNTMFEwHQYDVR0OBBYEFM2VxKBs3hl5Nt6LqG0s680M\n"
+    "+CaYMB8GA1UdIwQYMBaAFM2VxKBs3hl5Nt6LqG0s680M+CaYMA8GA1UdEwEB/wQF\n"
+    "MAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIhANXLFAhvQrIfNmchbMY2pD7ACv81MKOx\n"
+    "TVmzsQl+tOnGAiAwyq6QHtbgC1VUrkgtjjW9S8FAM+b6kFyMnv9RryOM8g==\n"
+    "-----END CERTIFICATE-----\n"
+    "-----BEGIN PRIVATE KEY-----\n"
+    "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgWuklhg/uxZQLhGKC\n"
+    "jD1uY83ogrAVVUnhFCS4HCoBjrGhRANCAATpDHDw/sIWl/TZQLPOWqL5Y9prSr5u\n"
+    "FeVW8zUnMiz0q8/idR9UYFVByrXo0eA+qY3pgU2ACBd69qzw23U8jVH0\n"
+    "-----END PRIVATE KEY-----\n";
+
+void tst_QXmppCallManager::testRtcpCertificateMismatch()
+{
+    if (!qEnvironmentVariableIsEmpty("QXMPP_TESTS_SKIP_CALL_MANAGER")) {
+        QSKIP("Skipping because 'QXMPP_TESTS_SKIP_CALL_MANAGER' was set.");
+    }
+    if (!hasDtlsSrtpElements()) {
+        QSKIP("GStreamer DTLS-SRTP elements not available (install gstreamer-bad plugins)");
+    }
+
+    CallTestSetup s(12006);
+    QVERIFY(s.isReady());
+
+    s.senderCall = s.senderManager->call(s.receiver.configuration().jid());
+    QVERIFY(s.senderCall);
+    QTRY_VERIFY(s.receiverCall);
+    QVERIFY(s.receiverCall->audioStream());
+
+    // use another certificate for RTCP only
+    auto *stream = s.receiverCall->audioStream()->d;
+    gst_element_set_state(stream->dtlsSrtcpEncoder, GST_STATE_NULL);
+    gst_element_set_state(stream->dtlsSrtcpDecoder, GST_STATE_NULL);
+    g_object_set(stream->dtlsSrtcpDecoder, "pem", OTHER_CERTIFICATE_PEM, nullptr);
+    gst_element_set_state(stream->dtlsSrtcpDecoder, GST_STATE_PLAYING);
+    gst_element_set_state(stream->dtlsSrtcpEncoder, GST_STATE_PLAYING);
+
+    s.receiverCall->accept();
+
+    QTRY_COMPARE(s.senderCall->state(), QXmppCall::FinishedState);
+    QVERIFY(s.senderCall->error().has_value());
+    QCOMPARE(s.senderCall->error()->description, u"DTLS certificate mismatch"_s);
+    QTRY_COMPARE(s.receiverCall->state(), QXmppCall::FinishedState);
+}
+
+void tst_QXmppCallManager::testVideoCertificateMismatch()
+{
+    if (!qEnvironmentVariableIsEmpty("QXMPP_TESTS_SKIP_CALL_MANAGER")) {
+        QSKIP("Skipping because 'QXMPP_TESTS_SKIP_CALL_MANAGER' was set.");
+    }
+    if (!hasDtlsSrtpElements()) {
+        QSKIP("GStreamer DTLS-SRTP elements not available (install gstreamer-bad plugins)");
+    }
+
+    CallTestSetup s(12007);
+    QVERIFY(s.isReady());
+
+    s.senderCall = s.senderManager->call(s.receiver.configuration().jid());
+    QVERIFY(s.senderCall);
+    QTRY_VERIFY(s.receiverCall);
+    if (s.receiverCall->d->videoCodecs.isEmpty()) {
+        QSKIP("No GStreamer elements for video codecs available");
+    }
+    s.receiverCall->accept();
+    QTRY_COMPARE(s.senderCall->state(), QXmppCall::ActiveState);
+
+    s.senderCall->d->videoSupported = true;
+    s.senderCall->addVideo();
+    QVERIFY(s.senderCall->videoStream());
+
+    auto *stream = s.senderCall->videoStream()->d;
+    stream->onPeerCertificateReceived("wrong RTP certificate");
+    stream->onPeerCertificateReceived("wrong RTCP certificate");
+
+    QVERIFY(!s.senderCall->videoStream());
+    QVERIFY(s.senderCall->audioStream());
+    QCOMPARE(s.senderCall->state(), QXmppCall::ActiveState);
+    QVERIFY(!s.senderCall->error().has_value());
 
     s.senderCall->hangUp();
     QTRY_COMPARE(s.senderCall->state(), QXmppCall::FinishedState);

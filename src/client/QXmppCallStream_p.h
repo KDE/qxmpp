@@ -61,7 +61,7 @@ public:
     bool isDtlsClient() const;
     void enableDtlsClientMode();
     void onDtlsConnectionStateChanged(QXmpp::Private::GstDtlsConnectionState);
-    void onPeerCertificateReceived(QXmpp::Private::GCharPtr pem);
+    void onPeerCertificateReceived(const QByteArray &digest);
 
     Q_SIGNAL void peerCertificateReceived(bool fingerprintMatches);
 
@@ -105,6 +105,7 @@ public:
     QByteArray ownCertificateDigest;
     QByteArray peerCertificateDigest;
     QByteArray expectedPeerCertificateDigest;
+    bool peerCertificateMismatch = false;
     bool dtlsClientModeEnabled = false;
     bool dtlsHandshakeComplete = false;
 
