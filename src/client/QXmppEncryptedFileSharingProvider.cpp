@@ -152,6 +152,8 @@ auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> da
 
     auto encDevice = std::make_unique<Encryption::EncryptionDevice>(std::move(data), cipher, key, iv);
     auto encryptedSize = encDevice->size();
+    // changes if the upload is started again
+    auto usedIv = encDevice->iv();
 
     QXmppFileMetadata metadata;
     // chosen by QXmppFileSharingManager::setUploadFilename()
@@ -165,7 +167,7 @@ auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> da
         std::move(encDevice),
         metadata,
         std::move(reportProgress),
-        [cipher, key, iv, reportFinished = std::move(reportFinished)](UploadResult result) {
+        [cipher, key, usedIv, reportFinished = std::move(reportFinished)](UploadResult result) {
             auto *source = std::get_if<std::any>(&result);
             if (!source) {
                 reportFinished(std::move(result));
@@ -180,7 +182,7 @@ auto QXmppEncryptedFileSharingProvider::uploadFile(std::unique_ptr<QIODevice> da
             QXmppEncryptedFileSource encryptedSource;
             encryptedSource.setCipher(cipher);
             encryptedSource.setKey(key);
-            encryptedSource.setIv(iv);
+            encryptedSource.setIv(*usedIv);
             encryptedSource.setHttpSources({ *httpSource });
             reportFinished(std::any(std::move(encryptedSource)));
         });

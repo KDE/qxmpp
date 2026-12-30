@@ -578,8 +578,10 @@ void tst_QXmppHttpUploadManager::testUploadEncrypted()
     // the data and the authentication tag of AES-GCM
     QVERIFY(head.toLower().contains(QByteArray("content-length: " + QByteArray::number(data.size() + 16))));
     QCOMPARE(body.size(), data.size() + 16);
-    for (const auto &request : std::as_const(server.requests)) {
-        QCOMPARE(request.second, body);
+    if (closeWithoutResponse) {
+        // encrypted again with another IV
+        QCOMPARE(server.requests.constFirst().second.size(), body.size());
+        QVERIFY(server.requests.constFirst().second != body);
     }
 
     QCOMPARE(uploaded.fileShare.encryptedSources().size(), 1);
@@ -1596,6 +1598,8 @@ private:
     Q_SLOT void metadataSize_data();
     Q_SLOT void metadataSize();
     Q_SLOT void uploadDefaultCipher();
+    Q_SLOT void uploadSentAgain_data();
+    Q_SLOT void uploadSentAgain();
 };
 
 // also tests the deprecated downloadFile() writing into a QIODevice
@@ -1679,7 +1683,7 @@ void tst_QXmppFileEncryption::deviceDecrypt_data()
         << QByteArray("12345678901234567890123456789012");
 }
 
-// A changed file must not be encrypted again with the same key and IV.
+// A changed file must not be uploaded with the metadata of the old one.
 void tst_QXmppFileEncryption::deviceEncryptChangedFile()
 {
     QTemporaryFile file;
@@ -1692,7 +1696,7 @@ void tst_QXmppFileEncryption::deviceEncryptChangedFile()
     EncryptionDevice device(std::move(input), Aes256GcmNoPad, QByteArray(32, 'k'), QByteArray(12, 'i'));
     const auto encrypted = device.readAll();
     QVERIFY(device.seek(0));
-    QCOMPARE(device.readAll(), encrypted);
+    QCOMPARE(device.readAll().size(), encrypted.size());
 
     QVERIFY(file.open());
     file.write("other");
@@ -1725,13 +1729,21 @@ void tst_QXmppFileEncryption::deviceDecrypt()
     QCOMPARE(encrypted, process(data, cipher, Encode, key, iv));
 
     // read again from the start, e.g. when a request is sent again
+    const auto usedIv = encDevice.iv();
+    QCOMPARE(*usedIv, iv);
     QVERIFY(encDevice.seek(0));
-    QCOMPARE(encDevice.readAll(), encrypted);
+    // the IV is never used twice
+    const auto secondIv = *usedIv;
+    QVERIFY(secondIv != iv);
+    const auto encryptedAgain = encDevice.readAll();
+    QVERIFY(encryptedAgain != encrypted);
+    QCOMPARE(encryptedAgain, process(data, cipher, Encode, key, secondIv));
     QVERIFY(encDevice.seek(0));
-    QCOMPARE(encDevice.read(10), encrypted.first(10));
+    QCOMPARE(encDevice.read(10).size(), 10);
     QVERIFY(!encDevice.seek(5));
     QVERIFY(encDevice.reset());
-    QCOMPARE(encDevice.readAll(), encrypted);
+    QVERIFY(*usedIv != secondIv);
+    QCOMPARE(encDevice.readAll(), process(data, cipher, Encode, key, *usedIv));
 
     qDebug() << "Encrypted:" << data.size() << "->" << encrypted.size();
 
@@ -2065,13 +2077,20 @@ public:
     auto uploadFile(std::unique_ptr<QIODevice> source, const QXmppFileMetadata &, std::function<void(quint64, quint64)>, std::function<void(UploadResult)> reportFinished) -> std::shared_ptr<Upload> override
     {
         m_data = source->readAll();
+        if (m_sendAgain) {
+            source->seek(0);
+            m_data = source->readAll();
+        }
         reportFinished(std::any(QXmppHttpFileSource(QUrl(u"https://upload.example.org/file"_s))));
         return {};
     }
     const QByteArray &data() const { return m_data; }
+    // like QNetworkAccessManager if the connection has been closed before the response
+    void setSendAgain(bool sendAgain) { m_sendAgain = sendAgain; }
 
 private:
     QByteArray m_data;
+    bool m_sendAgain = false;
 };
 
 void tst_QXmppFileEncryption::downloadAesGcm_data()
@@ -2496,6 +2515,38 @@ void tst_QXmppFileEncryption::uploadDefaultCipher()
     QCOMPARE(source.cipher(), Aes256GcmNoPad);
     QVERIFY(QXmpp::Private::OmemoMediaSharing::aesGcmUrl(source));
     QCOMPARE(process(httpProvider->data(), Aes256GcmNoPad, Decode, source.key(), source.iv()), data);
+}
+
+void tst_QXmppFileEncryption::uploadSentAgain_data()
+{
+    QTest::addColumn<int>("cipherId");
+
+    QTest::newRow("aes256-gcm") << int(Aes256GcmNoPad);
+    QTest::newRow("aes256-cbc") << int(Aes256CbcPkcs7);
+}
+
+void tst_QXmppFileEncryption::uploadSentAgain()
+{
+    QFETCH(int, cipherId);
+    const auto cipher = Cipher(cipherId);
+
+    QXmppFileSharingManager manager;
+    auto httpProvider = std::make_shared<FakeHttpProvider>(QByteArray());
+    httpProvider->setSendAgain(true);
+    QXmppEncryptedFileSharingProvider provider(&manager, httpProvider);
+    provider.setCipher(cipher);
+    QCOMPARE(provider.cipher(), cipher);
+
+    QByteArray data(1000, 'a');
+    auto buffer = std::make_unique<QBuffer>(&data);
+    buffer->open(QIODevice::ReadOnly);
+    std::optional<QXmppFileSharingProvider::UploadResult> result;
+    provider.uploadFile(std::move(buffer), {}, {}, [&](auto r) { result = std::move(r); });
+
+    QVERIFY(result && std::holds_alternative<std::any>(*result));
+    const auto source = std::any_cast<QXmppEncryptedFileSource>(std::get<std::any>(*result));
+    QCOMPARE(source.cipher(), cipher);
+    QCOMPARE(process(httpProvider->data(), cipher, Decode, source.key(), source.iv()), data);
 }
 
 QT_WARNING_POP

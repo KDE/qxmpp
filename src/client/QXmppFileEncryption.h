@@ -48,14 +48,17 @@ public:
     qint64 readData(char *data, qint64 maxlen) override;
     qint64 writeData(const char *data, qint64 len) override;
     bool atEnd() const override;
-    // Only seeking to the start is supported, which starts the encryption again. That fails if the
-    // input is a file that has been changed, since the same key and IV must not encrypt other data.
+    // Only seeking to the start is supported, which starts the encryption again with a new IV. That
+    // fails if the input is a file that has been changed.
     bool seek(qint64 pos) override;
+
+    // The IV of the data read since the last seek, also valid after the device has been deleted.
+    std::shared_ptr<const QByteArray> iv() const { return m_iv; }
 
 private:
     Cipher m_cipherConfig;
     QByteArray m_key;
-    QByteArray m_iv;
+    std::shared_ptr<QByteArray> m_iv;
     // size and modification time of an input file
     std::optional<std::pair<qint64, QDateTime>> m_fileState;
     bool m_finalized = false;

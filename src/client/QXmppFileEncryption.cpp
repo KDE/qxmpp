@@ -109,7 +109,7 @@ EncryptionDevice::EncryptionDevice(std::unique_ptr<QIODevice> input,
                                    const QByteArray &iv)
     : m_cipherConfig(config),
       m_key(key),
-      m_iv(iv),
+      m_iv(std::make_shared<QByteArray>(iv)),
       m_input(std::move(input)),
       m_cipher(std::make_unique<CipherContext>(
           config,
@@ -232,8 +232,7 @@ bool EncryptionDevice::seek(qint64 pos)
     // e.g. QNetworkAccessManager sends a request again from the start if the connection has been
     // closed before the response
     if (pos == 0) {
-        // Encrypting other data with the same key and IV would reveal the data (and for AES-GCM the
-        // key used for the tag) to anyone getting both.
+        // the metadata would not match
         if (m_fileState && fileState(*m_input) != m_fileState) {
             setErrorString(u"The file has been changed while uploading it"_s);
             return false;
@@ -242,7 +241,15 @@ bool EncryptionDevice::seek(qint64 pos)
             setErrorString(m_input->errorString());
             return false;
         }
-        m_cipher = std::make_unique<CipherContext>(m_cipherConfig, Crypto::Encrypt, m_key, m_iv);
+        // Encrypting other data with the same key and IV would reveal the data (and for AES-GCM the
+        // key used for the tag) to anyone getting both. The file may have been changed unnoticed.
+        auto iv = generateInitializationVector(m_cipherConfig);
+        if (iv.isEmpty()) {
+            setErrorString(u"No initialization vector could be generated"_s);
+            return false;
+        }
+        *m_iv = std::move(iv);
+        m_cipher = std::make_unique<CipherContext>(m_cipherConfig, Crypto::Encrypt, m_key, *m_iv);
         m_outputBuffer.clear();
         m_finalized = false;
         return QIODevice::seek(0);
