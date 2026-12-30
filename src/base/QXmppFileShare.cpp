@@ -370,7 +370,7 @@ bool QXmppFileShare::parse(const QDomElement &el)
         d->id = el.attribute(u"id"_s);
 
         // file metadata
-        if (auto metadata = parseElement<QXmppFileMetadata>(firstChildElement(el, u"file"))) {
+        if (auto metadata = parseElement<QXmppFileMetadata>(firstChildElement(el, u"file", ns_file_metadata))) {
             d->metadata = std::move(*metadata);
         } else {
             return false;

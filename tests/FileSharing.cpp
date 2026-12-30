@@ -2644,6 +2644,7 @@ private:
     Q_SLOT void downloadCancel();
     Q_SLOT void downloadFailure();
     Q_SLOT void thumbnails();
+    Q_SLOT void parseMetadata();
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
     Q_SLOT void receiveOutOfBandDataBodyOnly();
@@ -5406,6 +5407,33 @@ void tst_QXmppFileSharingManager::thumbnails()
     auto blobs = file.dataBlobs;
     blobs.first().setData("other"_ba);
     QVERIFY(!file.fileShare.thumbnailData(blobs));
+}
+
+void tst_QXmppFileSharingManager::parseMetadata()
+{
+    auto parse = [](const QString &fileXml) -> std::optional<QXmppFileMetadata> {
+        QXmppFileShare fileShare;
+        if (!fileShare.parse(xmlToDom(u"<file-sharing xmlns='urn:xmpp:sfs:0'>" + fileXml + u"</file-sharing>"))) {
+            return {};
+        }
+        return fileShare.metadata();
+    };
+
+    auto metadata = parse(u"<file xmlns='urn:xmpp:file:metadata:0'><media-type>audio/ogg; codecs=opus</media-type><length>1000</length></file>"_s);
+    QVERIFY(metadata);
+    QCOMPARE(unwrap(metadata->mediaType()).name(), u"audio/ogg"_s);
+    QCOMPARE(metadata->length(), 1000u);
+
+    // invalid values are handled as missing
+    metadata = parse(u"<file xmlns='urn:xmpp:file:metadata:0'><media-type>unknown</media-type><length>a</length><width>-1</width><height/></file>"_s);
+    QVERIFY(metadata);
+    QVERIFY(!metadata->mediaType());
+    QVERIFY(!metadata->length());
+    QVERIFY(!metadata->width());
+    QVERIFY(!metadata->height());
+
+    // other namespace
+    QVERIFY(!parse(u"<file xmlns='urn:xmpp:jingle:apps:file-transfer:5'><name>a.txt</name></file>"_s));
 }
 
 void tst_QXmppFileSharingManager::receiveOutOfBandData()

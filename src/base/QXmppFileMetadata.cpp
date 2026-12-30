@@ -81,7 +81,9 @@ bool QXmppFileMetadata::parse(const QDomElement &el)
     }
 
     if (auto dateEl = firstChildElement(el, u"date"); !dateEl.isNull()) {
-        d->date = QXmppUtils::datetimeFromString(dateEl.text());
+        if (auto date = QXmppUtils::datetimeFromString(dateEl.text()); date.isValid()) {
+            d->date = std::move(date);
+        }
     }
 
     if (auto descEl = firstChildElement(el, u"desc"); !descEl.isNull()) {
@@ -91,23 +93,27 @@ bool QXmppFileMetadata::parse(const QDomElement &el)
     d->hashes = parseChildElements<QList<QXmppHash>>(el);
 
     if (auto heightEl = firstChildElement(el, u"height"); !heightEl.isNull()) {
-        d->height = firstChildElement(el, u"height").text().toUInt();
+        d->height = parseInt<uint32_t>(heightEl.text());
     }
     if (auto lengthEl = firstChildElement(el, u"length"); !lengthEl.isNull()) {
-        d->length = lengthEl.text().toUInt();
+        d->length = parseInt<uint32_t>(lengthEl.text());
     }
     if (auto mediaTypeEl = firstChildElement(el, u"media-type"); !mediaTypeEl.isNull()) {
-        d->mediaType = QMimeDatabase().mimeTypeForName(mediaTypeEl.text());
+        // media types may have parameters, e.g. "audio/ogg; codecs=opus"
+        const auto name = mediaTypeEl.text().section(u';', 0, 0).trimmed();
+        if (auto mediaType = QMimeDatabase().mimeTypeForName(name); mediaType.isValid()) {
+            d->mediaType = std::move(mediaType);
+        }
     }
     if (auto nameEl = firstChildElement(el, u"name"); !nameEl.isNull()) {
         d->name = nameEl.text();
     }
     if (auto sizeEl = firstChildElement(el, u"size"); !sizeEl.isNull()) {
-        d->size = sizeEl.text().toULong();
+        d->size = parseInt<uint64_t>(sizeEl.text());
     }
     d->thumbnails = parseChildElements<QList<QXmppThumbnail>>(el);
     if (auto widthEl = firstChildElement(el, u"width"); !widthEl.isNull()) {
-        d->width = widthEl.text().toUInt();
+        d->width = parseInt<uint32_t>(widthEl.text());
     }
     return true;
 }
