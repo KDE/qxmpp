@@ -24,6 +24,7 @@
 #include "QXmppHttpUploadManager.h"
 #include "QXmppJid.h"
 #include "QXmppJid_p.h"
+#include "QXmppLocalNetwork_p.h"
 #include "QXmppMessageContext.h"
 #include "QXmppOutOfBandUrl.h"
 #include "QXmppOutgoingMessages_p.h"
@@ -324,6 +325,16 @@ static bool needsHash(const std::any &source)
 
 // AES-GCM appends a tag of 16 bytes, AES-CBC a padding of at most 16 bytes.
 constexpr quint64 MaxEncryptionOverhead = 16;
+
+static QXmppError localNetworkError(const QUrl &url)
+{
+    return FileSharing::TransferError { .type = FileSharing::TransferError::Type::LocalNetwork, .description = u"The file is stored within the local network"_s, .details = url }.toError();
+}
+
+static QXmppError hostNotFoundError()
+{
+    return { u"The host of the file could not be found"_s, QNetworkReply::HostNotFoundError };
+}
 
 constexpr QStringView FileTooLargeText = u"The file is larger than allowed.";
 constexpr QStringView SizeExceededText = u"The file is larger than its specified size.";
@@ -1066,6 +1077,8 @@ struct FileSharing::Sending::Data {
     \value UnencryptedUpload A file uploaded without encryption (QXmpp::FileSharing::Uploaded) was
     to be sent in an end-to-end encrypted message, which would not protect it. Only reported without
     QXmpp::FileSharing::FileToSend::filePath, otherwise the file is uploaded again with encryption.
+    \value LocalNetwork The file is stored on this device or within the local network, see
+    QXmpp::FileSharing::DownloadOptions::rejectLocalNetwork. The details are the QUrl of the file.
     \value Other Any other error, e.g. an untrusted certificate, an invalid response of the
     service or invalid parameters.
 
@@ -1304,9 +1317,34 @@ QXmppError FileSharing::TransferError::toError() const
     \variable QXmpp::FileSharing::DownloadOptions::requireTls
     \brief Whether sources using HTTP without TLS are ignored also if the file has a strong hash.
 
-    It should be set for files that are downloaded automatically. The sender chooses the URL, so
-    it could make the application send requests to devices in the local network of the user. They
-    could trigger actions there, but usually have no valid certificate.
+    It should be set for files that are downloaded automatically, so the request can not be observed
+    or answered by others within the network of the user.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::DownloadOptions::rejectLocalNetwork
+    \brief Whether files stored on this device or within the local network are not downloaded.
+
+    The sender chooses the URL, so it could make the application send requests that trigger actions
+    on devices that are not reachable from the internet. Therefore, it is set by default. If the user
+    requests a download, it can fail with TransferError::Type::LocalNetwork first and be started
+    again with this option disabled once the user has confirmed it. Sources on the internet are
+    tried before the download fails with that error.
+
+    The host is resolved before the request, so that also names with a local address are found. Hosts
+    accessed via a proxy are only checked if the URL contains an IP address, since the proxy resolves
+    them. While the client is connected to an XMPP server within the local network, the option has
+    no effect, since the files are usually stored there as well.
+
+    Independently of this option, a download from a server on the internet is never continued
+    within the local network: neither redirections into it are followed, nor interrupted downloads
+    continued there if the host name resolves to a local address afterwards. That is checked for all
+    redirect policies of the QNetworkAccessManager except QNetworkRequest::ManualRedirectPolicy, which
+    does not follow redirections.
+
+    The addresses checked are not necessarily the ones the request is sent to: a host name that
+    resolves differently within a short time (DNS rebinding) can still reach the local network if
+    QNetworkAccessManager resolves it again for its request.
 */
 
 /*!
@@ -1358,6 +1396,9 @@ struct FileSharing::Download::Data {
     SharedResult<Result> result;
     std::optional<quint64> maxSize;
     std::optional<quint64> maxSizeIfUnknown;
+    bool rejectLocalNetwork = false;
+    // reported if no other source is available
+    std::optional<QXmppError> localNetworkError;
     // name and directory of the resulting file
     QDir directory;
     QString filename;
@@ -3066,13 +3107,13 @@ public:
         transfers.emplace_back(std::move(data), std::move(finish));
     }
     void tryNextSource(std::shared_ptr<FileSharing::Download::Data> data, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error);
-    static void fetchSize(QXmppHttpFileSharingProvider &provider, const QUrl &url, std::function<void(std::variant<quint64, QXmppError>)> reportFinished)
-    {
-        provider.fetchSize(url, std::move(reportFinished));
-    }
-    Sending startSending(QXmppMessage &&message, QList<FileSharing::FileToSend> &&files, QXmppSendStanzaParams &&params, const FileSharing::SendOptions &options, bool messageSent, const QList<QXmppFileShare> &sentFiles = {});
+    void downloadFromSource(std::shared_ptr<FileSharing::Download::Data> data, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error);
+    void fetchSize(std::shared_ptr<QXmppHttpFileSharingProvider> provider, const QUrl &url, bool rejectLocalNetwork, std::function<void(std::variant<quint64, QXmppError>)> onFinished);
+    Sending startSending(QXmppMessage &&message, QList<FileSharing::FileToSend> &&files, QXmppSendStanzaParams &&params, const FileSharing::SendOptions &options, bool attachToSentMessage, const QList<QXmppFileShare> &sentFiles = {});
+    // The manager may be used without a client, e.g. for downloads only.
+    bool isServerInLocalNetwork() const { return q->client() && q->client()->d->isServerInLocalNetwork(); }
     QXmppTask<bool> assignsStanzaIds(const QString &chatJid);
-    QXmppTask<void> sendFilesTask(std::shared_ptr<Sending::Data> sending, QXmppMessage message, QXmppSendStanzaParams params, FileSharing::SendMode mode, bool messageSent);
+    QXmppTask<void> sendFilesTask(std::shared_ptr<Sending::Data> sending, QXmppMessage message, QXmppSendStanzaParams params, FileSharing::SendMode mode, bool attachToSentMessage);
 
     using SendingFile = FileSharing::SendingFile;
     using SendingFiles = QList<SendingFile>;
@@ -4122,6 +4163,7 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const FileSharing::S
     data.filename = FileSharing::safeFilename(metadata);
     data.maxSize = options.maxSize;
     data.maxSizeIfUnknown = options.maxSizeIfUnknown;
+    data.rejectLocalNetwork = options.rejectLocalNetwork;
     d->queueDownload(download.d, file, options);
     return download;
 }
@@ -4178,6 +4220,7 @@ FileSharing::Download QXmppFileSharingManager::downloadToDevice(const FileSharin
     data.output = std::move(output);
     data.maxSize = options.maxSize;
     data.maxSizeIfUnknown = options.maxSizeIfUnknown;
+    data.rejectLocalNetwork = options.rejectLocalNetwork;
     d->queueDownload(download.d, file, options);
     return download;
 }
@@ -4278,9 +4321,15 @@ void QXmppFileSharingManagerPrivate::queueDownload(const std::shared_ptr<FileSha
     counted (\xep{0454}{OMEMO Media Sharing}). For files encrypted with AES-CBC, it is the size of
     the encrypted data, which is up to 16 bytes larger than the file because of the padding.
 
+    The request tells the server chosen by the sender the IP address of the user and that the message
+    has been received. If it is sent without a request by the user, e.g. only for trusted contacts,
+    QXmpp::FileSharing::DownloadOptions::requireTls should be set in \a options.
+    QXmpp::FileSharing::DownloadOptions::rejectLocalNetwork is used as well, the other options are
+    not.
+
     \since QXmpp 1.18
 */
-QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingManager::fetchSize(const QXmppFileShare &fileShare)
+QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingManager::fetchSize(const QXmppFileShare &fileShare, const FileSharing::DownloadOptions &options)
 {
     using Result = std::variant<quint64, FileSharing::TransferError>;
 
@@ -4294,7 +4343,7 @@ QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingMan
         if (!providerForSource(anySource)) {
             return false;
         }
-        const auto secure = secureSource(anySource, hasHash);
+        const auto secure = secureSource(anySource, hasHash && !options.requireTls);
         if (!secure) {
             insecureSources = true;
             return false;
@@ -4315,23 +4364,45 @@ QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingMan
                                                                        FileSharing::TransferError::Type::NoSupportedSource)));
     }
 
-    QXmppPromise<Result> promise;
-    auto task = promise.task();
-    QXmppFileSharingManagerPrivate::fetchSize(*httpProvider, url, [promise = std::move(promise), tagAppended](std::variant<quint64, QXmppError> result) mutable {
+    // shared, since the callback is stored in a std::function, which must be copyable
+    auto promise = std::make_shared<QXmppPromise<Result>>();
+    auto task = promise->task();
+    d->fetchSize(httpProvider, url, options.rejectLocalNetwork, [promise, tagAppended](std::variant<quint64, QXmppError> result) {
         if (auto *size = std::get_if<quint64>(&result)) {
             constexpr quint64 GcmTagSize = 16;
             if (!tagAppended) {
-                promise.finish(*size);
+                promise->finish(*size);
             } else if (*size >= GcmTagSize) {
-                promise.finish(*size - GcmTagSize);
+                promise->finish(*size - GcmTagSize);
             } else {
-                promise.finish(toTransferError(makeTransferError(u"The encrypted file is too small to contain an authentication tag"_s, FileSharing::TransferError::Type::IntegrityError)));
+                promise->finish(toTransferError(makeTransferError(u"The encrypted file is too small to contain an authentication tag"_s, FileSharing::TransferError::Type::IntegrityError)));
             }
         } else {
-            promise.finish(toTransferError(std::get<QXmppError>(std::move(result))));
+            promise->finish(toTransferError(std::get<QXmppError>(std::move(result))));
         }
     });
     return task;
+}
+
+void QXmppFileSharingManagerPrivate::fetchSize(std::shared_ptr<QXmppHttpFileSharingProvider> provider, const QUrl &url, bool rejectLocalNetwork, std::function<void(std::variant<quint64, QXmppError>)> onFinished)
+{
+    if (!rejectLocalNetwork || isServerInLocalNetwork()) {
+        provider->fetchSize(url, std::move(onFinished));
+        return;
+    }
+    locateHost(provider->networkAccessManager(), url, q, [provider, url, onFinished = std::move(onFinished)](HostLocation location) {
+        switch (location) {
+        case HostLocation::Internet:
+            provider->fetchSize(url, onFinished);
+            break;
+        case HostLocation::LocalNetwork:
+            onFinished(localNetworkError(url));
+            break;
+        case HostLocation::Unknown:
+            onFinished(hostNotFoundError());
+            break;
+        }
+    });
 }
 
 // Downloads a file into output, verifying its hash.
@@ -4455,10 +4526,42 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload
 void QXmppFileSharingManagerPrivate::tryNextSource(std::shared_ptr<FileSharing::Download::Data> data, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error)
 {
     if (sources.isEmpty()) {
-        data->finish(std::move(*error));
+        // the application can allow it
+        data->finish(data->localNetworkError ? std::move(*data->localNetworkError) : std::move(*error));
         return;
     }
 
+    const auto url = firstSourceUrl(sources.constFirst());
+    if (!data->rejectLocalNetwork || url.isEmpty() || isServerInLocalNetwork()) {
+        downloadFromSource(std::move(data), std::move(fileShare), std::move(sources), std::move(error));
+        return;
+    }
+
+    const auto httpProvider = std::dynamic_pointer_cast<QXmppHttpFileSharingProvider>(q->providerForSource(QXmppHttpFileSource(url)));
+    locateHost(httpProvider ? httpProvider->networkAccessManager() : nullptr, url, q, [=, this](HostLocation location) {
+        // cancelled while resolving the host
+        if (data->result.get()) {
+            return;
+        }
+        switch (location) {
+        case HostLocation::Internet:
+            downloadFromSource(data, fileShare, sources, error);
+            break;
+        case HostLocation::LocalNetwork: {
+            data->localNetworkError = localNetworkError(url);
+            tryNextSource(data, fileShare, sources.mid(1), data->localNetworkError);
+            break;
+        }
+        case HostLocation::Unknown:
+            tryNextSource(data, fileShare, sources.mid(1), hostNotFoundError());
+            break;
+        }
+    });
+}
+
+// Downloads a file from the first of the sources.
+void QXmppFileSharingManagerPrivate::downloadFromSource(std::shared_ptr<FileSharing::Download::Data> data, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error)
+{
     std::unique_ptr<QIODevice> output;
     if (data->output) {
         // the data of an earlier source is replaced

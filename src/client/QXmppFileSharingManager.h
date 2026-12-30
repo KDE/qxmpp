@@ -211,6 +211,7 @@ struct TransferError {
         FileError,
         EncryptionError,
         UnencryptedUpload,
+        LocalNetwork,
         Other,
     };
     enum class Stage {
@@ -395,6 +396,7 @@ struct DownloadOptions {
     std::optional<quint64> maxSize = {};
     std::optional<quint64> maxSizeIfUnknown = {};
     bool requireTls = false;
+    bool rejectLocalNetwork = true;
     bool useThirdPartySources = false;
 };
 
@@ -560,7 +562,7 @@ public:
     QXmpp::FileSharing::Download downloadFile(const QXmpp::FileSharing::StoredFile &file, const QString &directory, const QXmpp::FileSharing::DownloadOptions &options = {});
     QXmpp::FileSharing::Download downloadToDevice(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, const QXmpp::FileSharing::DownloadOptions &options = {});
     QXmpp::FileSharing::Download downloadToDevice(const QXmpp::FileSharing::StoredFile &file, std::unique_ptr<QIODevice> output, const QXmpp::FileSharing::DownloadOptions &options = {});
-    QXmppTask<std::variant<quint64, QXmpp::FileSharing::TransferError>> fetchSize(const QXmppFileShare &fileShare);
+    QXmppTask<std::variant<quint64, QXmpp::FileSharing::TransferError>> fetchSize(const QXmppFileShare &fileShare, const QXmpp::FileSharing::DownloadOptions &options = {});
 
     QXmpp::FileSharing::Sending sendFiles(QXmppMessage message, QList<QXmpp::FileSharing::FileToSend> files, const QXmpp::FileSharing::SendOptions &options = {}, QXmppSendStanzaParams params = {});
     QXmpp::FileSharing::Sending attachSources(const QXmpp::FileSharing::AttachTarget &target, QList<QXmpp::FileSharing::FileToSend> files, QXmppSendStanzaParams params = {});

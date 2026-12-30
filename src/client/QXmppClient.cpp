@@ -18,6 +18,7 @@
 #include "QXmppEntityTimeManager.h"
 #include "QXmppIqHandling.h"
 #include "QXmppJid_p.h"
+#include "QXmppLocalNetwork_p.h"
 #include "QXmppLogger.h"
 #include "QXmppMessage.h"
 #include "QXmppMessages.h"
@@ -243,12 +244,13 @@ static bool isLoopbackHost(const QString &host)
 
 static bool usesProxy(const QXmppConfiguration &config, const QString &host)
 {
-    auto proxy = config.networkProxy();
-    if (proxy.type() == QNetworkProxy::DefaultProxy) {
-        // application-wide or system proxy
-        proxy = QNetworkProxyFactory::proxyForQuery(QNetworkProxyQuery(host, config.port())).value(0);
-    }
-    return proxy.type() != QNetworkProxy::NoProxy && proxy.type() != QNetworkProxy::DefaultProxy;
+    return isProxy(effectiveProxy(config.networkProxy(), QNetworkProxyQuery(host, config.port())));
+}
+
+// The configured host of the server, or its domain if no host is set.
+static QString serverHost(const QXmppConfiguration &config)
+{
+    return config.host().isEmpty() ? config.domain() : config.host();
 }
 
 // Whether the server is on the local machine, so that it can be reached without network.
@@ -260,7 +262,7 @@ bool QXmppClientPrivate::isServerLoopback() const
 
     // with a proxy, the connection may go to a local proxy, but the server is elsewhere
     const auto &config = stream->configuration();
-    const auto host = config.host().isEmpty() ? config.domain() : config.host();
+    const auto host = serverHost(config);
     if (usesProxy(config, host)) {
         return false;
     }
@@ -270,6 +272,16 @@ bool QXmppClientPrivate::isServerLoopback() const
         return socket->peerAddress().isLoopback();
     }
     return lastServerWasLoopback || isLoopbackHost(host);
+}
+
+// Whether the client is connected to a server on this device or within the local network.
+bool QXmppClientPrivate::isServerInLocalNetwork() const
+{
+    const auto &config = stream->configuration();
+    const auto *socket = stream->xmppSocket().internalSocket();
+    return !usesProxy(config, serverHost(config)) &&
+        socket->state() == QAbstractSocket::ConnectedState &&
+        isLocalAddress(socket->peerAddress());
 }
 
 void QXmppClientPrivate::cancelReconnect()

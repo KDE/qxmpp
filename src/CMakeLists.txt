@@ -311,6 +311,7 @@ set(SOURCE_FILES
     client/QXmppFileSharingManager.cpp
     client/QXmppHttpFileSharingProvider.cpp
     client/QXmppHttpUploadManager.cpp
+    client/QXmppLocalNetwork.cpp
     client/QXmppEncryptedIqs.cpp
     client/QXmppIncomingMessages.cpp
     client/QXmppInvokable.cpp

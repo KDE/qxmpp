@@ -9,6 +9,7 @@
 #include "QXmppFileMetadata.h"
 #include "QXmppHttpTransfers_p.h"
 #include "QXmppHttpUploadManager.h"
+#include "QXmppLocalNetwork_p.h"
 #include "QXmppUtils_p.h"
 
 #include "Algorithms.h"
@@ -210,6 +211,8 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
     int retries = 0;
     // number of the current request, timers of earlier waits are ignored
     int attempt = 0;
+    // location of the host of the first request
+    std::optional<HostLocation> firstLocation;
     bool finished = false;
     bool cancelled = false;
 
@@ -250,6 +253,29 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
 
     void start()
     {
+        // The host is resolved again for each request. A download that started on the internet
+        // is not continued within the local network, e.g. if the host name now resolves to a
+        // local address (DNS rebinding), as with redirections.
+        std::weak_ptr<HttpDownload> weakThis = shared_from_this();
+        const int currentAttempt = ++attempt;
+        locateHost(netManager, url, netManager, [weakThis, currentAttempt](HostLocation location) {
+            // finished, e.g. cancelled, while resolving the host
+            auto self = weakThis.lock();
+            if (!self || self->finished || self->attempt != currentAttempt) {
+                return;
+            }
+            if (!self->firstLocation) {
+                self->firstLocation = location;
+            } else if (location == HostLocation::LocalNetwork && *self->firstLocation != HostLocation::LocalNetwork) {
+                self->finish(QXmppError { u"The host of the file has moved into the local network"_s, QNetworkReply::ContentAccessDenied });
+                return;
+            }
+            self->sendRequest(location);
+        });
+    }
+
+    void sendRequest(HostLocation location)
+    {
         QNetworkRequest request(url);
         setHttpTransferTimeout(*netManager, request, HttpDownloadTimeout);
         prepareAnonymousRequest(request);
@@ -267,16 +293,26 @@ struct HttpDownload : QXmppFileSharingProvider::Download, std::enable_shared_fro
         discard = false;
         discarded = 0;
         skip = 0;
-        attempt++;
+        const bool redirectsChecked = prepareRedirects(*netManager, request);
         reply = netManager->get(request);
         abortOnNetworkChange(reply);
 
         auto *currentReply = reply;
         std::weak_ptr<HttpDownload> weakThis = shared_from_this();
+        if (redirectsChecked) {
+            // an unknown host is resolved again if the server redirects
+            const auto knownLocation = location == HostLocation::Unknown ? std::nullopt : std::make_optional(location);
+            checkRedirects(*netManager, reply, knownLocation, [weakThis, currentReply](QXmppError &&redirectError) {
+                if (auto self = current(weakThis, currentReply)) {
+                    self->error = std::move(redirectError);
+                    currentReply->abort();
+                }
+            });
+        }
         // The size is reported before receiving data, so files that are too large are not downloaded.
         QObject::connect(reply, &QNetworkReply::metaDataChanged, reply, [weakThis, currentReply] {
-            auto self = weakThis.lock();
-            if (!self || self->reply != currentReply || !isFileResponse(currentReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt())) {
+            auto self = current(weakThis, currentReply);
+            if (!self || !isFileResponse(httpStatus(*currentReply))) {
                 return;
             }
             self->readData();
@@ -471,6 +507,11 @@ void QXmpp::Private::setHttpRetryDelay(std::chrono::milliseconds delay)
     retryDelay = delay;
 }
 
+QNetworkAccessManager *QXmppHttpFileSharingProvider::networkAccessManager() const
+{
+    return d->netManager;
+}
+
 // Fetches the size of the file at url via a HEAD request.
 void QXmppHttpFileSharingProvider::fetchSize(const QUrl &url, std::function<void(std::variant<quint64, QXmppError>)> reportFinished)
 {
@@ -487,10 +528,22 @@ void QXmppHttpFileSharingProvider::fetchSize(const QUrl &url, std::function<void
     prepareAnonymousRequest(request);
     // the size of the file, not of a compressed response
     request.setRawHeader("Accept-Encoding", "identity");
+    const bool redirectsChecked = prepareRedirects(*d->netManager, request);
     auto *reply = d->netManager->head(request);
     abortOnNetworkChange(reply);
-    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, reportFinished = std::move(reportFinished)] {
+    auto redirectError = std::make_shared<std::optional<QXmppError>>();
+    if (redirectsChecked) {
+        checkRedirects(*d->netManager, reply, std::nullopt, [reply, redirectError](QXmppError &&error) {
+            *redirectError = std::move(error);
+            reply->abort();
+        });
+    }
+    QObject::connect(reply, &QNetworkReply::finished, reply, [reply, redirectError, reportFinished = std::move(reportFinished)] {
         reply->deleteLater();
+        if (*redirectError) {
+            reportFinished(std::move(**redirectError));
+            return;
+        }
         if (reply->error() != QNetworkReply::NoError) {
             reportFinished(httpReplyError(*reply));
             return;

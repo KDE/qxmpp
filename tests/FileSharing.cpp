@@ -48,6 +48,7 @@
 #include "QXmppFileSharingManager_p.h"
 #include "QXmppHashing_p.h"
 #include "QXmppHttpTransfers_p.h"
+#include "QXmppLocalNetwork_p.h"
 #include "QXmppStreamInitiationIq_p.h"
 
 #include "Algorithms.h"
@@ -1744,6 +1745,12 @@ private:
     Q_SLOT void downloadEndlessErrorBody();
     Q_SLOT void downloadTemporaryErrors();
     Q_SLOT void downloadRedirectNotFollowed();
+    Q_SLOT void localAddresses_data();
+    Q_SLOT void localAddresses();
+    Q_SLOT void downloadRedirectLocalNetwork_data();
+    Q_SLOT void downloadRedirectLocalNetwork();
+    Q_SLOT void downloadRetryLocalNetwork_data();
+    Q_SLOT void downloadRetryLocalNetwork();
     Q_SLOT void downloadRangeNotSatisfiable_data();
     Q_SLOT void downloadRangeNotSatisfiable();
     Q_SLOT void downloadRetryLimit();
@@ -1770,7 +1777,7 @@ public:
         });
     }
 
-    QUrl url() const { return QUrl(u"http://127.0.0.1:%1/file"_s.arg(server.serverPort())); }
+    QUrl url(const QString &host = u"127.0.0.1"_s) const { return QUrl(u"http://%1:%2/file"_s.arg(host).arg(server.serverPort())); }
 
     QByteArray data;
     // not sent if empty
@@ -1789,6 +1796,8 @@ public:
     // status of the response for each request, the file is sent if missing or 0
     QList<int> statuses;
     QByteArray errorBody = "<html>Error</html>";
+    // host in the URL of redirections
+    QString redirectHost = u"127.0.0.1"_s;
     // whether the connection stays open after sending an error, as if more data follows
     bool endlessErrorBody = false;
     // whether only the headers are sent, as if the file follows later
@@ -1839,7 +1848,7 @@ private:
             if (status == 416) {
                 response += "Content-Range: " + rangeUnit + " */" + QByteArray::number(data.size()) + "\r\n";
             } else if (status >= 300 && status < 400) {
-                response += "Location: " + url().toEncoded() + "?redirected\r\n";
+                response += "Location: " + url(redirectHost).toEncoded() + "?redirected\r\n";
             }
             socket->write(response + "Connection: close\r\n\r\n" + errorBody);
             if (!endlessErrorBody) {
@@ -1895,7 +1904,7 @@ private:
 };
 
 // Downloads the file of the server, returns the result and the data.
-static std::pair<QXmppFileSharingProvider::DownloadResult, QByteArray> download(TestHttpServer &server, std::function<void(QXmppFileSharingProvider::Download &)> whileDownloading = {}, QNetworkRequest::RedirectPolicy redirectPolicy = QNetworkRequest::NoLessSafeRedirectPolicy)
+static std::pair<QXmppFileSharingProvider::DownloadResult, QByteArray> download(TestHttpServer &server, std::function<void(QXmppFileSharingProvider::Download &)> whileDownloading = {}, QNetworkRequest::RedirectPolicy redirectPolicy = QNetworkRequest::NoLessSafeRedirectPolicy, const QString &host = u"127.0.0.1"_s)
 {
     QNetworkAccessManager netManager;
     netManager.setRedirectPolicy(redirectPolicy);
@@ -1904,7 +1913,7 @@ static std::pair<QXmppFileSharingProvider::DownloadResult, QByteArray> download(
     auto *output = new QBuffer(&data);
     output->open(QIODevice::WriteOnly);
     std::optional<QXmppFileSharingProvider::DownloadResult> result;
-    auto download = provider.downloadFile(QXmppHttpFileSource(server.url()), std::unique_ptr<QIODevice>(output), [](quint64, quint64) {}, [&](QXmppFileSharingProvider::DownloadResult r) { result = std::move(r); });
+    auto download = provider.downloadFile(QXmppHttpFileSource(server.url(host)), std::unique_ptr<QIODevice>(output), [](quint64, quint64) {}, [&](QXmppFileSharingProvider::DownloadResult r) { result = std::move(r); });
     if (whileDownloading) {
         whileDownloading(*download);
     }
@@ -2172,6 +2181,107 @@ void tst_QXmppHttpFileSharingProvider::downloadRedirectNotFollowed()
     QVERIFY(std::holds_alternative<QXmppError>(result));
     QCOMPARE(std::get<QXmppError>(result).value<QNetworkReply::NetworkError>(), QNetworkReply::ProtocolFailure);
     QVERIFY(data.isEmpty());
+}
+
+void tst_QXmppHttpFileSharingProvider::localAddresses_data()
+{
+    QTest::addColumn<QString>("address");
+    QTest::addColumn<bool>("local");
+
+    for (const auto *address : { "127.0.0.1", "127.1.2.3", "0.0.0.0", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.1.1", "100.64.0.1", "224.0.0.1", "255.255.255.255",
+                                 "::", "::1", "fe80::1", "fd00::1", "fec0::1", "ff02::1", "::ffff:192.168.1.1", "::ffff:7f00:1", "64:ff9b::192.168.1.1" }) {
+        QTest::newRow(address) << QString::fromLatin1(address) << true;
+    }
+    for (const auto *address : { "1.1.1.1", "9.255.255.255", "11.0.0.1", "172.15.0.1", "172.32.0.1", "192.167.1.1", "100.63.0.1", "100.128.0.1", "2606:4700::1111", "::ffff:1.1.1.1", "64:ff9b::1.1.1.1" }) {
+        QTest::newRow(address) << QString::fromLatin1(address) << false;
+    }
+}
+
+void tst_QXmppHttpFileSharingProvider::localAddresses()
+{
+    QFETCH(QString, address);
+    QFETCH(bool, local);
+
+    QCOMPARE(isLocalAddress(QHostAddress(address)), local);
+}
+
+void tst_QXmppHttpFileSharingProvider::downloadRedirectLocalNetwork_data()
+{
+    QTest::addColumn<QString>("host");
+    QTest::addColumn<QString>("redirectHost");
+    QTest::addColumn<int>("policy");
+    QTest::addColumn<bool>("allowed");
+
+    // "localhost" stands for a server on the internet
+    QTest::newRow("local to local") << u"127.0.0.1"_s << u"127.0.0.1"_s << int(QNetworkRequest::NoLessSafeRedirectPolicy) << true;
+    QTest::newRow("internet to internet") << u"localhost"_s << u"localhost"_s << int(QNetworkRequest::NoLessSafeRedirectPolicy) << true;
+    QTest::newRow("local to internet") << u"127.0.0.1"_s << u"localhost"_s << int(QNetworkRequest::NoLessSafeRedirectPolicy) << true;
+    QTest::newRow("internet to local") << u"localhost"_s << u"127.0.0.1"_s << int(QNetworkRequest::NoLessSafeRedirectPolicy) << false;
+    QTest::newRow("internet to unknown") << u"localhost"_s << u"unknown.example"_s << int(QNetworkRequest::NoLessSafeRedirectPolicy) << false;
+    // the policy of the application does not disable the checks
+    QTest::newRow("internet to local, user verified") << u"localhost"_s << u"127.0.0.1"_s << int(QNetworkRequest::UserVerifiedRedirectPolicy) << false;
+    QTest::newRow("same origin") << u"localhost"_s << u"localhost"_s << int(QNetworkRequest::SameOriginRedirectPolicy) << true;
+    QTest::newRow("other origin") << u"127.0.0.1"_s << u"localhost"_s << int(QNetworkRequest::SameOriginRedirectPolicy) << false;
+}
+
+void tst_QXmppHttpFileSharingProvider::downloadRedirectLocalNetwork()
+{
+    QFETCH(QString, host);
+    QFETCH(QString, redirectHost);
+    QFETCH(int, policy);
+    QFETCH(bool, allowed);
+
+    setHostLookup([](const QString &host) {
+        return host == u"localhost" ? QList { QHostAddress(u"1.1.1.1"_s) } : QList<QHostAddress>();
+    });
+    const auto resetLookup = qScopeGuard([] { setHostLookup({}); });
+
+    TestHttpServer server;
+    server.data = testData();
+    server.statuses = { 302 };
+    server.redirectHost = redirectHost;
+    auto [result, data] = download(server, {}, QNetworkRequest::RedirectPolicy(policy), host);
+    QCOMPARE(std::holds_alternative<Success>(result), allowed);
+    QCOMPARE(server.requests.size(), allowed ? 2 : 1);
+    QCOMPARE(data, allowed ? server.data : QByteArray());
+}
+
+// The host is resolved again when continuing the download, a host on the internet is not continued
+// within the local network (DNS rebinding).
+void tst_QXmppHttpFileSharingProvider::downloadRetryLocalNetwork_data()
+{
+    QTest::addColumn<QString>("host");
+    QTest::addColumn<bool>("allowed");
+
+    // "localhost" resolves to the internet first, then to the local network
+    QTest::newRow("internet to local") << u"localhost"_s << false;
+    QTest::newRow("local to local") << u"127.0.0.1"_s << true;
+}
+
+void tst_QXmppHttpFileSharingProvider::downloadRetryLocalNetwork()
+{
+    QFETCH(QString, host);
+    QFETCH(bool, allowed);
+
+    int lookups = 0;
+    setHostLookup([&lookups](const QString &) {
+        return QList { QHostAddress(lookups++ == 0 ? u"1.1.1.1"_s : u"127.0.0.1"_s) };
+    });
+    const auto resetLookup = qScopeGuard([] { setHostLookup({}); });
+
+    TestHttpServer server;
+    server.data = testData();
+    server.dropAfter = { 1000 };
+    auto [result, data] = download(server, {}, QNetworkRequest::NoLessSafeRedirectPolicy, host);
+    QCOMPARE(server.requests.size(), allowed ? 2 : 1);
+    if (allowed) {
+        QVERIFY(std::holds_alternative<Success>(result));
+        QCOMPARE(data, server.data);
+    } else {
+        QVERIFY(std::holds_alternative<QXmppError>(result));
+        QCOMPARE(std::get<QXmppError>(result).value<QNetworkReply::NetworkError>(), QNetworkReply::ContentAccessDenied);
+        QCOMPARE(data, server.data.first(1000));
+    }
 }
 
 // RFC 9110, section 15.5.17: the size of the file is in the Content-Range of the response.
@@ -2568,6 +2678,7 @@ class tst_QXmppFileSharingManager : public QObject
 
 private:
     Q_SLOT void init();
+    Q_SLOT void cleanup();
     Q_SLOT void discoFeatures();
     Q_SLOT void uploadedSerialization();
     Q_SLOT void sendFile();
@@ -2649,6 +2760,7 @@ private:
     Q_SLOT void downloadMaxSizeIfUnknown();
     Q_SLOT void downloadEncryptedSourceUrls();
     Q_SLOT void downloadRequireTls();
+    Q_SLOT void downloadRejectLocalNetwork();
     Q_SLOT void downloadThirdPartySources();
     Q_SLOT void storedFile();
     Q_SLOT void equality();
@@ -2665,6 +2777,7 @@ private:
     Q_SLOT void downloadMarked();
     Q_SLOT void downloadSources();
     Q_SLOT void downloadSourcesLimited();
+    Q_SLOT void downloadWithoutClient();
     Q_SLOT void downloadCancel();
     Q_SLOT void downloadFailure();
     Q_SLOT void thumbnails();
@@ -2689,6 +2802,13 @@ void tst_QXmppFileSharingManager::init()
     manager->registerProvider(httpProvider);
     // set by tests of the HTTP provider
     setHttpRetryDelay(std::chrono::milliseconds(10));
+    // host names are on the internet, local servers are reached via IP addresses
+    setHostLookup([](const QString &) { return QList { QHostAddress(u"1.1.1.1"_s) }; });
+}
+
+void tst_QXmppFileSharingManager::cleanup()
+{
+    setHostLookup({});
 }
 
 void tst_QXmppFileSharingManager::discoFeatures()
@@ -2927,6 +3047,7 @@ void tst_QXmppFileSharingManager::transferErrorTemporary()
         Type::FileError,
         Type::EncryptionError,
         Type::UnencryptedUpload,
+        Type::LocalNetwork,
         Type::Other,
     };
     static_assert(temporary.size() + permanent.size() == std::size_t(Type::Other) + 1);
@@ -4864,7 +4985,7 @@ void tst_QXmppFileSharingManager::downloadMaxSizeAnnounced()
     metadata.setSize({});
     file.setMetadata(metadata);
     file.setHttpSources({ QXmppHttpFileSource(server.url()) });
-    auto download = manager->downloadFile(file, directory.path(), { .maxSize = 10000 });
+    auto download = manager->downloadFile(file, directory.path(), { .maxSize = 10000, .rejectLocalNetwork = false });
     auto task = download.result();
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::FileTooLarge);
@@ -4943,19 +5064,77 @@ void tst_QXmppFileSharingManager::downloadRequireTls()
     file.setHttpSources({ QXmppHttpFileSource(QUrl(u"http://192.168.1.1/a"_s)) });
 
     QTemporaryDir directory;
-    auto task = manager->downloadFile(file, directory.path(), { .requireTls = true }).result();
+    auto task = manager->downloadFile(file, directory.path(), { .requireTls = true, .rejectLocalNetwork = false }).result();
     QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::NoSupportedSource);
     QVERIFY(httpProvider->downloads.empty());
 
     // allowed by default, since the hash is verified
-    auto download = manager->downloadFile(file, directory.path());
+    auto download = manager->downloadFile(file, directory.path(), { .rejectLocalNetwork = false });
     QCOMPARE(httpProvider->downloads.size(), 1);
     download.cancel();
 
     file.setHttpSources({ QXmppHttpFileSource(QUrl(u"http://192.168.1.1/a"_s)), QXmppHttpFileSource(QUrl(u"https://example.org/a"_s)) });
-    download = manager->downloadFile(file, directory.path(), { .requireTls = true });
+    download = manager->downloadFile(file, directory.path(), { .requireTls = true, .rejectLocalNetwork = false });
     QCOMPARE(httpProvider->downloads.size(), 2);
     download.cancel();
+}
+
+void tst_QXmppFileSharingManager::downloadRejectLocalNetwork()
+{
+    QHash<QString, QList<QHostAddress>> addresses {
+        { u"local.example"_s, { QHostAddress(u"1.1.1.1"_s), QHostAddress(u"192.168.1.1"_s) } },
+        { u"public.example"_s, { QHostAddress(u"1.1.1.1"_s) } },
+    };
+    setHostLookup([addresses](const QString &host) { return addresses.value(host); });
+    const auto resetLookup = qScopeGuard([] { setHostLookup({}); });
+
+    QTemporaryDir directory;
+    auto downloadFrom = [&](const QStringList &urls, bool rejectLocalNetwork = true) {
+        auto file = downloadableFile(u"a.txt"_s, 0);
+        QList<QXmppHttpFileSource> sources;
+        for (const auto &url : urls) {
+            sources.append(QXmppHttpFileSource(QUrl(url)));
+        }
+        file.setHttpSources(sources);
+        return manager->downloadFile(file, directory.path(), { .rejectLocalNetwork = rejectLocalNetwork });
+    };
+    auto errorOf = [](Download download) {
+        auto task = download.result();
+        [&] { QTRY_VERIFY(task.isFinished()); }();
+        return expectFutureVariant<TransferError>(task);
+    };
+
+    for (const auto &url : { u"https://192.168.1.1/a"_s, u"https://[::1]/a"_s, u"https://2130706433/a"_s, u"https://local.example/a"_s }) {
+        const auto error = errorOf(downloadFrom({ url }));
+        QCOMPARE(error.type, TransferError::Type::LocalNetwork);
+        QCOMPARE(error.value<QUrl>(), QUrl(url));
+        QVERIFY(!error.isTemporary());
+    }
+    QCOMPARE(errorOf(downloadFrom({ u"https://unknown.example/a"_s })).type, TransferError::Type::ConnectionFailed);
+    QVERIFY(httpProvider->downloads.empty());
+    QVERIFY(allFiles(directory.path()).isEmpty());
+
+    // sources on the internet are used, the application can allow the others afterwards
+    auto download = downloadFrom({ u"https://192.168.1.1/a"_s, u"https://public.example/a"_s });
+    QCOMPARE(httpProvider->downloads.size(), 1);
+    QCOMPARE(httpProvider->downloads.at(0).url, QUrl(u"https://public.example/a"_s));
+    httpProvider->finishDownload(0, QXmppError { u"Not found"_s, QNetworkReply::ContentNotFoundError });
+    QCOMPARE(errorOf(download).type, TransferError::Type::LocalNetwork);
+
+    download = downloadFrom({ u"https://192.168.1.1/a"_s }, false);
+    QCOMPARE(httpProvider->downloads.size(), 2);
+    download.cancel();
+
+    // cancelled while the host is being resolved
+    setHostLookup({});
+    download = downloadFrom({ u"https://localhost/a"_s });
+    QVERIFY(!download.result().isFinished());
+    QVERIFY(download.cancel());
+    QTest::qWait(50);
+    QCOMPARE(httpProvider->downloads.size(), 2);
+
+    // resolved by the system
+    QCOMPARE(errorOf(downloadFrom({ u"https://localhost/a"_s })).type, TransferError::Type::LocalNetwork);
 }
 
 void tst_QXmppFileSharingManager::downloadThirdPartySources()
@@ -5339,7 +5518,7 @@ void tst_QXmppFileSharingManager::fetchSize()
     // XEP-0447, 6. Security Considerations: no sources without TLS for files without a strong hash
     QXmppFileShare fileShare;
     fileShare.setHttpSources({ QXmppHttpFileSource(server.url()) });
-    task = manager->fetchSize(fileShare);
+    task = manager->fetchSize(fileShare, { .rejectLocalNetwork = false });
     QVERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::NoSupportedSource);
     QVERIFY(server.requests.isEmpty());
@@ -5347,11 +5526,45 @@ void tst_QXmppFileSharingManager::fetchSize()
     QXmppFileMetadata metadata;
     metadata.setHashes({ sha256Hash(server.data) });
     fileShare.setMetadata(metadata);
-    task = manager->fetchSize(fileShare);
+    task = manager->fetchSize(fileShare, { .rejectLocalNetwork = false });
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<quint64>(task), 12345);
     QCOMPARE(server.requests.size(), 1);
     QVERIFY(server.requests.constFirst().startsWith("HEAD "));
+
+    // the options for requests that are not triggered by the user
+    task = manager->fetchSize(fileShare, { .requireTls = true, .rejectLocalNetwork = false });
+    QVERIFY(task.isFinished());
+    QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::NoSupportedSource);
+    // rejected by default
+    task = manager->fetchSize(fileShare);
+    QTRY_VERIFY(task.isFinished());
+    const auto localNetworkError = expectFutureVariant<TransferError>(task);
+    QCOMPARE(localNetworkError.type, TransferError::Type::LocalNetwork);
+    QCOMPARE(localNetworkError.value<QUrl>(), server.url());
+    QVERIFY(!localNetworkError.holdsType<QString>());
+    QCOMPARE(server.requests.size(), 1);
+
+    // hosts on the internet are still requested
+    setHostLookup([](const QString &host) {
+        return host == u"localhost" ? QList { QHostAddress(u"1.1.1.1"_s) } : QList<QHostAddress>();
+    });
+    const auto resetLookup = qScopeGuard([] { setHostLookup({}); });
+    QXmppFileShare publicFileShare;
+    publicFileShare.setMetadata(metadata);
+    publicFileShare.setHttpSources({ QXmppHttpFileSource(server.url(u"localhost"_s)) });
+    task = manager->fetchSize(publicFileShare, { .rejectLocalNetwork = true });
+    QTRY_VERIFY(task.isFinished());
+    QCOMPARE(expectFutureVariant<quint64>(task), 12345);
+    QCOMPARE(server.requests.size(), 2);
+
+    QXmppFileShare unknownHost;
+    unknownHost.setMetadata(metadata);
+    unknownHost.setHttpSources({ QXmppHttpFileSource(server.url(u"unknown.example"_s)) });
+    task = manager->fetchSize(unknownHost, { .rejectLocalNetwork = true });
+    QTRY_VERIFY(task.isFinished());
+    QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::ConnectionFailed);
+    QCOMPARE(server.requests.size(), 2);
 
     // without the authentication tag of AES-GCM
     QXmppEncryptedFileSource encryptedSource;
@@ -5360,20 +5573,20 @@ void tst_QXmppFileSharingManager::fetchSize()
     QXmppFileShare encryptedFileShare;
     encryptedFileShare.setMetadata(metadata);
     encryptedFileShare.setEncryptedSources({ encryptedSource });
-    task = manager->fetchSize(encryptedFileShare);
+    task = manager->fetchSize(encryptedFileShare, { .rejectLocalNetwork = false });
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<quint64>(task), 12345 - 16);
 
     encryptedSource.setCipher(Aes256CbcPkcs7);
     encryptedFileShare.setEncryptedSources({ encryptedSource });
-    task = manager->fetchSize(encryptedFileShare);
+    task = manager->fetchSize(encryptedFileShare, { .rejectLocalNetwork = false });
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<quint64>(task), 12345);
 
     QXmppFileShare notFound;
     notFound.setMetadata(metadata);
     notFound.setHttpSources({ QXmppHttpFileSource(QUrl(u"http://127.0.0.1:1/file"_s)) });
-    task = manager->fetchSize(notFound);
+    task = manager->fetchSize(notFound, { .rejectLocalNetwork = false });
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::ConnectionFailed);
 }
@@ -5398,12 +5611,14 @@ void tst_QXmppFileSharingManager::downloadAnonymous()
 
     auto file = withHashes(downloadableFile(u"a.txt"_s), { sha256Hash(server.data) });
     file.setHttpSources({ QXmppHttpFileSource(server.url()) });
-    auto sizeTask = manager->fetchSize(file);
+    auto sizeTask = manager->fetchSize(file, { .rejectLocalNetwork = false });
     QTRY_VERIFY(sizeTask.isFinished());
     QTemporaryDir directory;
-    auto task = manager->downloadFile(file, directory.path()).result();
-    QTRY_VERIFY(task.isFinished());
-    expectFutureVariant<Downloaded>(task);
+    for (int i = 0; i < 2; i++) {
+        auto task = manager->downloadFile(file, directory.path(), { .rejectLocalNetwork = false }).result();
+        QTRY_VERIFY(task.isFinished());
+        expectFutureVariant<Downloaded>(task);
+    }
 
     QCOMPARE(server.requests.size(), 3);
     for (const auto &request : std::as_const(server.requests)) {
@@ -5436,7 +5651,7 @@ void tst_QXmppFileSharingManager::downloadRestarted()
     fileShare.setHttpSources({ QXmppHttpFileSource(server.url()) });
 
     QTemporaryDir directory;
-    auto task = manager->downloadFile(fileShare, directory.path()).result();
+    auto task = manager->downloadFile(fileShare, directory.path(), { .rejectLocalNetwork = false }).result();
     QTRY_VERIFY(task.isFinished());
     const auto downloaded = expectFutureVariant<Downloaded>(task);
     QFile file(downloaded.filePath);
@@ -5452,7 +5667,7 @@ void tst_QXmppFileSharingManager::downloadRestarted()
     failingServer.etag = {};
     failingServer.dropAfter = { 1000, 1000, 1000, 1000 };
     fileShare.setHttpSources({ QXmppHttpFileSource(failingServer.url()) });
-    task = manager->downloadFile(fileShare, directory.path()).result();
+    task = manager->downloadFile(fileShare, directory.path(), { .rejectLocalNetwork = false }).result();
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::ConnectionFailed);
     QCOMPARE(failingServer.requests.size(), 4);
@@ -5482,7 +5697,7 @@ void tst_QXmppFileSharingManager::downloadInsecureSources()
     fileShare.setEncryptedSources({ encrypted });
 
     QTemporaryDir directory;
-    auto task = manager->downloadFile(fileShare, directory.path()).result();
+    auto task = manager->downloadFile(fileShare, directory.path(), { .rejectLocalNetwork = false }).result();
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::NoSupportedSource);
     QVERIFY(server.requests.isEmpty());
@@ -5493,7 +5708,7 @@ void tst_QXmppFileSharingManager::downloadInsecureSources()
     sha1.setHash(QCryptographicHash::hash(server.data, QCryptographicHash::Sha1));
     metadata.setHashes({ sha1 });
     fileShare.setMetadata(metadata);
-    task = manager->downloadFile(fileShare, directory.path()).result();
+    task = manager->downloadFile(fileShare, directory.path(), { .rejectLocalNetwork = false }).result();
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<TransferError>(task).type, TransferError::Type::NoSupportedSource);
     QVERIFY(server.requests.isEmpty());
@@ -5502,7 +5717,7 @@ void tst_QXmppFileSharingManager::downloadInsecureSources()
     metadata.setHashes({ sha256Hash(server.data) });
     fileShare.setMetadata(metadata);
     fileShare.setEncryptedSources({});
-    task = manager->downloadFile(fileShare, directory.path()).result();
+    task = manager->downloadFile(fileShare, directory.path(), { .rejectLocalNetwork = false }).result();
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<Downloaded>(task).integrity, Integrity::HashVerified);
     QCOMPARE(server.requests.size(), 1);
@@ -5616,6 +5831,19 @@ void tst_QXmppFileSharingManager::downloadSources()
     QTRY_VERIFY(task.isFinished());
     QCOMPARE(fileData(expectFutureVariant<Downloaded>(task).filePath), "data"_ba);
     QCOMPARE(allFiles(directory.path()), QStringList { u"a.txt"_s });
+}
+
+void tst_QXmppFileSharingManager::downloadWithoutClient()
+{
+    // the location of the host is checked without the connection to the server
+    QXmppFileSharingManager standalone;
+    auto provider = std::make_shared<HttpProvider>();
+    standalone.registerProvider(provider);
+    auto buffer = std::make_unique<QBuffer>();
+    buffer->open(QIODevice::WriteOnly);
+    auto download = standalone.downloadToDevice(downloadableFile(u"a.txt"_s), std::move(buffer));
+    QTRY_COMPARE(provider->downloads.size(), 1);
+    download.cancel();
 }
 
 void tst_QXmppFileSharingManager::downloadSourcesLimited()

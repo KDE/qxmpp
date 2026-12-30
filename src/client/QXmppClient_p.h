@@ -128,6 +128,7 @@ public:
     void scheduleBackoffReconnect();
     void reconnectForResumption();
     bool isServerLoopback() const;
+    bool isServerInLocalNetwork() const;
     void cancelReconnect();
 
     static QStringList discoveryFeatures();

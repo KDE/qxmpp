@@ -33,6 +33,7 @@ public:
 
 private:
     friend class QXmppFileSharingManagerPrivate;
+    QNetworkAccessManager *networkAccessManager() const;
     void fetchSize(const QUrl &url, std::function<void(std::variant<quint64, QXmppError>)> reportFinished);
 
     std::unique_ptr<QXmppHttpFileSharingProviderPrivate> d;

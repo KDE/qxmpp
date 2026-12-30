@@ -547,6 +547,7 @@ private:
     // TODO: remove once sendIq() has an overload returning the complete response, the caps
     // verification needs the response element
     friend class QXmppDiscoveryManagerPrivate;
+    friend class QXmppFileSharingManagerPrivate;
     friend class QXmppMamManagerPrivate;
     friend class QXmpp::Private::EncryptedIqs;
     friend struct QXmpp::Private::IqRequests;
