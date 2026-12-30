@@ -556,10 +556,11 @@ static Muc::LeaveReason rejoinFailureReason(const QXmppError &error)
     return Muc::LeaveReason::Error;
 }
 
-// When a message was sent, the local time for live messages.
+// When a message of the discussion history was sent, not in the future.
 static QDateTime sentTime(const QXmppMessage &message)
 {
-    return message.stamp().isValid() ? message.stamp().toUTC() : QDateTime::currentDateTimeUtc();
+    const auto now = QDateTime::currentDateTimeUtc();
+    return message.stamp().isValid() ? std::min(message.stamp().toUTC(), now) : now;
 }
 
 #include "QXmppMucManagerV2_p.h"
@@ -1346,7 +1347,8 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
         // XEP-0410: any incoming stanza on a joined room counts as activity.
         data.lastActivity = std::chrono::steady_clock::now();
         if (!message.body().isEmpty()) {
-            data.lastMessageTime = sentTime(message);
+            // a delay would be set by the occupant
+            data.lastMessageTime = QDateTime::currentDateTimeUtc();
         }
         // Reflections of sent messages and moderations are handled by resolveSender().
         const auto subjectChange = !encrypted && isSubjectChange(message);

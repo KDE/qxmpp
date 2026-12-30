@@ -3873,9 +3873,9 @@ void tst_QXmppMuc::rejoinAfterConnectionLoss()
     QVERIFY(firstwitch);
     QCOMPARE(firstwitch->role().value(), Muc::Role::Participant);
 
-    // the history of the rejoin starts at the last message
+    // the history of the rejoin starts at the last message, not at the time claimed by its sender
     test.injectMessage(u"<message from='coven@chat.shakespeare.lit/firstwitch' type='groupchat'>"
-                       "<body>Hi</body><delay xmlns='urn:xmpp:delay' stamp='2026-11-12T10:00:00Z'/>"
+                       "<body>Hi</body><delay xmlns='urn:xmpp:delay' stamp='2099-11-12T10:00:00Z'/>"
                        "</message>"_s);
 
     QStringList joined;
@@ -3906,10 +3906,20 @@ void tst_QXmppMuc::rejoinAfterConnectionLoss()
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
-    test.expectPacketRandomOrder(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'>"
-                                 "<x xmlns='http://jabber.org/protocol/muc'><history since='2026-11-12T09:58:00Z'/></x>"
-                                 "</presence>"_s);
-    auto infoId = test.expectPacketRandomOrder(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
+    QString infoId;
+    QDateTime historyStart;
+    for (int i = 0; i < 2; i++) {
+        const auto packet = xmlToDom(test.takePacket());
+        if (packet.tagName() == u"presence"_s) {
+            QCOMPARE(packet.attribute(u"to"_s), u"coven@chat.shakespeare.lit/thirdwitch"_s);
+            historyStart = QDateTime::fromString(packet.firstChildElement(u"x"_s).firstChildElement(u"history"_s).attribute(u"since"_s), Qt::ISODate);
+        } else {
+            infoId = packet.attribute(u"id"_s);
+        }
+    }
+    QVERIFY(!infoId.isEmpty());
+    const auto historyAge = historyStart.secsTo(QDateTime::currentDateTimeUtc());
+    QVERIFY(historyAge >= 120 && historyAge < 240);
 
     // firstwitch is still there, now as moderator; secondwitch has left; fourthwitch has joined
     test.injectPresence(occupantPresence(u"firstwitch"_s, u"crone1@shakespeare.lit/desktop"_s, u"moderator"_s));
