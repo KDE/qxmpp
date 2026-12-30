@@ -53,6 +53,7 @@ public:
     ~QXmppCallStreamPrivate();
 
     GstFlowReturn sendDatagram(GstElement *appsink, int component);
+    void setupReceiving(int component, GstElement *appsrc);
     void datagramReceived(const QByteArray &datagram, GstElement *appsrc);
 
     void addEncoder(QXmppCallPrivate::GstCodec &codec);

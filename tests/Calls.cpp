@@ -31,6 +31,7 @@
 #include "QXmppCall.h"
 #include "QXmppCallManager.h"
 #include "QXmppCallStream.h"
+#include "QXmppCall_p.h"
 
 #include <atomic>
 #include <gst/gst.h>
@@ -1447,6 +1448,8 @@ private:
     Q_SLOT void senderImpersonation();
     Q_SLOT void testCall();
     Q_SLOT void testCallAcceptedLater();
+    Q_SLOT void testAddVideo_data();
+    Q_SLOT void testAddVideo();
 };
 
 void tst_QXmppCallManager::initTestCase()
@@ -1750,6 +1753,60 @@ void tst_QXmppCallManager::testCallAcceptedLater()
 
     QTRY_VERIFY_WITH_TIMEOUT(s.senderReady && s.receiverReady, 10000);
     qDebug() << "Media ready after" << timer.elapsed() << "ms";
+    QCOMPARE_LT(timer.elapsed(), 1000);
+
+    s.senderCall->hangUp();
+    QTRY_COMPARE(s.senderCall->state(), QXmppCall::FinishedState);
+    QTRY_COMPARE(s.receiverCall->state(), QXmppCall::FinishedState);
+}
+
+void tst_QXmppCallManager::testAddVideo_data()
+{
+    QTest::addColumn<bool>("addedByCaller");
+
+    QTest::newRow("caller") << true;
+    QTest::newRow("callee") << false;
+}
+
+void tst_QXmppCallManager::testAddVideo()
+{
+    QFETCH(bool, addedByCaller);
+
+    if (!qEnvironmentVariableIsEmpty("QXMPP_TESTS_SKIP_CALL_MANAGER")) {
+        QSKIP("Skipping because 'QXMPP_TESTS_SKIP_CALL_MANAGER' was set.");
+    }
+    if (!hasDtlsSrtpElements()) {
+        QSKIP("GStreamer DTLS-SRTP elements not available (install gstreamer-bad plugins)");
+    }
+
+    CallTestSetup s(12005);
+    QVERIFY(s.isReady());
+
+    s.senderCall = s.senderManager->call(s.receiver.configuration().jid());
+    QVERIFY(s.senderCall);
+    QTRY_VERIFY(s.receiverCall);
+    if (s.receiverCall->d->videoCodecs.isEmpty()) {
+        QSKIP("No GStreamer elements for video codecs available");
+    }
+    s.receiverCall->accept();
+    QTRY_COMPARE(s.senderCall->state(), QXmppCall::ActiveState);
+
+    auto *adding = addedByCaller ? s.senderCall.get() : s.receiverCall.get();
+    auto *accepting = addedByCaller ? s.receiverCall.get() : s.senderCall.get();
+
+    // the callee doesn't know whether the caller supports video
+    adding->d->videoSupported = true;
+
+    QElapsedTimer timer;
+    timer.start();
+    adding->addVideo();
+    QVERIFY(adding->videoStream());
+    adding->videoStream()->setSendPadCallback([&](GstPad *) { s.senderReady = true; });
+    QTRY_VERIFY(accepting->videoStream());
+    accepting->videoStream()->setSendPadCallback([&](GstPad *) { s.receiverReady = true; });
+
+    QTRY_VERIFY_WITH_TIMEOUT(s.senderReady && s.receiverReady, 10000);
+    qDebug() << "Video ready after" << timer.elapsed() << "ms";
     QCOMPARE_LT(timer.elapsed(), 1000);
 
     s.senderCall->hangUp();

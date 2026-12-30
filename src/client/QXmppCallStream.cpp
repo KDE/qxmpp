@@ -14,6 +14,8 @@
 
 #include <cstring>
 #include <gst/gst.h>
+#include <memory>
+#include <utility>
 
 #include <QRandomGenerator>
 #include <QSslCertificate>
@@ -159,10 +161,8 @@ QXmppCallStreamPrivate::QXmppCallStreamPrivate(QXmppCallStream *parent, GstEleme
 
     g_object_set(receiveRtp, "is-live", true, nullptr);
     g_object_set(receiveRtcp, "is-live", true, nullptr);
-    connect(connection->component(RTP_COMPONENT), &QXmppIceComponent::datagramReceived,
-            q, [&](const QByteArray &datagram) { datagramReceived(datagram, receiveRtp); });
-    connect(connection->component(RTCP_COMPONENT), &QXmppIceComponent::datagramReceived,
-            q, [&](const QByteArray &datagram) { datagramReceived(datagram, receiveRtcp); });
+    setupReceiving(RTP_COMPONENT, receiveRtp);
+    setupReceiving(RTCP_COMPONENT, receiveRtcp);
 
     if (!gst_bin_add(GST_BIN(iceReceiveBin), receiveRtp) ||
         !gst_bin_add(GST_BIN(iceReceiveBin), receiveRtcp) ||
@@ -272,6 +272,45 @@ GstFlowReturn QXmppCallStreamPrivate::sendDatagram(GstElement *appsink, int comp
         return GST_FLOW_ERROR;
     }
     return GST_FLOW_OK;
+}
+
+// RFC 7983, section 7
+static bool isDtlsPacket(const QByteArray &datagram)
+{
+    return !datagram.isEmpty() && uchar(datagram[0]) >= 20 && uchar(datagram[0]) <= 63;
+}
+
+void QXmppCallStreamPrivate::setupReceiving(int component, GstElement *appsrc)
+{
+    auto *iceComponent = connection->component(component);
+
+    if (!useDtls) {
+        connect(iceComponent, &QXmppIceComponent::datagramReceived, this, [this, appsrc](const QByteArray &datagram) {
+            datagramReceived(datagram, appsrc);
+        });
+        return;
+    }
+
+    // The peer may be connected before us: keep its DTLS packets until we can respond.
+    constexpr qsizetype MAX_PENDING_DATAGRAMS = 16;
+    auto pending = std::make_shared<QList<QByteArray>>();
+
+    connect(iceComponent, &QXmppIceComponent::datagramReceived, this, [this, iceComponent, appsrc, pending](const QByteArray &datagram) {
+        if (iceComponent->isConnected()) {
+            datagramReceived(datagram, appsrc);
+        } else if (isDtlsPacket(datagram)) {
+            if (pending->size() >= MAX_PENDING_DATAGRAMS) {
+                pending->removeFirst();
+            }
+            pending->append(datagram);
+        }
+    });
+    connect(iceComponent, &QXmppIceComponent::connected, this, [this, appsrc, pending] {
+        const auto datagrams = std::exchange(*pending, {});
+        for (const auto &datagram : datagrams) {
+            datagramReceived(datagram, appsrc);
+        }
+    });
 }
 
 void QXmppCallStreamPrivate::datagramReceived(const QByteArray &datagram, GstElement *appsrc)
