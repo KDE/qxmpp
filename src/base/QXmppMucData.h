@@ -256,6 +256,67 @@ private:
 };
 
 /*!
+    \enum QXmpp::Muc::RoomRequirement
+    \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
+
+    \brief Property a \xep{0045}{Multi-User Chat} room must have to be joined.
+
+    \since QXmpp 1.18
+
+    \value OccupantIds The room identifies its occupants (\xep{0421}{Occupant identifiers for
+    semi-anonymous MUCs}). Otherwise, the author of a message can only be identified by the
+    nickname, which others can use later.
+    \value SemiAnonymous The room is at least semi-anonymous: the real JIDs of the occupants are not
+    visible to everyone, but moderators may see them. Rooms that do not state it are rejected.
+    \value NonAnonymous The real JIDs of the occupants are visible to everyone in the room, e.g. for
+    end-to-end encryption.
+
+    \sa QXmpp::Muc::JoinOptions::requirements
+*/
+enum class RoomRequirement {
+    OccupantIds,
+    SemiAnonymous,
+    NonAnonymous,
+};
+
+/*!
+    \struct QXmpp::Muc::JoinOptions
+    \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
+
+    \brief Options for joining a \xep{0045}{Multi-User Chat} room.
+
+    \sa QXmppMucManagerV2::joinRoom()
+    \since QXmpp 1.18
+*/
+struct JoinOptions {
+    /*! Limits of the requested discussion history, the default of the service if not set. */
+    std::optional<HistoryOptions> history = {};
+    /*! Password for password-protected rooms. */
+    QString password = {};
+    /*! Requirements the room must all meet. They are checked before entering the room. */
+    QList<RoomRequirement> requirements = {};
+};
+
+/*!
+    \struct QXmpp::Muc::UnmetRequirementsError
+    \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
+
+    \brief Error of joining a room that does not meet all requirements.
+
+    It is contained in the QXmppError of QXmppMucManagerV2::joinRoom().
+
+    \sa QXmpp::Muc::JoinOptions::requirements
+    \since QXmpp 1.18
+*/
+struct UnmetRequirementsError {
+    /*! Requirements the room does not meet. */
+    QList<RoomRequirement> requirements;
+};
+
+/*!
     \struct QXmpp::Muc::Member
     \inmodule QXmpp
     \inheaderfile QXmppMucData.h

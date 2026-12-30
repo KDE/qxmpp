@@ -93,16 +93,8 @@ public:
     */
     std::optional<QXmppMucRoomV2> findRoom(const QString &jid);
 
-    QXmppTask<QXmpp::Result<QXmppMucRoomV2>> joinRoom(const QString &jid, const QString &nickname);
-    /*!
-        \overload
-
-        Joins the room with optional \a history request parameters and an optional \a password
-        for password-protected rooms (\xep{0045}{Multi-User Chat} §7.2.5).
-    */
     QXmppTask<QXmpp::Result<QXmppMucRoomV2>> joinRoom(const QString &jid, const QString &nickname,
-                                                      std::optional<QXmpp::Muc::HistoryOptions> history,
-                                                      const QString &password = {});
+                                                      const QXmpp::Muc::JoinOptions &options = {});
     QXmppTask<QXmpp::Result<bool>> isMucRoom(const QString &jid);
     QXmppTask<QXmpp::Result<QXmppMucRoomV2>> createRoom(QString serviceJid,
                                                         QString nickname,

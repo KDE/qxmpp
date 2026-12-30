@@ -30,6 +30,8 @@ constexpr auto MucJoinTimeout = std::chrono::seconds(30);
 // the discussion history is complete after this time without messages, if the room sends no
 // subject (XEP-0045 §7.2.15)
 constexpr auto MucHistoryIdleTimeout = std::chrono::seconds(10);
+// for temporary errors of the disco#info request if there are requirements
+constexpr auto MucRoomInfoRetryInterval = std::chrono::seconds(5);
 // how much earlier the history of a rejoin starts, the time of live messages is the local time
 constexpr auto MucRejoinClockTolerance = std::chrono::minutes(2);
 constexpr auto MucSelfPingDefaultThreshold = std::chrono::minutes(5);
@@ -46,6 +48,8 @@ struct QXmppMucManagerV2Private {
     std::unordered_map<QString, std::weak_ptr<QXmpp::Private::MucRoomData>> inactiveRooms;
     std::chrono::milliseconds timeout { QXmpp::Private::MucJoinTimeout };
     std::chrono::milliseconds historyIdleTimeout { QXmpp::Private::MucHistoryIdleTimeout };
+
+    std::chrono::milliseconds roomInfoRetryInterval { QXmpp::Private::MucRoomInfoRetryInterval };
 
     // MUC service discovery
     QXmppDiscoServicesWatch servicesWatch;
@@ -89,6 +93,10 @@ struct QXmppMucManagerV2Private {
     void handleSelfUnavailable(const QString &roomJid, QXmpp::Private::MucRoomData &data, const QXmppPresence &presence);
     void sendLeavePresence(const QString &roomJid, const QString &nickname);
     void throwRoomError(const QString &roomJid, QXmppError &&error, std::optional<QXmpp::Muc::LeaveReason> rejoinReason = {});
+    void sendJoinPresence(QXmpp::Private::MucRoomData &data);
+    void startJoinTimer(QXmpp::Private::MucRoomData &data);
+    QXmpp::Result<QXmppMucRoomV2> checkRequirements(const std::shared_ptr<QXmpp::Private::MucRoomData> &data, const QList<QXmpp::Muc::RoomRequirement> &requirements);
+    QXmppTask<QXmpp::Result<QXmppMucRoomV2>> checkRequirements(QXmppTask<QXmpp::Result<QXmppMucRoomV2>> join, std::shared_ptr<QXmpp::Private::MucRoomData> data, QList<QXmpp::Muc::RoomRequirement> requirements);
     void handleJoinTimeout(const QString &roomJid);
     void handleHistoryIdleTimeout(const QString &roomJid);
     void finishRoomHistory(const QString &roomJid, QXmpp::Private::MucRoomData &data);

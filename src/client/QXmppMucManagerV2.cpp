@@ -38,6 +38,17 @@
 using namespace QXmpp;
 using namespace QXmpp::Private;
 
+// service discovery features of the room
+template<>
+struct Enums::Data<Muc::RoomRequirement> {
+    using enum Muc::RoomRequirement;
+    static constexpr auto Values = makeValues<Muc::RoomRequirement>({
+        { OccupantIds, ns_muc_occupant_id },
+        { SemiAnonymous, muc_feat_semianonymous },
+        { NonAnonymous, muc_feat_nonanonymous },
+    });
+};
+
 static Muc::LeaveReason leaveReasonFromPresence(const QXmppPresence &presence)
 {
     if (presence.mucDestroy()) {
@@ -129,6 +140,8 @@ static Muc::Subject subjectFromMessage(const QXmppMessage &message, const Jid &s
 
 enum class MucRoomState {
     NotJoined,
+    // Waiting for the room's disco#info to check the requirements, not in the room yet.
+    CheckingRequirements,
     JoiningOccupantPresences,
     JoiningRoomHistory,
     // Subject received, waiting for the room's disco#info to know whether occupant IDs are valid.
@@ -150,6 +163,7 @@ struct MucJoinOptions {
     QString nickname;
     std::optional<Muc::HistoryOptions> history;
     QString password;
+    QList<Muc::RoomRequirement> requirements;
 };
 
 // A room is rejoined after the connection was lost or the room was ghosted (XEP-0410). It stays
@@ -278,9 +292,13 @@ struct MucRoomData {
     std::vector<QXmppPromise<Result<>>> affiliationWaiters;
     // Identifies the current session. The results of requests sent in former ones are ignored.
     uint64_t sessionId = 0;
+    // The disco#info features of the room in the current session, empty if they are unknown.
+    QStringList features;
     // Whether the disco#info result for the current session has been received.
     bool roomInfoFetched = false;
     MucJoinOptions joinOptions;
+    // the history to request once the requirements have been checked
+    std::optional<Muc::HistoryOptions> requestedHistory;
     // when the last message of the room was sent, the history of a rejoin starts there
     std::optional<QDateTime> lastMessageTime;
     // set while the room is rejoined
@@ -420,6 +438,7 @@ struct MucRoomData {
         selfParticipant = nullptr;
         historyMessages.clear();
         roomInfoFetched = false;
+        features.clear();
         joinPromise.reset();
         createPromise.reset();
         leavePromise.reset();
@@ -613,6 +632,37 @@ static QDateTime sentTime(const QXmppMessage &message)
 {
     const auto now = QDateTime::currentDateTimeUtc();
     return message.stamp().isValid() ? std::min(message.stamp().toUTC(), now) : now;
+}
+
+static bool sentJoinPresence(const MucRoomData &data)
+{
+    return data.state != MucRoomState::NotJoined && data.state != MucRoomState::CheckingRequirements;
+}
+
+// Whether a request can be sent again later.
+static bool isTemporaryError(const QXmppError &error)
+{
+    const auto stanzaError = error.value<QXmppStanza::Error>();
+    return stanzaError && (stanzaError->type() == QXmppStanza::Error::Wait || stanzaError->condition() == QXmppStanza::Error::RemoteServerTimeout);
+}
+
+static std::optional<QXmppError> unmetRequirementsError(const MucRoomData &data, const QList<Muc::RoomRequirement> &requirements)
+{
+    QList<Muc::RoomRequirement> unmet;
+    QStringList missingFeatures;
+    for (auto requirement : requirements) {
+        if (const auto feature = Enums::toString(requirement); !data.features.contains(feature)) {
+            unmet.append(requirement);
+            missingFeatures.append(feature);
+        }
+    }
+    if (unmet.isEmpty()) {
+        return {};
+    }
+    return QXmppError {
+        u"The room does not support required features: "_s + missingFeatures.join(u", "_s),
+        Muc::UnmetRequirementsError { std::move(unmet) }
+    };
 }
 
 // The nickname as it is used in the JIDs of the room (RFC 7622 §3.4).
@@ -1146,16 +1196,28 @@ QXmppTask<Result<QString>> QXmppMucManagerV2::requestUniqueRoomId(QString servic
     and password of the original join are used.
 
     \a jid is the bare JID of the room (e.g. \c room\@conference.example.org).
-    \a nickname is the desired nickname — must not be empty.
-*/
-QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &jid, const QString &nickname)
-{
-    return joinRoom(jid, nickname, std::nullopt);
-}
+    \a nickname is the desired nickname, it must not be empty.
 
+    \a options can contain limits for the history, the password and requirements the room must meet:
+
+    \code
+    QXmpp::Muc::JoinOptions options;
+    options.requirements = { QXmpp::Muc::RoomRequirement::OccupantIds };
+    muc->joinRoom(jid, nickname, options);
+    \endcode
+
+    The requirements are checked before entering the room, so joining takes one more round trip. If
+    the room does not meet them, the task fails with a QXmppError containing a
+    QXmpp::Muc::UnmetRequirementsError and other occupants do not notice it. If the features of the
+    room can not be retrieved, the task fails with the error of the request, temporary errors are
+    retried until the join times out.
+
+    The requirements also apply when the room is rejoined, but not to changes of the room
+    configuration while being in the room. If the room is already joined, the task fails without
+    leaving the room.
+*/
 QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &requestedJid, const QString &requestedNickname,
-                                                              std::optional<QXmpp::Muc::HistoryOptions> history,
-                                                              const QString &password)
+                                                              const Muc::JoinOptions &options)
 {
     auto parsedJid = parseRoomJid(requestedJid);
     if (auto *error = std::get_if<QXmppError>(&parsedJid)) {
@@ -1169,7 +1231,7 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &req
     const auto jid = std::get<Jid>(parsedJid).toString();
     if (auto itr = d->activeRooms.find(jid); itr != d->activeRooms.end()) {
         if (itr->second->state == MucRoomState::Joined) {
-            return makeReadyTask<Result<QXmppMucRoomV2>>(QXmppMucRoomV2(itr->second));
+            return makeReadyTask(d->checkRequirements(itr->second, options.requirements));
         }
         if (auto &data = *itr->second; data.rejoin) {
             if (nickname != data.joinOptions.nickname && nickname != data.nickname.value()) {
@@ -1178,7 +1240,7 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &req
             QXmppPromise<Result<QXmppMucRoomV2>> promise;
             auto task = promise.task();
             data.rejoin->waiters.push_back(std::move(promise));
-            return task;
+            return d->checkRequirements(std::move(task), itr->second, options.requirements);
         }
         return makeReadyTask<Result<QXmppMucRoomV2>>(QXmppError { u"Room join already in progress."_s });
     }
@@ -1186,13 +1248,13 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &req
     // Create or revive the room (cached server state carries over a leave/rejoin cycle).
     auto roomData = d->createOrReviveRoom(jid);
     roomData->nickname = nickname;
-    roomData->joinOptions = { nickname, history, password };
+    roomData->joinOptions = { nickname, options.history, options.password, options.requirements };
     roomData->lastMessageTime.reset();
 
     QXmppPromise<Result<QXmppMucRoomV2>> promise;
     auto task = promise.task();
     roomData->joinPromise = std::move(promise);
-    d->startJoin(*roomData, history);
+    d->startJoin(*roomData, options.history);
 
     return task;
 }
@@ -1264,7 +1326,7 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoomAtJid(const QStri
     roomData->state = MucRoomState::JoiningOccupantPresences;
     roomData->joining = true;
     roomData->nickname = nickname;
-    roomData->joinOptions = { nickname, {}, {} };
+    roomData->joinOptions = { nickname, {}, {}, {} };
 
     QXmppPromise<Result<QXmppMucRoomV2>> promise;
     auto task = promise.task();
@@ -1645,7 +1707,8 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
 
     switch (data.state) {
     case NotJoined:
-        // did not request to join; ignore
+    case CheckingRequirements:
+        // did not request to join (yet); ignore
         break;
     case JoiningOccupantPresences:
         if (presence.type() == QXmppPresence::Available) {
@@ -2222,25 +2285,68 @@ void QXmppMucManagerV2Private::startRejoin(MucRoomData &data)
     startJoin(data, history);
 }
 
-// Sends the presence joining the room.
+// Checks requirements that were not set when the room was joined.
+Result<QXmppMucRoomV2> QXmppMucManagerV2Private::checkRequirements(const std::shared_ptr<MucRoomData> &data, const QList<Muc::RoomRequirement> &requirements)
+{
+    if (auto error = unmetRequirementsError(*data, requirements)) {
+        return std::move(*error);
+    }
+    // also for rejoins
+    for (auto requirement : requirements) {
+        if (auto &all = data->joinOptions.requirements; !all.contains(requirement)) {
+            all.append(requirement);
+        }
+    }
+    return QXmppMucRoomV2(data);
+}
+
+QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2Private::checkRequirements(QXmppTask<Result<QXmppMucRoomV2>> join, std::shared_ptr<MucRoomData> data, QList<Muc::RoomRequirement> requirements)
+{
+    auto result = co_await std::move(join).withContext(q);
+    if (hasError(result)) {
+        co_return result;
+    }
+    co_return checkRequirements(data, requirements);
+}
+
 void QXmppMucManagerV2Private::startJoin(MucRoomData &data, const std::optional<Muc::HistoryOptions> &history)
 {
-    data.state = MucRoomState::JoiningOccupantPresences;
     data.joining = true;
+    data.requestedHistory = history;
+
+    // Rooms not meeting the requirements must not be entered, e.g. non-anonymous rooms would
+    // disclose the real JID.
+    if (!data.joinOptions.requirements.isEmpty()) {
+        data.state = MucRoomState::CheckingRequirements;
+        startJoinTimer(data);
+        fetchRoomInfo(data.roomJid);
+        return;
+    }
 
     // Fetch room features in parallel; updates roominfo properties when it arrives.
+    data.state = MucRoomState::JoiningOccupantPresences;
     fetchRoomInfo(data.roomJid);
+    sendJoinPresence(data);
+}
+
+// Sends the presence joining the room.
+void QXmppMucManagerV2Private::sendJoinPresence(MucRoomData &data)
+{
+    data.state = MucRoomState::JoiningOccupantPresences;
 
     QXmppPresence p;
     p.setId(generateSequentialStanzaId());
     p.setTo(data.roomJid + u'/' + data.nickname.value());
     p.setMucSupported(true);
     data.joinPresence = SentPresence::of(p);
-    p.setMucHistory(history);
+    p.setMucHistory(data.requestedHistory);
     p.setMucPassword(data.joinOptions.password);
     q->client()->send(std::move(p));
+    startJoinTimer(data);
+}
 
-    // start timeout timer
+void QXmppMucManagerV2Private::startJoinTimer(MucRoomData &data)
+{
     auto *timer = new QTimer();
     timer->setSingleShot(true);
     QObject::connect(timer, &QTimer::timeout, q, [this, roomJid = data.roomJid]() {
@@ -2358,7 +2464,35 @@ void QXmppMucManagerV2Private::fetchRoomInfo(const QString &roomJid)
         if (itr == activeRooms.end() || itr->second->sessionId != sessionId) {
             return;
         }
-        auto &data = *itr->second;
+        // observers of the properties may leave the room
+        const auto room = itr->second;
+        auto &data = *room;
+        // The features are unknown if they can not be retrieved while joining. Those of a former
+        // session must not be trusted.
+        if (hasError(result) && !data.roomInfoFetched) {
+            data.supportsOccupantIds = false;
+            data.isNonAnonymous = false;
+        }
+        if (!hasError(result)) {
+            data.features = getValue(result).features();
+        }
+        if (data.state == MucRoomState::CheckingRequirements) {
+            if (hasError(result) && isTemporaryError(getError(result))) {
+                // the join timeout limits the retries
+                QTimer::singleShot(roomInfoRetryInterval, q, [this, roomJid, sessionId]() {
+                    if (auto itr = activeRooms.find(roomJid); itr != activeRooms.end() && itr->second->sessionId == sessionId && itr->second->state == MucRoomState::CheckingRequirements) {
+                        fetchRoomInfo(roomJid);
+                    }
+                });
+                return;
+            }
+            auto error = hasError(result) ? std::optional(getError(std::move(result))) : unmetRequirementsError(data, data.joinOptions.requirements);
+            if (error) {
+                // the conditions of disco#info errors do not tell why we may not be in the room
+                throwRoomError(roomJid, std::move(*error), Muc::LeaveReason::Error);
+                return;
+            }
+        }
         if (!hasError(result)) {
             auto &info = getValue(result);
             const auto oldHashes = data.avatarHashes.value();
@@ -2395,6 +2529,8 @@ void QXmppMucManagerV2Private::fetchRoomInfo(const QString &roomJid)
         data.roomInfoWaiters.clear();
         if (data.state == MucRoomState::JoiningRoomInfo) {
             finishJoin(roomJid, data);
+        } else if (data.state == MucRoomState::CheckingRequirements && data.sessionId == sessionId) {
+            sendJoinPresence(data);
         }
         // the messages received meanwhile, in order: the discussion history, the subject that
         // completes the join and live messages
@@ -2636,7 +2772,7 @@ void QXmppMucManagerV2Private::handleJoinTimeout(const QString &roomJid)
     }
 
     // the service may have added us
-    if (auto itr = activeRooms.find(roomJid); itr != activeRooms.end()) {
+    if (auto itr = activeRooms.find(roomJid); itr != activeRooms.end() && itr->second->state != MucRoomState::CheckingRequirements) {
         sendLeavePresence(roomJid, itr->second->nickname.value());
     }
 
@@ -2924,6 +3060,7 @@ MucRoomData *QXmppMucManagerV2Private::sendingRoom(const QXmppMessage &message)
     case Joined:
         return itr->second.get();
     case NotJoined:
+    case CheckingRequirements:
     case Creating:
         return nullptr;
     }
@@ -2943,7 +3080,7 @@ HookResult QXmppMucManagerV2Private::prepareMessage(Messages::OutgoingMessage &o
         }
     } else if (auto *data = privateMessageRoom(message)) {
         // The room would reject it with <item-not-found/> (XEP-0045 §7.5).
-        if (data->state == MucRoomState::NotJoined || data->state == MucRoomState::Creating) {
+        if (!sentJoinPresence(*data) || data->state == MucRoomState::Creating) {
             outgoing.setError(QXmppError { u"The room has not been joined yet."_s, SendError::Cancelled });
         } else if (!data->participants.contains(jidResource(message.to()))) {
             outgoing.setError(QXmppError { u"There is no occupant with the nickname in the room."_s, SendError::Cancelled });
@@ -4090,8 +4227,8 @@ QXmppTask<Result<>> QXmppMucRoomV2::leave()
     if (data.leavePromise) {
         return makeReadyTask<Result<>>(QXmppError { u"Already leaving the room."_s });
     }
-    if (data.state == MucRoomState::NotJoined) {
-        // not in the room while waiting for the connection to rejoin it
+    if (!sentJoinPresence(data)) {
+        // not in the room while waiting for its features or for the connection to rejoin it
         m_data->manager->d->deactivateRoom(m_data->roomJid);
         return makeReadyTask<Result<>>(Success());
     }
