@@ -19,14 +19,18 @@ struct Bookmarks2ConferenceItem;
 struct QXmppPepBookmarkManagerPrivate {
     QXmppPepBookmarkManager *q = nullptr;
     std::optional<QList<QXmppMucBookmark>> bookmarks;
+    uint64_t fetchId = 0;
+    bool fetching = false;
 
     QXmppPubSubManager *pubsub();
 
+    QXmppTask<void> fetchBookmarks();
+    void fetchMissingBookmarks();
     void setBookmarks(QList<QXmpp::Private::Bookmarks2ConferenceItem> &&items);
     void resetBookmarks();
     void storeBookmarks(QList<QXmppMucBookmark> &&newBookmarks);
     void eraseBookmarks(const QList<QString> &jids);
-    QXmppTask<QXmpp::Result<>> setBookmark(QXmppMucBookmark &&bookmark);
+    QXmppTask<QXmpp::Result<>> setBookmark(QXmppMucBookmark bookmark);
     QXmppTask<QXmpp::Result<>> removeBookmark(const QString &jid);
 };
 

@@ -7,6 +7,7 @@
 #include "QXmppAsync_p.h"
 #include "QXmppClient.h"
 #include "QXmppDiscoveryManager.h"
+#include "QXmppElement.h"
 #include "QXmppPepBookmarkManager_p.h"
 #include "QXmppPubSubEvent.h"
 #include "QXmppPubSubManager.h"
@@ -31,10 +32,23 @@ struct Bookmarks2Conference {
     QString name;
     QString nick;
     QString password;
-    // extensions (none supported)
-    // TODO: impl generic extensions for passthrough for editing
+    // Unknown extensions must be preserved when editing a bookmark (XEP-0402 §3.4).
+    QXmppElement extensions;
 
-    bool operator==(const Bookmarks2Conference &) const = default;
+    bool operator==(const Bookmarks2Conference &other) const
+    {
+        return autojoin == other.autojoin && name == other.name && nick == other.nick && password == other.password &&
+            extensionsXml() == other.extensionsXml();
+    }
+
+private:
+    QByteArray extensionsXml() const
+    {
+        QByteArray xml;
+        QXmlStreamWriter writer(&xml);
+        extensions.toXml(&writer);
+        return xml;
+    }
 };
 
 struct Bookmarks2ConferenceItem : public QXmppPubSubBaseItem {
@@ -46,6 +60,9 @@ struct Bookmarks2ConferenceItem : public QXmppPubSubBaseItem {
         payload.name = el.attribute(u"name"_s);
         payload.nick = firstChildElement(el, u"nick", ns_bookmarks2).text();
         payload.password = firstChildElement(el, u"password", ns_bookmarks2).text();
+        if (const auto extensions = firstChildElement(el, u"extensions", ns_bookmarks2); !extensions.isNull()) {
+            payload.extensions = QXmppElement(extensions);
+        }
     }
     void serializePayload(QXmlStreamWriter *writer) const override
     {
@@ -55,6 +72,7 @@ struct Bookmarks2ConferenceItem : public QXmppPubSubBaseItem {
             OptionalAttribute { u"name", payload.name },
             OptionalTextElement { u"nick", payload.nick },
             OptionalTextElement { u"password", payload.password },
+            payload.extensions,
         });
     }
 };
@@ -117,6 +135,23 @@ void QXmppMucBookmark::setAutojoin(bool autojoin) { d->payload.autojoin = autojo
 //
 
 using EmptyResult = std::variant<Success, QXmppError>;
+
+static bool hasErrorCondition(const QXmppError &error, QXmppStanza::Error::Condition condition)
+{
+    const auto stanzaError = error.value<QXmppStanza::Error>();
+    return stanzaError && stanzaError->condition() == condition;
+}
+
+template<typename Config>
+static Config nodeConfig()
+{
+    Config config;
+    config.setPersistItems(true);
+    config.setMaxItems(QXmppPubSubNodeConfig::Max());
+    config.setSendLastItem(QXmppPubSubNodeConfig::SendLastItemType::Never);
+    config.setAccessModel(QXmppPubSubNodeConfig::AccessModel::Allowlist);
+    return config;
+}
 
 /*!
     \struct QXmppPepBookmarkManager::BookmarkChange
@@ -187,7 +222,8 @@ QXmppPepBookmarkManager::~QXmppPepBookmarkManager() = default;
 
     Returns \c std::nullopt if the bookmarks are unknown, i.e. they have not been fetched yet or
     the last fetch failed. This is different from an empty list, which means that there are no
-    bookmarks on the server.
+    bookmarks on the server. After a failed fetch, the bookmarks are fetched again as soon as one
+    of them is changed.
 
     A failed fetch also discards previously fetched bookmarks, so this can switch back to
     \c std::nullopt on a later connection. Connect to bookmarksReset() to be notified whenever
@@ -201,6 +237,11 @@ const std::optional<QList<QXmppMucBookmark>> &QXmppPepBookmarkManager::bookmarks
     If a bookmark for the same JID already exists it is replaced. The change is
     propagated to all connected clients via PubSub event notification and triggers
     bookmarksAdded() or bookmarksChanged() on this manager.
+
+    Extensions of the existing bookmark that are set by other clients are kept, the bookmark is
+    requested for that if the bookmarks are unknown. If the bookmarks
+    node is configured differently than needed, e.g. so that others can access it, it is
+    reconfigured.
 
     The JID of \a bookmark must not be empty.
 */
@@ -224,9 +265,7 @@ HookResult QXmppPepBookmarkManager::handlePubSubEvent(const QDomElement &element
 {
     using enum HookResult;
 
-    if (d->bookmarks && pubSubService == client()->configuration().jidBare() && nodeName == ns_bookmarks2) {
-        auto &bookmarks = *d->bookmarks;
-
+    if (pubSubService == client()->configuration().jidBare() && nodeName == ns_bookmarks2) {
         QXmppPubSubEvent<Bookmarks2ConferenceItem> event;
         event.parse(element);
 
@@ -234,8 +273,7 @@ HookResult QXmppPepBookmarkManager::handlePubSubEvent(const QDomElement &element
         switch (event.eventType()) {
         case Purge:
         case Delete:
-            bookmarks = QList<QXmppMucBookmark>();
-            Q_EMIT bookmarksReset();
+            d->setBookmarks({});
             break;
         case Items:
             d->storeBookmarks(transform<QList<QXmppMucBookmark>>(event.items(), [](const auto &item) {
@@ -256,43 +294,78 @@ HookResult QXmppPepBookmarkManager::handlePubSubEvent(const QDomElement &element
 
 void QXmppPepBookmarkManager::onSessionStarted()
 {
-    d->pubsub()->requestItems<Bookmarks2ConferenceItem>({}, ns_bookmarks2.toString()).then(this, [this](auto &&result) {
-        if (hasError(result)) {
-            warning(u"Could not fetch bookmarks: " + getError(result).description);
-            d->resetBookmarks();
-            return;
-        }
-
-        auto items = getValue(std::move(result));
-        d->setBookmarks(std::move(items.items));
-    });
+    d->fetchBookmarks();
 }
 
 //
 // Manager private
 //
 
-auto QXmppPepBookmarkManagerPrivate::setBookmark(QXmppMucBookmark &&bookmark) -> QXmppTask<EmptyResult>
+QXmppTask<void> QXmppPepBookmarkManagerPrivate::fetchBookmarks()
 {
-    auto opts = QXmppPubSubPublishOptions();
-    opts.setPersistItems(true);
-    opts.setMaxItems(QXmppPubSubNodeConfig::Max());
-    opts.setSendLastItem(QXmppPubSubNodeConfig::SendLastItemType::Never);
-    opts.setAccessModel(QXmppPubSubNodeConfig::AccessModel::Allowlist);
+    // requests of former sessions are ignored
+    const auto id = ++fetchId;
+    fetching = true;
+    auto result = co_await pubsub()->requestItems<Bookmarks2ConferenceItem>({}, ns_bookmarks2.toString()).withContext(q);
+    if (id != fetchId) {
+        co_return;
+    }
+    fetching = false;
+
+    if (hasError(result)) {
+        const auto &error = getError(result);
+        // The node does not exist before the first bookmark is stored (XEP-0060 §6.5.9.11).
+        if (hasErrorCondition(error, QXmppStanza::Error::ItemNotFound)) {
+            setBookmarks({});
+        } else {
+            q->warning(u"Could not fetch bookmarks: " + error.description);
+            resetBookmarks();
+        }
+        co_return;
+    }
+    setBookmarks(getValue(std::move(result)).items);
+}
+
+QXmppTask<EmptyResult> QXmppPepBookmarkManagerPrivate::setBookmark(QXmppMucBookmark bookmark)
+{
+    const auto node = ns_bookmarks2.toString();
+    if (auto &extensions = bookmark.d->payload.extensions; extensions.isNull()) {
+        if (bookmarks) {
+            if (auto it = std::ranges::find(*bookmarks, bookmark.jid(), &QXmppMucBookmark::jid); it != bookmarks->end()) {
+                extensions = it->d->payload.extensions;
+            }
+        } else {
+            // must not be overwritten if they are unknown (XEP-0402 §3.4)
+            auto existing = co_await pubsub()->requestItems<Bookmarks2ConferenceItem>({}, node, { bookmark.jid() }).withContext(q);
+            if (!hasError(existing)) {
+                if (const auto &items = getValue(existing).items; !items.isEmpty()) {
+                    extensions = items.constFirst().payload.extensions;
+                }
+            } else if (!hasErrorCondition(getError(existing), QXmppStanza::Error::ItemNotFound)) {
+                co_return getError(std::move(existing));
+            }
+        }
+    }
+
+    const auto options = nodeConfig<QXmppPubSubPublishOptions>();
     auto item = Bookmarks2ConferenceItem();
     item.setId(bookmark.jid());
     item.payload = bookmark.d->payload;
 
-    return chain<EmptyResult>(
-        pubsub()->publishItem({}, ns_bookmarks2.toString(), item, opts),
-        q,
-        [this, bookmark](auto &&result) mutable -> EmptyResult {
-            if (hasError(result)) {
-                return getError(std::move(result));
-            }
-            storeBookmarks({ std::move(bookmark) });
-            return Success();
-        });
+    auto result = co_await pubsub()->publishItem({}, node, item, options).withContext(q);
+    // The node exists with another configuration (<precondition-not-met/>, XEP-0060 §7.1.5).
+    if (hasError(result) && hasErrorCondition(getError(result), QXmppStanza::Error::Conflict)) {
+        auto configResult = co_await pubsub()->configureOwnPepNode(node, nodeConfig<QXmppPubSubNodeConfig>()).withContext(q);
+        if (hasError(configResult)) {
+            co_return getError(std::move(configResult));
+        }
+        result = co_await pubsub()->publishItem({}, node, item, options).withContext(q);
+    }
+    if (hasError(result)) {
+        co_return getError(std::move(result));
+    }
+    storeBookmarks({ std::move(bookmark) });
+    co_return Success();
 }
 
 QXmppTask<EmptyResult> QXmppPepBookmarkManagerPrivate::removeBookmark(const QString &jid)
@@ -332,11 +405,20 @@ void QXmppPepBookmarkManagerPrivate::resetBookmarks()
     Q_EMIT q->bookmarksReset();
 }
 
+// The other bookmarks are unknown after a failed fetch, so changes can not be applied.
+void QXmppPepBookmarkManagerPrivate::fetchMissingBookmarks()
+{
+    if (!fetching) {
+        fetchBookmarks();
+    }
+}
+
 // Own changes are applied on the IQ result and again on the event notification, in any order.
 // Only the first one reports them, the second one finds the cache already up to date.
 void QXmppPepBookmarkManagerPrivate::storeBookmarks(QList<QXmppMucBookmark> &&newBookmarks)
 {
     if (!bookmarks) {
+        fetchMissingBookmarks();
         return;
     }
 
@@ -367,6 +449,7 @@ void QXmppPepBookmarkManagerPrivate::storeBookmarks(QList<QXmppMucBookmark> &&ne
 void QXmppPepBookmarkManagerPrivate::eraseBookmarks(const QList<QString> &jids)
 {
     if (!bookmarks) {
+        fetchMissingBookmarks();
         return;
     }
 

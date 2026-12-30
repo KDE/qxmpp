@@ -47,6 +47,11 @@ private:
     // PEP bookmarks
     Q_SLOT void bookmarks2Updates();
     Q_SLOT void bookmarks2FetchError();
+    Q_SLOT void bookmarks2MissingNode();
+    Q_SLOT void bookmarks2FetchedAgain();
+    Q_SLOT void bookmarks2Extensions();
+    Q_SLOT void bookmarks2ExtensionsUnknown();
+    Q_SLOT void bookmarks2SetOtherNodeConfig();
     Q_SLOT void bookmarks2Set();
     Q_SLOT void bookmarks2SetUpdate();
     Q_SLOT void bookmarks2Remove();
@@ -416,6 +421,166 @@ void tst_QXmppMuc::bookmarks2FetchError()
     QVERIFY(!bm->bookmarks().has_value());
 }
 
+static const auto bookmarksRequest = u"<iq id='qx1' type='get'><pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='urn:xmpp:bookmarks:1'/></pubsub></iq>"_s;
+
+static QString bookmarksResult(const QString &items)
+{
+    return u"<iq id='qx1' type='result'><pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='urn:xmpp:bookmarks:1'>"_s + items + u"</items></pubsub></iq>"_s;
+}
+
+static QString bookmarksEvent(const QString &items)
+{
+    return u"<message from='juliet@capulet.lit' to='juliet@capulet.lit/balcony' type='headline'><event xmlns='http://jabber.org/protocol/pubsub#event'>"
+           "<items node='urn:xmpp:bookmarks:1'>"_s +
+        items + u"</items></event></message>"_s;
+}
+
+static QXmppPepBookmarkManager *bookmarkManager(TestClient &test)
+{
+    test.configuration().setJid(u"juliet@capulet.lit/balcony"_s);
+    test.addNewExtension<QXmppPubSubManager>();
+    test.addNewExtension<QXmppDiscoveryManager>();
+    return test.addNewExtension<QXmppPepBookmarkManager>();
+}
+
+// The node does not exist until the first bookmark is stored.
+void tst_QXmppMuc::bookmarks2MissingNode()
+{
+    TestClient test(true);
+    auto *bm = bookmarkManager(test);
+    QSignalSpy addedSignal(bm, &QXmppPepBookmarkManager::bookmarksAdded);
+
+    test.simulateConnected();
+    test.expect(QString(bookmarksRequest));
+    test.inject(u"<iq id='qx1' type='error'><error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
+    QVERIFY(bm->bookmarks().has_value());
+    QVERIFY(bm->bookmarks()->isEmpty());
+
+    auto task = bm->setBookmark(QXmppMucBookmark { u"theplay@conference.shakespeare.lit"_s, {}, true, u"JC"_s, {} });
+    test.ignore();
+    test.inject(u"<iq id='qx1' type='result'/>"_s);
+    expectFutureVariant<Success>(task);
+    QCOMPARE(addedSignal.size(), 1);
+    QCOMPARE(bm->bookmarks()->size(), 1);
+}
+
+// After a failed fetch, a change can not be applied without the other bookmarks.
+void tst_QXmppMuc::bookmarks2FetchedAgain()
+{
+    TestClient test(true);
+    auto *bm = bookmarkManager(test);
+
+    test.simulateConnected();
+    test.expect(QString(bookmarksRequest));
+    test.inject(u"<iq id='qx1' type='error'><error type='wait'><internal-server-error xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
+    QVERIFY(!bm->bookmarks().has_value());
+
+    const auto item1 = u"<item id='theplay@conference.shakespeare.lit'><conference xmlns='urn:xmpp:bookmarks:1'/></item>"_s;
+    const auto item2 = u"<item id='orchard@conference.shakespeare.lit'><conference xmlns='urn:xmpp:bookmarks:1'/></item>"_s;
+    // only one request for several changes
+    test.inject(bookmarksEvent(item1));
+    test.inject(bookmarksEvent(item2));
+    test.expect(QString(bookmarksRequest));
+    test.expectNoPacket();
+    test.inject(bookmarksResult(item1 + item2));
+    QCOMPARE(bm->bookmarks()->size(), 2);
+}
+
+// XEP-0402: clients must preserve extensions they do not understand.
+void tst_QXmppMuc::bookmarks2Extensions()
+{
+    TestClient test(true);
+    auto *bm = bookmarkManager(test);
+    QSignalSpy changedSignal(bm, &QXmppPepBookmarkManager::bookmarksChanged);
+
+    const auto item = u"<item id='orchard@conference.shakespeare.lit'><conference xmlns='urn:xmpp:bookmarks:1' name='The Orcard'><nick>JC</nick>"
+                      "<extensions><state xmlns='http://myclient.example/bookmark/state' minimized='true'/></extensions></conference></item>"_s;
+    test.simulateConnected();
+    test.expect(QString(bookmarksRequest));
+    test.inject(bookmarksResult(item));
+
+    // unchanged
+    test.inject(bookmarksEvent(item));
+    QCOMPARE(changedSignal.size(), 0);
+
+    auto isPreserved = [&]() {
+        const auto packet = test.takePacket();
+        test.inject(u"<iq id='qx1' type='result'/>"_s);
+        return packet.contains(u"minimized=\"true\""_s) && packet.contains(u"http://myclient.example/bookmark/state"_s) && packet.count(u"<extensions"_s) == 1;
+    };
+
+    // edited
+    auto bookmark = bm->bookmarks()->constFirst();
+    bookmark.setName(u"The Orchard"_s);
+    auto task = bm->setBookmark(std::move(bookmark));
+    QVERIFY(isPreserved());
+    expectFutureVariant<Success>(task);
+
+    // replaced
+    task = bm->setBookmark(QXmppMucBookmark { u"orchard@conference.shakespeare.lit"_s, {}, true, u"JC"_s, {} });
+    QVERIFY(isPreserved());
+    expectFutureVariant<Success>(task);
+    QCOMPARE(changedSignal.size(), 2);
+}
+
+// The extensions are requested before publishing if the bookmarks are unknown.
+void tst_QXmppMuc::bookmarks2ExtensionsUnknown()
+{
+    TestClient test(true);
+    auto *bm = bookmarkManager(test);
+    auto setBookmark = [&]() {
+        auto task = bm->setBookmark(QXmppMucBookmark { u"orchard@conference.shakespeare.lit"_s, {}, true, u"JC"_s, {} });
+        test.expect(u"<iq id='qx1' type='get'><pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='urn:xmpp:bookmarks:1'>"
+                    u"<item id='orchard@conference.shakespeare.lit'/></items></pubsub></iq>"_s);
+        return task;
+    };
+
+    auto task = setBookmark();
+    test.inject(bookmarksResult(u"<item id='orchard@conference.shakespeare.lit'><conference xmlns='urn:xmpp:bookmarks:1'>"
+                                "<extensions><state xmlns='http://myclient.example/bookmark/state' minimized='true'/></extensions></conference></item>"_s));
+    const auto publishRequest = test.takePacket();
+    QVERIFY(publishRequest.contains(u"minimized=\"true\""_s));
+    const auto requestId = [](const QString &request) { return xmlToDom(request).attribute(u"id"_s); };
+    test.inject(u"<iq id='"_s + requestId(publishRequest) + u"' type='result'/>"_s);
+    expectFutureVariant<Success>(task);
+    // the missing bookmarks
+    const auto fetchRequest = test.takePacket();
+    test.resetIdCount();
+    test.inject(u"<iq id='"_s + requestId(fetchRequest) + u"' type='error'><error type='wait'><resource-constraint xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
+
+    // must not be overwritten if they can not be retrieved
+    task = setBookmark();
+    test.inject(u"<iq id='qx1' type='error'><error type='wait'><resource-constraint xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
+    expectFutureVariant<QXmppError>(task);
+    test.expectNoPacket();
+}
+
+void tst_QXmppMuc::bookmarks2SetOtherNodeConfig()
+{
+    TestClient test(true);
+    auto *bm = bookmarkManager(test);
+    test.simulateConnected();
+    test.expect(QString(bookmarksRequest));
+    test.inject(bookmarksResult({}));
+
+    auto task = bm->setBookmark(QXmppMucBookmark { u"theplay@conference.shakespeare.lit"_s, {}, true, u"JC"_s, {} });
+    const auto publishRequest = test.takePacket();
+    const auto requestId = [](const QString &request) { return xmlToDom(request).attribute(u"id"_s); };
+    test.inject(u"<iq id='"_s + requestId(publishRequest) + u"' type='error'><error type='cancel'><conflict xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>"
+                                                            "<precondition-not-met xmlns='http://jabber.org/protocol/pubsub#errors'/></error></iq>"_s);
+
+    // the node is configured, then the bookmark is published again
+    const auto configRequest = test.takePacket();
+    QVERIFY(configRequest.contains(u"<configure node=\"urn:xmpp:bookmarks:1\">"_s));
+    QVERIFY(configRequest.contains(u"<value>whitelist</value>"_s));
+    test.inject(u"<iq id='"_s + requestId(configRequest) + u"' from='juliet@capulet.lit' type='result'/>"_s);
+    const auto secondPublishRequest = test.takePacket();
+    QCOMPARE(QString(secondPublishRequest).replace(requestId(secondPublishRequest), requestId(publishRequest)), publishRequest);
+    test.inject(u"<iq id='"_s + requestId(secondPublishRequest) + u"' type='result'/>"_s);
+    expectFutureVariant<Success>(task);
+    QCOMPARE(bm->bookmarks()->size(), 1);
+}
+
 void tst_QXmppMuc::bookmarks2Set()
 {
     TestClient test(true);
@@ -425,8 +590,12 @@ void tst_QXmppMuc::bookmarks2Set()
     auto *bm = test.addNewExtension<QXmppPepBookmarkManager>();
 
     auto task = bm->setBookmark(QXmppMucBookmark { u"theplay@conference.shakespeare.lit"_s, u"The Play's the Thing"_s, true, u"JC"_s, {} });
+    // the extensions of an existing bookmark are kept
+    test.expect(u"<iq id='qx1' type='get'><pubsub xmlns='http://jabber.org/protocol/pubsub'><items node='urn:xmpp:bookmarks:1'>"
+                "<item id='theplay@conference.shakespeare.lit'/></items></pubsub></iq>"_s);
+    test.inject(u"<iq id='qx1' type='error'><error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
     test.expect(
-        u"<iq id='qx1' type='set'><pubsub xmlns='http://jabber.org/protocol/pubsub'>"
+        u"<iq id='qx2' type='set'><pubsub xmlns='http://jabber.org/protocol/pubsub'>"
         "<publish node='urn:xmpp:bookmarks:1'>"
         "<item id='theplay@conference.shakespeare.lit'>"
         "<conference xmlns='urn:xmpp:bookmarks:1' autojoin='true' name=\"The Play's the Thing\"><nick>JC</nick></conference></item>"
@@ -442,7 +611,7 @@ void tst_QXmppMuc::bookmarks2Set()
         "</publish-options>"
         "</pubsub>"
         "</iq>"_s);
-    test.inject(u"<iq to='juliet@capulet.lit/balcony' type='result' id='qx1'/>"_s);
+    test.inject(u"<iq to='juliet@capulet.lit/balcony' type='result' id='qx2'/>"_s);
 
     expectFutureVariant<Success>(task);
 }
