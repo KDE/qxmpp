@@ -422,12 +422,28 @@ bool QXmppCallStreamPrivate::isDtlsClient() const
 
 void QXmppCallStreamPrivate::enableDtlsClientMode()
 {
-    gst_element_set_state(dtlsSrtpEncoder, GST_STATE_READY);
-    gst_element_set_state(dtlsSrtcpEncoder, GST_STATE_READY);
-    g_object_set(dtlsSrtpEncoder, "is-client", true, nullptr);
-    g_object_set(dtlsSrtcpEncoder, "is-client", true, nullptr);
-    gst_element_set_state(dtlsSrtpEncoder, GST_STATE_PLAYING);
-    gst_element_set_state(dtlsSrtcpEncoder, GST_STATE_PLAYING);
+    if (dtlsClientModeEnabled) {
+        return;
+    }
+    dtlsClientModeEnabled = true;
+
+    // The handshake starts immediately in client mode, but packets are dropped until ICE is connected.
+    const auto startOnceConnected = [this](int component, GstElement *encoder) {
+        const auto start = [encoder]() {
+            gst_element_set_state(encoder, GST_STATE_READY);
+            g_object_set(encoder, "is-client", true, nullptr);
+            gst_element_set_state(encoder, GST_STATE_PLAYING);
+        };
+
+        auto *iceComponent = connection->component(component);
+        if (iceComponent->isConnected()) {
+            start();
+        } else {
+            connect(iceComponent, &QXmppIceComponent::connected, this, start, Qt::SingleShotConnection);
+        }
+    };
+    startOnceConnected(RTP_COMPONENT, dtlsSrtpEncoder);
+    startOnceConnected(RTCP_COMPONENT, dtlsSrtcpEncoder);
 }
 
 void QXmppCallStreamPrivate::onDtlsConnectionStateChanged(GstDtlsConnectionState state)

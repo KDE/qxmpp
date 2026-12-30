@@ -30,12 +30,15 @@
 #ifdef WITH_GSTREAMER
 #include "QXmppCall.h"
 #include "QXmppCallManager.h"
+#include "QXmppCallStream.h"
 
+#include <atomic>
 #include <gst/gst.h>
 #endif
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QTest>
 #include <QTimer>
@@ -1443,10 +1446,12 @@ private:
     Q_SLOT void invalidSid();
     Q_SLOT void senderImpersonation();
     Q_SLOT void testCall();
+    Q_SLOT void testCallAcceptedLater();
 };
 
 void tst_QXmppCallManager::initTestCase()
 {
+    gst_init(nullptr, nullptr);
     auto *rtpBin = gst_element_factory_make("rtpbin", nullptr);
     if (!rtpBin) {
         QSKIP("GStreamer rtpbin element not available (install gstreamer-good plugins)");
@@ -1652,6 +1657,104 @@ void tst_QXmppCallManager::testCall()
 
     QCOMPARE(receiverCall->direction(), QXmppCall::IncomingDirection);
     QCOMPARE(receiverCall->state(), QXmppCall::FinishedState);
+}
+
+static bool hasDtlsSrtpElements()
+{
+    for (const auto *name : { "dtlssrtpdec", "dtlssrtpenc", "srtpdec", "srtpenc" }) {
+        auto *factory = gst_element_factory_find(name);
+        if (!factory) {
+            return false;
+        }
+        gst_object_unref(factory);
+    }
+    return true;
+}
+
+struct CallTestSetup {
+    explicit CallTestSetup(quint16 port)
+    {
+        const QHostAddress host(QHostAddress::LocalHost);
+
+        passwordChecker.addCredentials("sender", "testpwd");
+        passwordChecker.addCredentials("receiver", "testpwd");
+        server.setDomain("localhost");
+        server.setPasswordChecker(&passwordChecker);
+        listening = server.listenForClients(host, port);
+
+        QXmppConfiguration config;
+        config.setDomain("localhost");
+        config.setHost(host.toString());
+        config.setPort(port);
+        config.setPassword("testpwd");
+
+        sender.addNewExtension<QXmppDiscoveryManager>();
+        senderManager = sender.addNewExtension<QXmppCallManager>();
+        senderManager->setDtlsRequired(true);
+        config.setUser("sender");
+        sender.connectToServer(config);
+        sender.waitForConnect();
+
+        receiver.addNewExtension<QXmppDiscoveryManager>();
+        auto *receiverManager = receiver.addNewExtension<QXmppCallManager>();
+        QObject::connect(receiverManager, &QXmppCallManager::callReceived, &receiver, [this](std::unique_ptr<QXmppCall> &call) {
+            receiverCall = std::move(call);
+        });
+        config.setUser("receiver");
+        receiver.connectToServer(config);
+        receiver.waitForConnect();
+    }
+
+    bool isReady() const { return listening && sender.isConnected() && receiver.isConnected(); }
+
+    TestPasswordChecker passwordChecker;
+    QXmppServer server;
+    TestClient sender;
+    TestClient receiver;
+    QXmppCallManager *senderManager = nullptr;
+    bool listening = false;
+    // set on GStreamer's threads, need to outlive the calls
+    std::atomic_bool senderReady = false;
+    std::atomic_bool receiverReady = false;
+    std::unique_ptr<QXmppCall> senderCall;
+    std::unique_ptr<QXmppCall> receiverCall;
+};
+
+void tst_QXmppCallManager::testCallAcceptedLater()
+{
+    if (!qEnvironmentVariableIsEmpty("QXMPP_TESTS_SKIP_CALL_MANAGER")) {
+        QSKIP("Skipping because 'QXMPP_TESTS_SKIP_CALL_MANAGER' was set.");
+    }
+    if (!hasDtlsSrtpElements()) {
+        QSKIP("GStreamer DTLS-SRTP elements not available (install gstreamer-bad plugins)");
+    }
+
+    CallTestSetup s(12004);
+    QVERIFY(s.isReady());
+
+    s.senderCall = s.senderManager->call(s.receiver.configuration().jid());
+    QVERIFY(s.senderCall);
+    QTRY_VERIFY(s.receiverCall);
+
+    // longer than the first DTLS retransmission timeout (1 s)
+    QTest::qWait(1200);
+
+    QVERIFY(s.receiverCall->audioStream());
+    s.receiverCall->audioStream()->setSendPadCallback([&](GstPad *) { s.receiverReady = true; });
+
+    QElapsedTimer timer;
+    timer.start();
+    s.receiverCall->accept();
+    QTRY_VERIFY(s.senderCall->audioStream());
+    s.senderCall->audioStream()->setSendPadCallback([&](GstPad *) { s.senderReady = true; });
+
+    QTRY_VERIFY_WITH_TIMEOUT(s.senderReady && s.receiverReady, 10000);
+    qDebug() << "Media ready after" << timer.elapsed() << "ms";
+    QCOMPARE_LT(timer.elapsed(), 1000);
+
+    s.senderCall->hangUp();
+    QTRY_COMPARE(s.senderCall->state(), QXmppCall::FinishedState);
+    QTRY_COMPARE(s.receiverCall->state(), QXmppCall::FinishedState);
 }
 
 #endif  // WITH_GSTREAMER

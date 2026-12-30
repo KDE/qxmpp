@@ -104,6 +104,7 @@ public:
     QByteArray ownCertificateDigest;
     QByteArray peerCertificateDigest;
     QByteArray expectedPeerCertificateDigest;
+    bool dtlsClientModeEnabled = false;
     bool dtlsHandshakeComplete = false;
 
     QList<QXmppJinglePayloadType> payloadTypes;
