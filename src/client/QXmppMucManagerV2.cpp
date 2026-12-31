@@ -1341,7 +1341,7 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoomAtJid(const QStri
     roomData->createPromise = std::move(promise);
 
     QXmppPresence p;
-    p.setId(generateSequentialStanzaId());
+    p.setId(QXmppUtils::generateStanzaUuid());
     p.setTo(jid + u'/' + nickname);
     p.setMucSupported(true);
     roomData->joinPresence = SentPresence::of(p);
@@ -1642,12 +1642,18 @@ static bool isSelfPresence(const QXmppPresence &presence, const MucRoomData &dat
 }
 
 // Self-unavailable without 303: we left the room.
-// A room destruction is only sent to each occupant itself (XEP-0045 §10.9), and some services
-// (e.g. ejabberd) omit status code 110 there.
+// Status code 110 is missing in kicks and bans of older services (before XEP-0045 1.25) and in room
+// destructions of e.g. ejabberd. After the own presence has been received, the own nickname
+// identifies us. A room destruction is only sent to each occupant itself (XEP-0045 §10.9).
 static bool isSelfUnavailable(const QXmppPresence &presence, const MucRoomData &data)
 {
-    return presence.type() == QXmppPresence::Unavailable && !presence.mucStatusCodes().contains(303) &&
-        (isSelfPresence(presence, data) || (presence.mucDestroy() && jidResource(presence.from()) == data.nickname));
+    if (presence.type() != QXmppPresence::Unavailable || presence.mucStatusCodes().contains(303)) {
+        return false;
+    }
+    if (jidResource(presence.from()) == data.nickname && (data.state != MucRoomState::JoiningOccupantPresences || presence.mucDestroy())) {
+        return true;
+    }
+    return isSelfPresence(presence, data);
 }
 
 void QXmppMucManagerV2Private::handleSelfUnavailable(const QString &roomJid, MucRoomData &data, const QXmppPresence &presence)
@@ -1803,13 +1809,13 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
     case Joined:
         if (presence.type() == QXmppPresence::Unavailable && presence.mucStatusCodes().contains(303)) {
             // Nickname change (XEP-0045 §7.6): unavailable with 303 + new nick in item
-            if (const auto newNick = presence.mucParticipantItem().nick().value_or(QString()); !newNick.isEmpty()) {
-                const auto isSelf = isSelfPresence(presence, data);
-                const auto newJid = Jid::fromString(QString(roomJid + u'/' + newNick));
+            if (const auto announcedNick = presence.mucParticipantItem().nick().value_or(QString()); !announcedNick.isEmpty()) {
+                const auto isSelf = nickname == data.nickname;
+                const auto normalizedNick = normalizeNickname(data.jid, announcedNick);
 
                 // The nickname is only checked as part of the address of stanzas, not here. The old
                 // address may be used by someone else from now on and the new one cannot be used.
-                if (!newJid) {
+                if (hasError(normalizedNick)) {
                     if (isSelf) {
                         sendLeavePresence(roomJid, nickname);
                         if (data.joined) {
@@ -1821,6 +1827,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                     }
                     return;
                 }
+                const auto newNick = getValue(normalizedNick);
 
                 if (isSelf) {
                     data.nickname = newNick;
@@ -1837,7 +1844,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                 // Re-key the participant under the new nickname.
                 if (auto node = data.participants.extract(nickname); !node.empty()) {
                     auto updated = presence;
-                    updated.setFrom(newJid->toString());
+                    updated.setFrom(roomJid + u'/' + newNick);
                     node.mapped()->setPresence(updated);
                     node.key() = newNick;
                     auto result = data.participants.insert(std::move(node));
@@ -2358,7 +2365,7 @@ void QXmppMucManagerV2Private::sendJoinPresence(MucRoomData &data)
     data.state = MucRoomState::JoiningOccupantPresences;
 
     QXmppPresence p;
-    p.setId(generateSequentialStanzaId());
+    p.setId(QXmppUtils::generateStanzaUuid());
     p.setTo(data.roomJid + u'/' + data.nickname.value());
     p.setMucSupported(true);
     data.joinPresence = SentPresence::of(p);
@@ -4200,7 +4207,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setNickname(const QString &nickname)
     data.nickChangePromise = std::move(promise);
 
     QXmppPresence p;
-    p.setId(generateSequentialStanzaId());
+    p.setId(QXmppUtils::generateStanzaUuid());
     p.setTo(m_data->roomJid + u'/' + newNick);
     data.nickChangePresence = SentPresence::of(p);
     m_data->manager->client()->send(std::move(p));
@@ -4261,7 +4268,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::leave()
     }
 
     QXmppPresence p;
-    p.setId(generateSequentialStanzaId());
+    p.setId(QXmppUtils::generateStanzaUuid());
     p.setTo(m_data->roomJid + u'/' + data.nickname.value());
     p.setType(QXmppPresence::Unavailable);
     data.leavePresence = SentPresence::of(p);

@@ -196,6 +196,16 @@ inline auto iterChildElements(const QDomElement &el)
     return iterChildElements(el, tag, ns);
 }
 
+inline bool hasSeveralChildElements(const QDomElement &el, QStringView tagName, QStringView namespaceUri)
+{
+    int count = 0;
+    for ([[maybe_unused]]
+         const auto &child : iterChildElements(el, tagName, namespaceUri)) {
+        count++;
+    }
+    return count > 1;
+}
+
 template<typename T>
 concept DomParsableV1 = requires(T t) {
     { t.parse(QDomElement()) } -> std::same_as<void>;

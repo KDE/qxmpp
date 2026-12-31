@@ -2092,6 +2092,18 @@ void QXmppMessage::parseExtensions(const QDomElement &element, const QXmpp::SceM
             }
         }
     }
+
+    // Several elements are invalid: one of them may have been added by an occupant and not been
+    // removed by the MUC service. Encrypted content must not affect the elements of the service.
+    if (sceMode == QXmpp::SceSensitive) {
+        return;
+    }
+    if (hasSeveralChildElements(element, u"x", ns_muc_user)) {
+        d->mucUserQuery.reset();
+    }
+    if (hasSeveralChildElements(element, u"occupant-id", ns_muc_occupant_id)) {
+        d->mucOccupantId.clear();
+    }
 }
 
 /*!

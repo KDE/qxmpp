@@ -135,6 +135,8 @@ private:
     Q_SLOT void removeExtensionWhileJoining();
     Q_SLOT void selfBanned();
     Q_SLOT void selfBannedWithoutHandle();
+    Q_SLOT void selfKickedWithoutStatus110();
+    Q_SLOT void severalMucElements();
     Q_SLOT void leaveWithTemporaryHandle();
     Q_SLOT void roomDestroyed();
     Q_SLOT void roomDestroyedWithoutStatusCode();
@@ -3701,6 +3703,65 @@ void tst_QXmppMuc::selfBannedWithoutHandle()
 
     QCOMPARE(removedReason, Muc::LeaveReason::Banned);
     QVERIFY(!muc->findRoom(u"coven@chat.shakespeare.lit"_s));
+}
+
+void tst_QXmppMuc::selfKickedWithoutStatus110()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinedRoom(test, muc);
+    QSignalSpy removedSpy(muc, &QXmppMucManagerV2::removedFromRoom);
+    QSignalSpy leftSpy(muc, &QXmppMucManagerV2::participantLeft);
+
+    QXmppPresence presence;
+    parsePacket(presence,
+                "<presence from='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item affiliation='none' role='none'/><status code='307'/>"
+                "</x>"
+                "</presence>");
+    test.injectPresence(presence);
+    QCOMPARE(removedSpy.count(), 1);
+    QCOMPARE(removedSpy.at(0).at(1).value<Muc::LeaveReason>(), Muc::LeaveReason::Kicked);
+    QCOMPARE(leftSpy.count(), 0);
+    QVERIFY(!room.joined().value());
+}
+
+void tst_QXmppMuc::severalMucElements()
+{
+    const auto user = u"<x xmlns='http://jabber.org/protocol/muc#user'><item affiliation='owner' role='moderator'/><status code='110'/></x>"_s;
+    const auto occupantId = u"<occupant-id xmlns='urn:xmpp:occupant-id:0' id='a'/>"_s;
+
+    QXmppPresence presence;
+    presence.parse(xmlToDom(u"<presence>"_s + user + occupantId + u"</presence>"_s));
+    QCOMPARE(presence.mucStatusCodes(), QList<int> { 110 });
+    QCOMPARE(presence.mucParticipantItem().role(), Muc::Role::Moderator);
+    QCOMPARE(presence.mucOccupantId(), u"a"_s);
+
+    presence = {};
+    presence.parse(xmlToDom(u"<presence>"_s + user + user + occupantId + occupantId + u"</presence>"_s));
+    QVERIFY(presence.mucStatusCodes().isEmpty());
+    QCOMPARE(presence.mucParticipantItem().role(), std::nullopt);
+    QVERIFY(presence.mucOccupantId().isEmpty());
+
+    QXmppMessage message;
+    message.parse(xmlToDom(u"<message>"_s + user + occupantId + u"</message>"_s));
+    QVERIFY(message.mucUserQuery());
+    QCOMPARE(message.mucOccupantId(), u"a"_s);
+
+    message = {};
+    message.parse(xmlToDom(u"<message>"_s + user + user + occupantId + occupantId + u"</message>"_s));
+    QVERIFY(!message.mucUserQuery());
+    QVERIFY(message.mucOccupantId().isEmpty());
+
+    // encrypted content can not remove the elements added by the service
+    message = {};
+    message.parse(xmlToDom(u"<message>"_s + user + occupantId + u"</message>"_s), ScePublic);
+    message.parseExtensions(xmlToDom(u"<content>"_s + user + user + occupantId + occupantId + u"</content>"_s), SceSensitive);
+    QVERIFY(message.mucUserQuery());
+    QCOMPARE(message.mucOccupantId(), u"a"_s);
 }
 
 void tst_QXmppMuc::leaveWithTemporaryHandle()

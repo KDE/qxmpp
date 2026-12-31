@@ -662,6 +662,17 @@ void QXmppPresence::parse(const QDomElement &element)
             parseExtension(childElement);
         }
     }
+
+    // Several elements are invalid: one of them may have been added by an occupant and not been
+    // removed by the MUC service.
+    if (hasSeveralChildElements(element, u"x", ns_muc_user)) {
+        d->mucItem = {};
+        d->mucStatusCodes.clear();
+        d->mucDestroy.reset();
+    }
+    if (hasSeveralChildElements(element, u"occupant-id", ns_muc_occupant_id)) {
+        d->mucOccupantId.clear();
+    }
 }
 
 void QXmppPresence::parseExtension(const QDomElement &element)
