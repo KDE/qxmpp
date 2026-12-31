@@ -278,8 +278,8 @@ public:
 
     QBindable<QXmpp::Muc::Subject> subject() const;
     QBindable<QString> nickname() const;
+    QBindable<RoomState> state() const;
     QBindable<bool> joined() const;
-    QBindable<bool> joining() const;
     QList<Occupant> occupants() const;
     std::optional<Occupant> self() const;
 

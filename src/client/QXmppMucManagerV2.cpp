@@ -217,8 +217,9 @@ struct MucRoomData {
     MucRoomState state = MucRoomState::NotJoined;
     QProperty<Muc::Subject> subject;
     QProperty<QString> nickname;
-    QProperty<bool> joined = QProperty<bool> { false };
-    QProperty<bool> joining = QProperty<bool> { false };
+    // the state in the public API
+    QProperty<Muc::RoomState> publicState = QProperty<Muc::RoomState> { Muc::RoomState::NotJoined };
+    QProperty<bool> joined;
     QProperty<std::shared_ptr<MucOccupantData>> self;
     std::unordered_map<QString, std::shared_ptr<MucOccupantData>> occupants;
     std::optional<QXmppPromise<Result<Muc::Room>>> joinPromise;
@@ -336,6 +337,7 @@ struct MucRoomData {
     explicit MucRoomData(const Jid &roomJid)
         : jid(roomJid), roomJid(roomJid.toString())
     {
+        joined.setBinding([this]() { return publicState.value() == Muc::RoomState::Joined; });
         subjectChangeable.setBinding([this]() -> bool {
             const auto &info = roomInfo.value();
             return info && info->subjectChangeable().value_or(false);
@@ -442,8 +444,7 @@ struct MucRoomData {
     void resetSessionState()
     {
         state = MucRoomState::NotJoined;
-        joined = false;
-        joining = false;
+        publicState = Muc::RoomState::NotJoined;
         self = nullptr;
         historyMessages.clear();
         roomInfoFetched = false;
@@ -771,7 +772,7 @@ static Result<QString> normalizeNickname(const Jid &roomJid, const QString &nick
     before, unless no history was requested in joinRoom(), and delivered via
     roomHistoryReceived(). Because the local clock may differ from the clock of the service, it
     starts some minutes earlier and may contain messages that have been received before.
-    QXmpp::Muc::Room::joining() is \c true while the room waits to be rejoined.
+    QXmpp::Muc::Room::state() is QXmpp::Muc::RoomState::Rejoining meanwhile.
 
     A temporary room may have been destroyed and created again by someone else while the client was
     disconnected. It is then joined like the old one, \xep{0045}{Multi-User Chat} provides no way to
@@ -1383,7 +1384,7 @@ QXmppTask<Result<Muc::Room>> MucManager::createRoomAtJid(const QString &requeste
 
     auto roomData = d->createOrReviveRoom(std::get<Jid>(parsedJid));
     roomData->state = MucRoomState::JoiningOccupantPresences;
-    roomData->joining = true;
+    roomData->publicState = Muc::RoomState::Joining;
     roomData->nickname = nickname;
     roomData->joinOptions = { nickname, {}, {}, {} };
     roomData->ownPresence.reset();
@@ -1824,7 +1825,7 @@ void MucManagerPrivate::handleRoomPresence(const QString &roomJid, QXmpp::Privat
                         // createRoom() flow: transition to Creating state.
                         // Fetch the config form; the promise is resolved when the form arrives.
                         data.state = Creating;
-                        data.joining = false;
+                        data.publicState = Muc::RoomState::AwaitingConfig;
                         data.joinTimer.reset();
                         fetchConfigForm(roomJid);
                     } else {
@@ -2323,7 +2324,7 @@ void MucManagerPrivate::suspendRoom(MucRoomData &data)
 
     MucSessionRequests requests(data);
     data.resetSessionState();
-    data.joining = true;
+    data.publicState = Muc::RoomState::Rejoining;
     requests.finish();
 }
 
@@ -2408,7 +2409,7 @@ QXmppTask<Result<Muc::Room>> MucManagerPrivate::checkRequirements(QXmppTask<Resu
 
 void MucManagerPrivate::startJoin(MucRoomData &data, const std::optional<Muc::HistoryOptions> &history)
 {
-    data.joining = true;
+    data.publicState = data.rejoin ? Muc::RoomState::Rejoining : Muc::RoomState::Joining;
     data.requestedHistory = history;
 
     // Rooms not meeting the requirements must not be entered, e.g. non-anonymous rooms would
@@ -2650,8 +2651,7 @@ void MucManagerPrivate::finishJoin(const QString &roomJid, MucRoomData &data)
     }
 
     data.state = MucRoomState::Joined;
-    data.joined = true;
-    data.joining = false;
+    data.publicState = Muc::RoomState::Joined;
     data.joinTimer.reset();
     data.historyTimer.reset();
     // the room processes messages sent while joining after the join
@@ -3556,7 +3556,21 @@ QBindable<QString> Muc::Room::nickname() const
 }
 
 /*!
-    Returns whether the room is currently joined as a bindable property.
+    Returns the state of the room as a bindable property, e.g. to tell a room that waits to be
+    rejoined (see \l{QXmpp::MucManager#Rejoining rooms}{Rejoining rooms}) from one that has been
+    left.
+
+    \sa joined()
+    \since QXmpp 1.18
+*/
+QBindable<Muc::RoomState> Muc::Room::state() const
+{
+    return &std::as_const(m_data->publicState);
+}
+
+/*!
+    Returns whether the room is currently joined, i.e. state() is QXmpp::Muc::RoomState::Joined,
+    as a bindable property.
 
     This becomes \c true when QXmpp::MucManager::joinRoom() resolves, or after
     QXmpp::MucManager::createRoom() once setRoomConfig() has unlocked the room. It becomes
@@ -3566,21 +3580,6 @@ QBindable<QString> Muc::Room::nickname() const
 QBindable<bool> Muc::Room::joined() const
 {
     return &std::as_const(m_data->joined);
-}
-
-/*!
-    Returns whether the room is currently being joined as a bindable property.
-
-    This is \c true while QXmpp::MucManager::joinRoom() or QXmpp::MucManager::createRoom() is in
-    progress, and while the room waits to be rejoined after a connection loss, see
-    \l{QXmpp::MucManager#Rejoining rooms}{Rejoining rooms}. It is \c false while a created room
-    waits for its configuration.
-
-    \since QXmpp 1.18
-*/
-QBindable<bool> Muc::Room::joining() const
-{
-    return &std::as_const(m_data->joining);
 }
 
 /*!
@@ -4960,7 +4959,7 @@ QXmppTask<Result<>> Muc::Room::setRoomConfig(const Muc::RoomConfig &config) cons
         auto joinTask = promise.task();
         data->joinPromise = std::move(promise);
         data->state = JoiningRoomInfo;
-        data->joining = true;
+        data->publicState = Muc::RoomState::Joining;
         data->manager->d->fetchRoomInfo(data->roomJid);
 
         auto joinResult = co_await std::move(joinTask);

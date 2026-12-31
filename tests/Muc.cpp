@@ -2595,7 +2595,7 @@ void tst_QXmppMuc::rejoinRequirementsError()
     };
 
     test.inject(roomInfoError(reconnect(), u"wait"_s, u"resource-constraint"_s));
-    QVERIFY(room.joining().value());
+    QCOMPARE(room.state().value(), Muc::RoomState::Rejoining);
     // another call with requirements the room does not meet only fails itself
     auto otherTask = muc->joinRoom(roomJid, u"thirdwitch"_s, { .requirements = { RoomRequirement::NonAnonymous } });
     QTest::qWait(50);
@@ -2608,7 +2608,7 @@ void tst_QXmppMuc::rejoinRequirementsError()
 
     // not supported anymore
     test.inject(roomInfoResult(reconnect(), { u"muc_nonanonymous"_s }));
-    QVERIFY(!room.joining().value());
+    QCOMPARE(room.state().value(), Muc::RoomState::NotJoined);
     QCOMPARE(removedSignal.size(), 1);
     QCOMPARE(removedSignal.constFirst().at(1).value<QXmpp::Muc::LeaveReason>(), QXmpp::Muc::LeaveReason::Error);
     test.expectNoPacket();
@@ -3983,7 +3983,7 @@ void tst_QXmppMuc::selfRemovedError()
 
     QVERIFY(!removedReason);
     QVERIFY(!room.joined().value());
-    QVERIFY(room.joining().value());
+    QCOMPARE(room.state().value(), Muc::RoomState::Rejoining);
     test.expectPacketRandomOrder(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
     auto infoId = test.expectPacketRandomOrder(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
 
@@ -4000,7 +4000,7 @@ void tst_QXmppMuc::selfRemovedError()
     test.injectPresence(presence);
     QCOMPARE(removedReason, Muc::LeaveReason::Error);
     QVERIFY(!room.joined().value());
-    QVERIFY(!room.joining().value());
+    QCOMPARE(room.state().value(), Muc::RoomState::NotJoined);
 }
 
 void tst_QXmppMuc::otherOccupantRemovedError()
@@ -4400,10 +4400,10 @@ void tst_QXmppMuc::rejoinAfterConnectionLoss()
     QObject::connect(muc, &MucManager::removedFromRoom, muc, [&]() { removed = true; });
 
     test.setStreamManagementState(QXmppClient::NoStreamManagement);
-    QVERIFY(!room.joining().value());
+    QCOMPARE(room.state().value(), Muc::RoomState::Joined);
     test.simulateDisconnected();
     QVERIFY(!room.joined().value());
-    QVERIFY(room.joining().value());
+    QCOMPARE(room.state().value(), Muc::RoomState::Rejoining);
     // the occupants are kept while waiting
     QCOMPARE(room.occupants().size(), 3);
 
@@ -4453,7 +4453,7 @@ void tst_QXmppMuc::rejoinAfterConnectionLoss()
     auto rejoined = expectFutureVariant<Muc::Room>(joinTask);
     QCOMPARE(rejoined.jid(), roomJid);
     QVERIFY(room.joined().value());
-    QVERIFY(!room.joining().value());
+    QCOMPARE(room.state().value(), Muc::RoomState::Joined);
     QVERIFY(!removed);
     QCOMPARE(joined, QStringList { u"fourthwitch"_s });
     QCOMPARE(left, QStringList { u"secondwitch"_s });
@@ -4499,7 +4499,7 @@ void tst_QXmppMuc::rejoinFails()
     test.injectPresence(error);
 
     QCOMPARE(reason, Muc::LeaveReason::Banned);
-    QVERIFY(!room.joining().value());
+    QCOMPARE(room.state().value(), Muc::RoomState::NotJoined);
     expectFutureVariant<QXmppError>(joinTask);
     QVERIFY(!room.joined().value());
     QVERIFY(!muc->d->testHasRoom(roomJid));
@@ -4539,7 +4539,7 @@ void tst_QXmppMuc::sendMessageWhileRejoining()
     auto room = joinedRoom(test, muc);
 
     const auto [presenceId, infoId] = reconnectForRejoin(test);
-    QVERIFY(room.joining().value());
+    QCOMPARE(room.state().value(), Muc::RoomState::Rejoining);
 
     // sent after the join presence, the room processes it after the join
     QXmppMessage message;
@@ -5790,6 +5790,7 @@ void tst_QXmppMuc::createRoom()
     expectPresence(test, u"<presence to='newroom@chat.shakespeare.lit/thirdwitch'>"
                          "<x xmlns='http://jabber.org/protocol/muc'/>"
                          "</presence>"_s);
+    QCOMPARE(muc->findRoom(u"newroom@chat.shakespeare.lit"_s)->state().value(), Muc::RoomState::Joining);
 
     // Server creates locked room, sends status 201 + 110
     QXmppPresence selfPresence;
@@ -5825,7 +5826,8 @@ void tst_QXmppMuc::createRoom()
     // createRoom task must now resolve
     QVERIFY(task.isFinished());
     auto room = expectFutureVariant<Muc::Room>(task);
-    QVERIFY(!room.joined().value());  // still locked
+    QVERIFY(!room.joined().value());
+    QCOMPARE(room.state().value(), Muc::RoomState::AwaitingConfig);
     QVERIFY(room.canConfigureRoom().value());
 
     const auto &config = room.roomConfig().value();

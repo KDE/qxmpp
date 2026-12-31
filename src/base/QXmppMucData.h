@@ -132,6 +132,28 @@ enum class Role {
 };
 
 /*!
+    \enum QXmpp::Muc::RoomState
+    \inmodule QXmpp
+
+    \brief State of a \xep{0045}{Multi-User Chat} room of the client.
+
+    \since QXmpp 1.18
+
+    \value NotJoined The room is not joined.
+    \value Joining The room is being joined or created.
+    \value Rejoining The room was joined and is being joined again, or waits for the connection.
+    \value AwaitingConfig The room has been created and is locked until it is configured (§10.1).
+    \value Joined The user is in the room.
+*/
+enum class RoomState {
+    NotJoined,
+    Joining,
+    Rejoining,
+    AwaitingConfig,
+    Joined,
+};
+
+/*!
     \enum QXmpp::Muc::LeaveReason
     \inmodule QXmpp
 
