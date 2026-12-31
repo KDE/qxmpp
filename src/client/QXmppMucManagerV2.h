@@ -6,7 +6,6 @@
 #define QXMPPMUCMANAGERV2_H
 
 #include "QXmppClientExtension.h"
-#include "QXmppDiscoveryIq.h"
 #include "QXmppDiscoveryManager.h"
 #include "QXmppMessage.h"
 #include "QXmppMucData.h"
@@ -67,7 +66,7 @@ class QXMPP_EXPORT QXmppMucManagerV2 : public QXmppClientExtension
 
 public:
     QXmppMucManagerV2();
-    ~QXmppMucManagerV2();
+    ~QXmppMucManagerV2() override;
 
     QXmppDiscoServicesWatch watchServices() const;
 
@@ -91,7 +90,7 @@ public:
         state is kept up to date automatically in the meantime. A left room is still returned
         as long as another handle to it exists, with its last known state.
     */
-    std::optional<QXmppMucRoomV2> findRoom(const QString &jid);
+    std::optional<QXmppMucRoomV2> findRoom(const QString &jid) const;
 
     QXmppTask<QXmpp::Result<QXmppMucRoomV2>> joinRoom(const QString &jid, const QString &nickname,
                                                       const QXmpp::Muc::JoinOptions &options = {});
@@ -209,7 +208,7 @@ private:
     \inmodule QXmpp
     \inheaderfile QXmppMucManagerV2.h
 
-    \brief Handle to a \xep{0045}{Multi-User Chat} room. Copyable value type backed by a \c shared_ptr.
+    \brief Handle to a \xep{0045}{Multi-User Chat} room. Copies refer to the same room.
 
     A handle is obtained from QXmppMucManagerV2::joinRoom(), QXmppMucManagerV2::createRoom(), or
     QXmppMucManagerV2::findRoom(). It owns a strong reference to the underlying room state so its
@@ -250,9 +249,11 @@ private:
     QXmppMucManagerV2::participantLeft() (or the convenience helpers onParticipantJoined() /
     onParticipantLeft()) to be notified of changes.
 
-    \note QXmppMucManagerV2 itself must remain alive while handles are in use — the handles
-    own the data but the manager owns the signal infrastructure. Accessing a handle after the
-    manager is destroyed is undefined behavior.
+    Handles can be kept after the QXmppMucManagerV2 has been destroyed or removed from the client.
+    The last known state can still be read, all actions fail with
+    QXmpp::Muc::Error::ManagerUnavailable or QXmpp::Muc::Error::NotJoined.
+
+    Like the client, the manager and the handles must only be used in one thread.
 
     \warning THIS API IS NOT FINALIZED YET and may still change in incompatible ways
     before it is released.
@@ -295,43 +296,43 @@ public:
     QBindable<QStringList> contactJids() const;
     QBindable<std::optional<QXmppMucRoomInfo>> roomInfo() const;
     QBindable<std::optional<QXmppMucRoomConfig>> roomConfig() const;
-    void setWatchRoomConfig(bool watch);
+    void setWatchRoomConfig(bool watch) const;
     bool isWatchingRoomConfig() const;
 
     QXmpp::Muc::MembersWatch watchMembers() const;
 
     QBindable<QStringList> avatarHashes() const;
     QBindable<std::optional<QXmpp::Muc::Avatar>> avatar() const;
-    void setWatchAvatar(bool watch);
+    void setWatchAvatar(bool watch) const;
     bool isWatchingAvatar() const;
-    QXmppTask<QXmpp::Result<>> setAvatar(std::optional<QXmpp::Muc::Avatar> avatar);
+    QXmppTask<QXmpp::Result<>> setAvatar(std::optional<QXmpp::Muc::Avatar> avatar) const;
 
-    QXmppTask<QXmpp::Result<>> setSubject(const QString &subject);
-    QXmppTask<QXmpp::Result<>> setNickname(const QString &nickname);
-    QXmppTask<QXmpp::SendResult> setPresence(QXmppPresence presence);
-    QXmppTask<QXmpp::Result<>> leave();
+    QXmppTask<QXmpp::Result<>> setSubject(const QString &subject) const;
+    QXmppTask<QXmpp::Result<>> setNickname(const QString &nickname) const;
+    QXmppTask<QXmpp::SendResult> setPresence(QXmppPresence presence) const;
+    QXmppTask<QXmpp::Result<>> leave() const;
 
-    QXmppTask<QXmpp::Result<>> moderateMessage(const QString &stanzaId, const QString &reason = {});
+    QXmppTask<QXmpp::Result<>> moderateMessage(const QString &stanzaId, const QString &reason = {}) const;
 
-    QXmppTask<QXmpp::Result<>> setRole(const QXmppMucParticipant &participant, QXmpp::Muc::Role role, const QString &reason = {});
-    QXmppTask<QXmpp::Result<>> setRoles(const QList<QXmpp::Muc::Item> &items);
-    QXmppTask<QXmpp::Result<>> setAffiliation(const QString &jid, QXmpp::Muc::Affiliation affiliation, const QString &reason = {});
-    QXmppTask<QXmpp::Result<>> setAffiliations(const QList<QXmpp::Muc::Item> &items);
-    QXmppTask<QXmpp::Result<QList<QXmpp::Muc::Item>>> requestAffiliationList(QXmpp::Muc::Affiliation affiliation);
-    QXmppTask<QXmpp::Result<QString>> requestReservedNickname();
-    QXmppTask<QXmpp::Result<QXmppDataForm>> requestRegistrationForm();
-    QXmppTask<QXmpp::Result<>> submitRegistration(const QXmppDataForm &form);
+    QXmppTask<QXmpp::Result<>> setRole(const QXmppMucParticipant &participant, QXmpp::Muc::Role role, const QString &reason = {}) const;
+    QXmppTask<QXmpp::Result<>> setRoles(const QList<QXmpp::Muc::Item> &items) const;
+    QXmppTask<QXmpp::Result<>> setAffiliation(const QString &jid, QXmpp::Muc::Affiliation affiliation, const QString &reason = {}) const;
+    QXmppTask<QXmpp::Result<>> setAffiliations(const QList<QXmpp::Muc::Item> &items) const;
+    QXmppTask<QXmpp::Result<QList<QXmpp::Muc::Item>>> requestAffiliationList(QXmpp::Muc::Affiliation affiliation) const;
+    QXmppTask<QXmpp::Result<QString>> requestReservedNickname() const;
+    QXmppTask<QXmpp::Result<QXmppDataForm>> requestRegistrationForm() const;
+    QXmppTask<QXmpp::Result<>> submitRegistration(const QXmppDataForm &form) const;
 
-    QXmppTask<QXmpp::SendResult> requestVoice();
-    QXmppTask<QXmpp::SendResult> answerVoiceRequest(const QXmppMucVoiceRequest &request, bool allow);
-    QXmppTask<QXmpp::Result<QXmppMessage>> invite(QString jid, QString reason = {}, QXmppMessage message = {});
-    QXmppTask<QXmpp::Result<QXmppMessage>> sendDirectInvitation(QString to, QXmpp::Muc::DirectInvitation invitation = {}, QXmppMessage message = {});
-    QXmppTask<QXmpp::Result<QXmppMessage>> sendMediatedInvitation(QXmpp::Muc::Invite invite, QXmppMessage message = {});
+    QXmppTask<QXmpp::SendResult> requestVoice() const;
+    QXmppTask<QXmpp::SendResult> answerVoiceRequest(const QXmppMucVoiceRequest &request, bool allow) const;
+    QXmppTask<QXmpp::Result<QXmppMessage>> invite(QString jid, QString reason = {}, QXmppMessage message = {}) const;
+    QXmppTask<QXmpp::Result<QXmppMessage>> sendDirectInvitation(QString to, QXmpp::Muc::DirectInvitation invitation = {}, QXmppMessage message = {}) const;
+    QXmppTask<QXmpp::Result<QXmppMessage>> sendMediatedInvitation(QXmpp::Muc::Invite invite, QXmppMessage message = {}) const;
 
-    QXmppTask<QXmpp::Result<QXmppMucRoomConfig>> requestRoomConfig(bool watch = false);
-    QXmppTask<QXmpp::Result<>> setRoomConfig(const QXmppMucRoomConfig &config);
-    QXmppTask<QXmpp::Result<>> cancelRoomCreation();
-    QXmppTask<QXmpp::Result<>> destroyRoom(const QString &reason = {}, const QString &alternateJid = {});
+    QXmppTask<QXmpp::Result<QXmppMucRoomConfig>> requestRoomConfig(bool watch = false) const;
+    QXmppTask<QXmpp::Result<>> setRoomConfig(const QXmppMucRoomConfig &config) const;
+    QXmppTask<QXmpp::Result<>> cancelRoomCreation() const;
+    QXmppTask<QXmpp::Result<>> destroyRoom(QString reason = {}, QString alternateJid = {}) const;
 
     /*!
         Connects \a f to the QXmppMucManagerV2::participantJoined() signal, filtered for this room,
@@ -341,6 +342,9 @@ public:
     QMetaObject::Connection onParticipantJoined(QObject *context, Func &&f) const
     {
         auto *manager = this->manager();
+        if (!manager) {
+            return {};
+        }
         return QObject::connect(manager, &QXmppMucManagerV2::participantJoined, context, [jid = jid(), f = std::forward<Func>(f)](const QString &roomJid, const QXmppMucParticipant &participant) {
             if (roomJid == jid) {
                 f(participant);
@@ -356,6 +360,9 @@ public:
     QMetaObject::Connection onParticipantLeft(QObject *context, Func &&f) const
     {
         auto *manager = this->manager();
+        if (!manager) {
+            return {};
+        }
         return QObject::connect(manager, &QXmppMucManagerV2::participantLeft, context, [jid = jid(), f = std::forward<Func>(f)](const QString &roomJid, const QXmppMucParticipant &participant, QXmpp::Muc::LeaveReason reason) {
             if (roomJid == jid) {
                 f(participant, reason);
@@ -365,6 +372,16 @@ public:
 
     QString jid() const;
     QXmppMucManagerV2 *manager() const;
+
+    /*!
+        Returns whether \a a and \a b refer to the same room of the same manager. This does not
+        change while a handle exists, also not by leaving and joining the room again.
+
+        \since QXmpp 1.18
+    */
+    friend bool operator==(const QXmppMucRoomV2 &a, const QXmppMucRoomV2 &b) noexcept { return a.m_data == b.m_data; }
+    /*! Returns the hash of \a room with \a seed. \since QXmpp 1.18 */
+    friend size_t qHash(const QXmppMucRoomV2 &room, size_t seed = 0) noexcept { return ::qHash(room.m_data.get(), seed); }
 
 private:
     explicit QXmppMucRoomV2(std::shared_ptr<QXmpp::Private::MucRoomData> data)
@@ -388,9 +405,9 @@ private:
     Each participant handle owns a strong reference to its participant data, so it is safe to
     hold across participants coming and going.
 
-    \note QXmppMucManagerV2 must remain alive while participant handles are in use — the handles
-    own the data but the manager owns the signal infrastructure. Accessing a handle after the
-    manager is destroyed is undefined behavior.
+    When a room is rejoined automatically, handles are kept for the occupants that are still in the
+    room. They are identified by their occupant ID or real JID. If the room provides neither of
+    them, only the nickname is known, which someone else may have taken over meanwhile.
 
     \warning THIS API IS NOT FINALIZED YET and may still change in incompatible ways
     before it is released.
@@ -429,6 +446,16 @@ public:
         It changes with the nickname().
     */
     QXmpp::Jid occupantJid() const;
+
+    /*!
+        Returns whether \a a and \a b refer to the same occupant. This does not change when the
+        occupant changes the nickname or the room is rejoined automatically.
+
+        \since QXmpp 1.18
+    */
+    friend bool operator==(const QXmppMucParticipant &a, const QXmppMucParticipant &b) noexcept { return a.m_data == b.m_data; }
+    /*! Returns the hash of \a participant with \a seed. \since QXmpp 1.18 */
+    friend size_t qHash(const QXmppMucParticipant &participant, size_t seed = 0) noexcept { return ::qHash(participant.m_data.get(), seed); }
 
 private:
     explicit QXmppMucParticipant(std::shared_ptr<QXmpp::Private::MucParticipantData> data)

@@ -66,6 +66,7 @@ struct QXmppMucManagerV2Private {
 
     void handleInvitation(const QXmppMessage &message);
     QXmppDiscoveryManager *disco();
+    static std::optional<QXmppError> managerError(const QXmpp::Private::MucRoomData &data);
 
     // Room lifetime — see the big header comment on activeRooms/inactiveRooms above.
     std::shared_ptr<QXmpp::Private::MucRoomData> lookupRoom(const QString &jid);

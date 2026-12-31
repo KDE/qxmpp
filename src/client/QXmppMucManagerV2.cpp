@@ -947,7 +947,7 @@ static Result<QString> normalizeNickname(const Jid &roomJid, const QString &nick
     via the QXmppMucRoomV2::roomConfig() bindable.
 
     \code
-    r.requestRoomConfig(true).then(this, [r](auto result) mutable {
+    r.requestRoomConfig(true).then(this, [r](auto result) {
         if (auto *config = std::get_if<QXmppMucRoomConfig>(&result)) {
             config->setMaxUsers(50);
             r.setRoomConfig(*config);
@@ -1017,7 +1017,20 @@ QXmppMucManagerV2::QXmppMucManagerV2()
     });
 }
 
-QXmppMucManagerV2::~QXmppMucManagerV2() = default;
+QXmppMucManagerV2::~QXmppMucManagerV2()
+{
+    // The handles keep the last known state. The client may already be destroyed, so no observers
+    // are notified.
+    for (const auto &[_, room] : d->activeRooms) {
+        room->state = MucRoomState::NotJoined;
+        room->manager = nullptr;
+    }
+    for (const auto &[_, weakRoom] : d->inactiveRooms) {
+        if (auto room = weakRoom.lock()) {
+            room->manager = nullptr;
+        }
+    }
+}
 
 /*!
     Returns a watch on the MUC services of the own server.
@@ -1595,7 +1608,7 @@ void QXmppMucManagerV2::onUnregistered(QXmppClient *client)
     disconnect(client, nullptr, this, nullptr);
 }
 
-std::optional<QXmppMucRoomV2> QXmppMucManagerV2::findRoom(const QString &jid)
+std::optional<QXmppMucRoomV2> QXmppMucManagerV2::findRoom(const QString &jid) const
 {
     if (auto data = d->lookupRoom(jidBare(jid))) {
         return QXmppMucRoomV2(std::move(data));
@@ -1630,6 +1643,15 @@ void QXmppMucManagerV2Private::handleInvitation(const QXmppMessage &message)
             Q_EMIT q->invitationReceived(roomJid, *userQuery->invite(), userQuery->password(), message);
         }
     });
+}
+
+// Room handles may outlive the manager or its registration.
+std::optional<QXmppError> QXmppMucManagerV2Private::managerError(const MucRoomData &data)
+{
+    if (!data.manager || !data.manager->client()) {
+        return QXmppError { u"The MUC manager has been removed from the client."_s, Muc::Error::ManagerUnavailable };
+    }
+    return {};
 }
 
 QXmppDiscoveryManager *QXmppMucManagerV2Private::disco()
@@ -3467,12 +3489,6 @@ void QXmppMucManagerV2Private::handleMessageTimeout(const QString &roomJid, cons
 // MucRoom
 //
 
-static bool isRoomJoined(QXmppMucManagerV2Private *d, const QString &jid)
-{
-    auto itr = d->activeRooms.find(jid);
-    return itr != d->activeRooms.end() && itr->second->state == MucRoomState::Joined;
-}
-
 /*!
     Returns the room JID this handle refers to.
 */
@@ -3482,7 +3498,7 @@ QString QXmppMucRoomV2::jid() const
 }
 
 /*!
-    Returns the manager that owns this room's state.
+    Returns the manager that owns this room's state, or \c nullptr if it has been destroyed.
 */
 QXmppMucManagerV2 *QXmppMucRoomV2::manager() const
 {
@@ -3851,11 +3867,11 @@ QBindable<std::optional<QXmppMucRoomConfig>> QXmppMucRoomV2::roomConfig() const
     \sa roomConfig(), requestRoomConfig()
     \since QXmpp 1.16
 */
-void QXmppMucRoomV2::setWatchRoomConfig(bool watch)
+void QXmppMucRoomV2::setWatchRoomConfig(bool watch) const
 {
     const bool needsFetch = watch && !m_data->watchingRoomConfig;
     m_data->watchingRoomConfig = watch;
-    if (needsFetch) {
+    if (needsFetch && !QXmppMucManagerV2Private::managerError(*m_data)) {
         m_data->manager->d->fetchRoomConfigSubscribed(m_data->roomJid);
     }
 }
@@ -3924,11 +3940,11 @@ QBindable<std::optional<QXmpp::Muc::Avatar>> QXmppMucRoomV2::avatar() const
     \sa avatar(), avatarHashes()
     \since QXmpp 1.16
 */
-void QXmppMucRoomV2::setWatchAvatar(bool watch)
+void QXmppMucRoomV2::setWatchAvatar(bool watch) const
 {
     const bool needsFetch = watch && !m_data->watchingAvatar && m_data->roomInfo.value().has_value() && !m_data->fetchingAvatar && m_data->avatarOutdated;
     m_data->watchingAvatar = watch;
-    if (needsFetch) {
+    if (needsFetch && !QXmppMucManagerV2Private::managerError(*m_data)) {
         m_data->manager->d->fetchAvatar(m_data->roomJid);
     }
 }
@@ -3956,8 +3972,11 @@ bool QXmppMucRoomV2::isWatchingAvatar() const
 
     \since QXmpp 1.16
 */
-QXmppTask<QXmpp::Result<>> QXmppMucRoomV2::setAvatar(std::optional<QXmpp::Muc::Avatar> newAvatar)
+QXmppTask<QXmpp::Result<>> QXmppMucRoomV2::setAvatar(std::optional<QXmpp::Muc::Avatar> newAvatar) const
 {
+    if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
+        return makeReadyTask<Result<>>(std::move(*error));
+    }
     QXmppVCardIq vCardIq;
     vCardIq.setTo(m_data->roomJid);
     vCardIq.setFrom({});
@@ -4072,7 +4091,8 @@ Muc::MembersWatch QXmppMucRoomV2::watchMembers() const
         watch->room = m_data;
         m_data->membersWatch = watch;
     }
-    if (auto *d = m_data->manager->d.get(); d->isJoined(*m_data)) {
+    if (m_data->state == MucRoomState::Joined) {
+        auto *d = m_data->manager->d.get();
         // retries after an error
         d->requestAffiliations(*m_data);
         m_data->updateMembers();
@@ -4151,7 +4171,7 @@ QBindable<QList<Muc::Member>> Muc::MembersWatch::members() const
 
     \sa subject()
 */
-QXmppTask<Result<>> QXmppMucRoomV2::setSubject(const QString &subject)
+QXmppTask<Result<>> QXmppMucRoomV2::setSubject(const QString &subject) const
 {
     if (m_data->state != MucRoomState::Joined) {
         return makeReadyTask<Result<>>(notJoinedError());
@@ -4207,7 +4227,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setSubject(const QString &subject)
 
     \sa nickname()
 */
-QXmppTask<Result<>> QXmppMucRoomV2::setNickname(const QString &nickname)
+QXmppTask<Result<>> QXmppMucRoomV2::setNickname(const QString &nickname) const
 {
     if (m_data->state != MucRoomState::Joined) {
         return makeReadyTask<Result<>>(notJoinedError());
@@ -4262,7 +4282,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setNickname(const QString &nickname)
     An available presence is kept when changing the nickname and when the room is rejoined
     automatically, until the room is left.
 */
-QXmppTask<SendResult> QXmppMucRoomV2::setPresence(QXmppPresence presence)
+QXmppTask<SendResult> QXmppMucRoomV2::setPresence(QXmppPresence presence) const
 {
     if (m_data->state != MucRoomState::Joined) {
         return makeReadyTask<SendResult>(notJoinedError());
@@ -4282,10 +4302,9 @@ QXmppTask<SendResult> QXmppMucRoomV2::setPresence(QXmppPresence presence)
     The returned task completes when the server confirms the leave with a
     self-unavailable presence containing status code 110.
 */
-QXmppTask<Result<>> QXmppMucRoomV2::leave()
+QXmppTask<Result<>> QXmppMucRoomV2::leave() const
 {
-    auto itr = m_data->manager->d->activeRooms.find(m_data->roomJid);
-    if (itr == m_data->manager->d->activeRooms.end()) {
+    if (QXmppMucManagerV2Private::managerError(*m_data) || !m_data->manager->d->activeRooms.contains(m_data->roomJid)) {
         return makeReadyTask<Result<>>(notJoinedError());
     }
 
@@ -4337,8 +4356,11 @@ QXmppTask<Result<>> QXmppMucRoomV2::leave()
     The \a participant must still be in the room. Roles are identified by
     the participant's current nickname.
 */
-QXmppTask<Result<>> QXmppMucRoomV2::setRole(const QXmppMucParticipant &participant, QXmpp::Muc::Role role, const QString &reason)
+QXmppTask<Result<>> QXmppMucRoomV2::setRole(const QXmppMucParticipant &participant, QXmpp::Muc::Role role, const QString &reason) const
 {
+    if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
+        return makeReadyTask<Result<>>(std::move(*error));
+    }
     // someone else may use the nickname of an occupant who has left
     const auto nickname = participant.m_data->nickname.value();
     if (auto itr = m_data->participants.find(nickname); itr == m_data->participants.end() || itr->second != participant.m_data) {
@@ -4361,8 +4383,11 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRole(const QXmppMucParticipant &participa
     Each item must have its nick and role set. Role changes are transient
     and apply only for the current session.
 */
-QXmppTask<Result<>> QXmppMucRoomV2::setRoles(const QList<Muc::Item> &items)
+QXmppTask<Result<>> QXmppMucRoomV2::setRoles(const QList<Muc::Item> &items) const
 {
+    if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
+        return makeReadyTask<Result<>>(std::move(*error));
+    }
     return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = items } });
 }
 
@@ -4372,8 +4397,11 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRoles(const QList<Muc::Item> &items)
 
     Requires the Moderator role and room support; see canModerateMessages().
 */
-QXmppTask<Result<>> QXmppMucRoomV2::moderateMessage(const QString &stanzaId, const QString &reason)
+QXmppTask<Result<>> QXmppMucRoomV2::moderateMessage(const QString &stanzaId, const QString &reason) const
 {
+    if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
+        return makeReadyTask<Result<>>(std::move(*error));
+    }
     return m_data->manager->client()->sendIq(Iq::Set<MucModerateQuery> { .to = m_data->jid, .payload = MucModerateQuery { .stanzaId = stanzaId, .reason = reason } });
 }
 
@@ -4384,8 +4412,11 @@ QXmppTask<Result<>> QXmppMucRoomV2::moderateMessage(const QString &stanzaId, con
     Affiliation changes are persistent. The \a jid must be a bare JID.
     The user does not need to be currently in the room.
 */
-QXmppTask<Result<>> QXmppMucRoomV2::setAffiliation(const QString &jid, QXmpp::Muc::Affiliation affiliation, const QString &reason)
+QXmppTask<Result<>> QXmppMucRoomV2::setAffiliation(const QString &jid, QXmpp::Muc::Affiliation affiliation, const QString &reason) const
 {
+    if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
+        return makeReadyTask<Result<>>(std::move(*error));
+    }
     Muc::Item item;
     item.setJid(jid);
     item.setAffiliation(affiliation);
@@ -4402,8 +4433,11 @@ QXmppTask<Result<>> QXmppMucRoomV2::setAffiliation(const QString &jid, QXmpp::Mu
     Each item must have its jid and affiliation set. Affiliation changes are
     persistent and the users do not need to be currently in the room.
 */
-QXmppTask<Result<>> QXmppMucRoomV2::setAffiliations(const QList<Muc::Item> &items)
+QXmppTask<Result<>> QXmppMucRoomV2::setAffiliations(const QList<Muc::Item> &items) const
 {
+    if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
+        return makeReadyTask<Result<>>(std::move(*error));
+    }
     return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = items } });
 }
 
@@ -4416,8 +4450,11 @@ QXmppTask<Result<>> QXmppMucRoomV2::setAffiliations(const QList<Muc::Item> &item
 
     Only admins and owners are allowed to retrieve these lists.
 */
-QXmppTask<Result<QList<Muc::Item>>> QXmppMucRoomV2::requestAffiliationList(QXmpp::Muc::Affiliation affiliation)
+QXmppTask<Result<QList<Muc::Item>>> QXmppMucRoomV2::requestAffiliationList(QXmpp::Muc::Affiliation affiliation) const
 {
+    if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
+        co_return std::move(*error);
+    }
     Muc::Item item;
     item.setAffiliation(affiliation);
 
@@ -4434,8 +4471,11 @@ QXmppTask<Result<QList<Muc::Item>>> QXmppMucRoomV2::requestAffiliationList(QXmpp
 
     Returns the reserved nickname, or an empty string if no nickname is reserved.
 */
-QXmppTask<Result<QString>> QXmppMucRoomV2::requestReservedNickname()
+QXmppTask<Result<QString>> QXmppMucRoomV2::requestReservedNickname() const
 {
+    if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
+        co_return std::move(*error);
+    }
     auto result = co_await m_data->manager->d->disco()->info(m_data->roomJid, u"x-roomuser-item"_s, QXmppDiscoveryManager::CachePolicy::Strict).withContext(m_data->manager);
     if (auto *info = std::get_if<QXmppDiscoInfo>(&result)) {
         for (const auto &identity : info->identities()) {
@@ -4454,8 +4494,11 @@ QXmppTask<Result<QString>> QXmppMucRoomV2::requestReservedNickname()
 
     Returns the data form that needs to be filled in and submitted via submitRegistration().
 */
-QXmppTask<Result<QXmppDataForm>> QXmppMucRoomV2::requestRegistrationForm()
+QXmppTask<Result<QXmppDataForm>> QXmppMucRoomV2::requestRegistrationForm() const
 {
+    if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
+        co_return std::move(*error);
+    }
     auto result = co_await m_data->manager->client()->sendIq(Iq::Get<MucRegisterQuery> { .to = m_data->jid }).withContext(m_data->manager);
     if (auto *q = std::get_if<MucRegisterQuery>(&result)) {
         if (q->form) {
@@ -4473,8 +4516,11 @@ QXmppTask<Result<QXmppDataForm>> QXmppMucRoomV2::requestRegistrationForm()
     The \a form should be the form returned by requestRegistrationForm(), filled in by the user,
     with its type set to \c QXmppDataForm::Submit.
 */
-QXmppTask<Result<>> QXmppMucRoomV2::submitRegistration(const QXmppDataForm &form)
+QXmppTask<Result<>> QXmppMucRoomV2::submitRegistration(const QXmppDataForm &form) const
 {
+    if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
+        return makeReadyTask<Result<>>(std::move(*error));
+    }
     return m_data->manager->client()->sendIq(Iq::Set<MucRegisterQuery> { .to = m_data->jid, .payload = MucRegisterQuery { .form = form } });
 }
 
@@ -4492,9 +4538,9 @@ QXmppTask<Result<>> QXmppMucRoomV2::submitRegistration(const QXmppDataForm &form
 
     \since QXmpp 1.16
 */
-QXmppTask<SendResult> QXmppMucRoomV2::requestVoice()
+QXmppTask<SendResult> QXmppMucRoomV2::requestVoice() const
 {
-    if (!isRoomJoined(m_data->manager->d.get(), m_data->roomJid)) {
+    if (m_data->state != MucRoomState::Joined) {
         return makeReadyTask<SendResult>(notJoinedError());
     }
 
@@ -4520,9 +4566,9 @@ QXmppTask<SendResult> QXmppMucRoomV2::requestVoice()
 
     \since QXmpp 1.16
 */
-QXmppTask<SendResult> QXmppMucRoomV2::answerVoiceRequest(const QXmppMucVoiceRequest &request, bool allow)
+QXmppTask<SendResult> QXmppMucRoomV2::answerVoiceRequest(const QXmppMucVoiceRequest &request, bool allow) const
 {
-    if (!isRoomJoined(m_data->manager->d.get(), m_data->roomJid)) {
+    if (m_data->state != MucRoomState::Joined) {
         return makeReadyTask<SendResult>(notJoinedError());
     }
 
@@ -4568,14 +4614,14 @@ QXmppTask<SendResult> QXmppMucRoomV2::answerVoiceRequest(const QXmppMucVoiceRequ
     \sa canInvite(), sendDirectInvitation(), sendMediatedInvitation()
     \since QXmpp 1.18
 */
-QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::invite(QString jid, QString reason, QXmppMessage message)
+QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::invite(QString jid, QString reason, QXmppMessage message) const
 {
     // The handle may be a temporary that is gone when the coroutine resumes.
     auto data = m_data;
-    auto *d = data->manager->d.get();
-    if (!d->isJoined(*data)) {
+    if (data->state != MucRoomState::Joined) {
         co_return notJoinedError();
     }
+    auto *d = data->manager->d.get();
     if (!data->canInvite.value()) {
         co_return QXmppError { u"Not allowed to invite others to the room."_s };
     }
@@ -4651,14 +4697,14 @@ QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::invite(QString jid, QString reas
     \sa canInvite(), sendMediatedInvitation()
     \since QXmpp 1.18
 */
-QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::sendDirectInvitation(QString to, Muc::DirectInvitation invitation, QXmppMessage message)
+QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::sendDirectInvitation(QString to, Muc::DirectInvitation invitation, QXmppMessage message) const
 {
     // The handle may be a temporary that is gone when the coroutine resumes.
     auto data = m_data;
-    auto *d = data->manager->d.get();
-    if (!d->isJoined(*data)) {
+    if (data->state != MucRoomState::Joined) {
         co_return notJoinedError();
     }
+    auto *d = data->manager->d.get();
 
     if (data->isMembersOnly.value() || data->canSetAffiliations.value()) {
         const auto inviteeJid = jidBare(to);
@@ -4689,13 +4735,12 @@ QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::sendDirectInvitation(QString to,
     \sa canInvite(), sendDirectInvitation()
     \since QXmpp 1.18
 */
-QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::sendMediatedInvitation(QXmpp::Muc::Invite invite, QXmppMessage message)
+QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::sendMediatedInvitation(QXmpp::Muc::Invite invite, QXmppMessage message) const
 {
-    auto *d = m_data->manager->d.get();
-    if (!d->isJoined(*m_data)) {
+    if (m_data->state != MucRoomState::Joined) {
         return makeReadyTask<Result<QXmppMessage>>(notJoinedError());
     }
-    return d->sendMediatedInvitation(*m_data, std::move(invite), std::move(message));
+    return m_data->manager->d->sendMediatedInvitation(*m_data, std::move(invite), std::move(message));
 }
 
 /*!
@@ -4718,7 +4763,7 @@ QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::sendMediatedInvitation(QXmpp::Mu
     \sa setRoomConfig(), roomConfig(), setWatchRoomConfig()
     \since QXmpp 1.16
 */
-QXmppTask<Result<QXmppMucRoomConfig>> QXmppMucRoomV2::requestRoomConfig(bool watch)
+QXmppTask<Result<QXmppMucRoomConfig>> QXmppMucRoomV2::requestRoomConfig(bool watch) const
 {
     // The handle may be a temporary that is gone when the coroutine resumes.
     auto data = m_data;
@@ -4777,7 +4822,7 @@ QXmppTask<Result<QXmppMucRoomConfig>> QXmppMucRoomV2::requestRoomConfig(bool wat
 
     \since QXmpp 1.16
 */
-QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &config)
+QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &config) const
 {
     // The handle may be a temporary that is gone when the coroutine resumes.
     auto data = m_data;
@@ -4849,7 +4894,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &conf
 
     \since QXmpp 1.16
 */
-QXmppTask<Result<>> QXmppMucRoomV2::cancelRoomCreation()
+QXmppTask<Result<>> QXmppMucRoomV2::cancelRoomCreation() const
 {
     // The handle may be a temporary that is gone when the coroutine resumes.
     auto data = m_data;
@@ -4889,7 +4934,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::cancelRoomCreation()
 
     \since QXmpp 1.16
 */
-QXmppTask<Result<>> QXmppMucRoomV2::destroyRoom(const QString &reason, const QString &alternateJid)
+QXmppTask<Result<>> QXmppMucRoomV2::destroyRoom(QString reason, QString alternateJid) const
 {
     // The handle may be a temporary that is gone when the coroutine resumes.
     auto data = m_data;

@@ -268,6 +268,9 @@ private:
     // Shared-ownership lifetime safety
     Q_SLOT void handleSurvivesLeave();
     Q_SLOT void rejoinRevivesHandle();
+    Q_SLOT void handleSurvivesManager_data();
+    Q_SLOT void handleSurvivesManager();
+    Q_SLOT void handleIdentity();
     Q_SLOT void participantSnapshotAfterLeave();
     Q_SLOT void findRoomNulloptForUnknown();
     Q_SLOT void findRoomRevivesInactive();
@@ -8238,6 +8241,87 @@ void tst_QXmppMuc::avatarFetchFormerSession()
     QVERIFY(!room.avatar().value());
     injectVCard(id);
     QVERIFY(room.avatar().value());
+}
+
+void tst_QXmppMuc::handleSurvivesManager_data()
+{
+    QTest::addColumn<bool>("joined");
+    QTest::newRow("joined") << true;
+    QTest::newRow("left") << false;
+}
+
+void tst_QXmppMuc::handleSurvivesManager()
+{
+    QFETCH(bool, joined);
+
+    auto test = std::make_unique<TestClient>(true);
+    test->configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test->addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test->addNewExtension<QXmppMucManagerV2>();
+    const auto room = joinedRoom(*test, muc);
+    const auto self = *room.selfParticipant();
+    if (!joined) {
+        auto handle = room;
+        simulateLeave(*test, handle, room.jid(), u"thirdwitch"_s);
+    }
+    test.reset();
+
+    QCOMPARE(room.manager(), nullptr);
+    QCOMPARE(room.subject().value().text, u"Test"_s);
+    QCOMPARE(self.nickname().value(), u"thirdwitch"_s);
+
+    auto check = [](auto task, Muc::Error error) {
+        QVERIFY(task.isFinished());
+        QCOMPARE(std::get<QXmppError>(task.result()).template value<Muc::Error>(), error);
+    };
+    using enum Muc::Error;
+    check(room.setAvatar({}), ManagerUnavailable);
+    check(room.moderateMessage(u"1"_s), ManagerUnavailable);
+    check(room.setRole(self, Muc::Role::None), ManagerUnavailable);
+    check(room.setRoles({}), ManagerUnavailable);
+    check(room.setAffiliation(u"a@shakespeare.lit"_s, Muc::Affiliation::None), ManagerUnavailable);
+    check(room.setAffiliations({}), ManagerUnavailable);
+    check(room.requestAffiliationList(Muc::Affiliation::Member), ManagerUnavailable);
+    check(room.requestReservedNickname(), ManagerUnavailable);
+    check(room.requestRegistrationForm(), ManagerUnavailable);
+    check(room.submitRegistration({}), ManagerUnavailable);
+    check(room.setSubject(u"Subject"_s), NotJoined);
+    check(room.setNickname(u"a"_s), NotJoined);
+    check(room.setPresence({}), NotJoined);
+    check(room.leave(), NotJoined);
+    check(room.requestVoice(), NotJoined);
+    check(room.answerVoiceRequest({}, true), NotJoined);
+    check(room.invite(u"a@shakespeare.lit"_s), NotJoined);
+    check(room.sendDirectInvitation(u"a@shakespeare.lit"_s), NotJoined);
+    check(room.sendMediatedInvitation({}), NotJoined);
+    check(room.requestRoomConfig(), NotJoined);
+    check(room.setRoomConfig({}), NotJoined);
+    check(room.destroyRoom(), NotJoined);
+    room.setWatchRoomConfig(true);
+    room.setWatchAvatar(true);
+    room.watchMembers();
+    QObject context;
+    QVERIFY(!room.onParticipantJoined(&context, [](const auto &) { }));
+    QVERIFY(!room.onParticipantLeft(&context, [](const auto &, auto) { }));
+}
+
+void tst_QXmppMuc::handleIdentity()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+
+    const auto room = joinedRoom(test, muc);
+    const auto otherRoom = joinedRoom(test, muc, u"darkcave@chat.shakespeare.lit"_s);
+    QCOMPARE(muc->findRoom(room.jid()), std::optional(room));
+    QVERIFY(room != otherRoom);
+    QCOMPARE((QSet<QXmppMucRoomV2> { room, *muc->findRoom(room.jid()), otherRoom }).size(), 2);
+
+    const auto self = *room.selfParticipant();
+    QCOMPARE(room.participants(), QList<QXmppMucParticipant> { self });
+    QVERIFY(self != *otherRoom.selfParticipant());
+    QVERIFY((QSet<QXmppMucParticipant> { self }).contains(room.participants().first()));
 }
 
 void tst_QXmppMuc::rejoinRevivesHandle()
