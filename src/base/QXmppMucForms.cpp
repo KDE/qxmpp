@@ -447,8 +447,8 @@ void Muc::VoiceRequest::setNick(const QString &nick)
     Returns whether voice is granted or denied.
 
     This is \c nullopt in incoming requests (before the moderator has responded).
-    When the moderator calls QXmpp::Muc::Room::answerVoiceRequest(), this is set to
-    \c true (approve) or \c false (deny).
+    When the moderator calls QXmpp::Muc::Room::approveVoiceRequest() or denyVoiceRequest(), this is
+    set to \c true (approve) or \c false (deny).
 
 */
 std::optional<bool> Muc::VoiceRequest::requestAllow() const
@@ -461,7 +461,7 @@ std::optional<bool> Muc::VoiceRequest::requestAllow() const
     Sets whether the voice request is approved or denied via \a allow.
 
     Pass \c true to approve or \c false to deny. This is set internally by
-    QXmpp::Muc::Room::answerVoiceRequest() before sending the response form.
+    QXmpp::Muc::Room::approveVoiceRequest() or denyVoiceRequest() before sending the response form.
 
 */
 void Muc::VoiceRequest::setRequestAllow(std::optional<bool> allow)

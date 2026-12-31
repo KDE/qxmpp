@@ -51,7 +51,7 @@ public:
 
         // Service discovery runs after connecting. resolve() finishes once the services are
         // known and keeps them discovered until then.
-        m_muc->watchServices().resolve().then(this, [this](QList<QXmppDiscoService> services) {
+        m_muc->watchServices().resolve().then(this, [this](QList<Muc::Service> services) {
             onServicesLoaded(services);
         });
 
@@ -59,8 +59,7 @@ public:
     }
 
 private:
-    // The services include their full disco#info.
-    void onServicesLoaded(const QList<QXmppDiscoService> &services)
+    void onServicesLoaded(const QList<Muc::Service> &services)
     {
         if (services.isEmpty()) {
             qWarning() << "This server offers no MUC service — cannot create group chats.";
@@ -70,12 +69,8 @@ private:
 
         qDebug() << "MUC services:";
         for (const auto &service : services) {
-            qDebug() << " -" << service.jid;
-            for (const auto &identity : service.info.identities()) {
-                qDebug() << "   identity:" << identity.category() << identity.type() << identity.name();
-            }
-            qDebug() << "   supports unique room names:"
-                     << service.info.features().contains(QStringLiteral("http://jabber.org/protocol/muc#unique"));
+            qDebug() << " -" << service.jid << service.name
+                     << "supports unique room names:" << service.supportsUniqueRoomNames;
         }
 
         m_serviceJid = services.first().jid;
@@ -166,7 +161,9 @@ private:
     void destroyRoom()
     {
         // Drop this call to keep the room.
-        m_room->destroyRoom(QStringLiteral("Example finished")).then(this, [this](Result<> result) {
+        Muc::Destroy destroy;
+        destroy.setReason(QStringLiteral("Example finished"));
+        m_room->destroyRoom(destroy).then(this, [this](Result<> result) {
             if (const auto *error = std::get_if<QXmppError>(&result)) {
                 qWarning() << "Failed to destroy room:" << error->description;
             } else {

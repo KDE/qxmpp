@@ -838,7 +838,7 @@ std::optional<Muc::VoiceRequest> QXmppMessage::mucVoiceRequest() const
 
     This is primarily useful for constructing messages in tests or for forwarding stanzas.
     When responding to a received voice request as a moderator, use
-    QXmpp::Muc::Room::answerVoiceRequest() instead.
+    QXmpp::Muc::Room::approveVoiceRequest() and denyVoiceRequest() instead.
 
     \since QXmpp 1.16
 */

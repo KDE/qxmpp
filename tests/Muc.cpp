@@ -894,12 +894,8 @@ void tst_QXmppMuc::mucServiceDiscovery()
     QVERIFY(servicesChanged > 0);
     QVERIFY(stateChanged > 0);
 
-    const auto infos = watch.services().value();
-    QCOMPARE(infos.size(), 1);
-    QCOMPARE(infos.at(0).jid, u"chat.shakespeare.lit"_s);
-    QCOMPARE(infos.at(0).info.identities().size(), 1);
-    QCOMPARE(infos.at(0).info.identities().at(0).name(), u"Chatrooms"_s);
-    QVERIFY(infos.at(0).info.features().contains(u"http://jabber.org/protocol/muc#unique"_s));
+    const QList<Muc::Service> services { { u"chat.shakespeare.lit"_s, u"Chatrooms"_s, true } };
+    QCOMPARE(watch.services().value(), services);
 }
 
 void tst_QXmppMuc::mucServicesStaleOnReconnect()
@@ -1083,13 +1079,14 @@ void tst_QXmppMuc::joinRoomWithHistory()
 
     Muc::HistoryOptions historyOpts;
     historyOpts.setMaxStanzas(20);
+    historyOpts.setSeconds(std::chrono::minutes(3));
 
     auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { .history = historyOpts });
     test.ignore();  // disco#info IQ
     expectPresence(
         test,
         u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'>"
-        u"<history maxstanzas=\"20\"/></x></presence>"_s);
+        u"<history maxstanzas=\"20\" seconds=\"180\"/></x></presence>"_s);
 
     // Inject self-presence
     QXmppPresence selfPresence;
@@ -5582,7 +5579,7 @@ void tst_QXmppMuc::answerVoiceRequest()
     req.setRequestAllow(false);
 
     // Approve: moderator sends form back with muc#request_allow=true
-    auto task = room.answerVoiceRequest(req, true);
+    auto task = room.approveVoiceRequest(req);
     test.expect(u"<message to='coven@chat.shakespeare.lit' type='normal'>"
                 "<x xmlns='jabber:x:data' type='submit'>"
                 "<field type='hidden' var='FORM_TYPE'>"
@@ -5603,6 +5600,11 @@ void tst_QXmppMuc::answerVoiceRequest()
                 "</x>"
                 "</message>"_s);
     QVERIFY(!task.isFinished());
+
+    room.denyVoiceRequest(req);
+    QXmppMessage denial;
+    parsePacket(denial, test.takePacket().toUtf8());
+    QCOMPARE(denial.mucVoiceRequest()->requestAllow(), std::optional(false));
 }
 
 void tst_QXmppMuc::roomFeatureProperties()
@@ -5632,7 +5634,7 @@ void tst_QXmppMuc::roomFeatureProperties()
 
     // Before disco#info: defaults
     QVERIFY(!room.isNonAnonymous().value());
-    QVERIFY(room.isPublic().value());
+    QVERIFY(!room.isPublic().value());
     QVERIFY(!room.isMembersOnly().value());
     QVERIFY(!room.isModerated().value());
     QVERIFY(!room.isPersistent().value());
@@ -6206,10 +6208,15 @@ void tst_QXmppMuc::destroyRoom()
     auto *muc = test.addNewExtension<MucManager>();
     auto room = joinedRoom(test, muc);
 
-    auto task = room.destroyRoom(u"Meeting adjourned"_s, u"coven2@chat.shakespeare.lit"_s);
+    Muc::Destroy destroy;
+    destroy.setReason(u"Meeting adjourned"_s);
+    destroy.setAlternateRoom(u"coven2@chat.shakespeare.lit"_s);
+    destroy.setPassword(u"cauldronburn"_s);
+    auto task = room.destroyRoom(destroy);
     test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='set'>"
                 "<query xmlns='http://jabber.org/protocol/muc#owner'>"
                 "<destroy jid='coven2@chat.shakespeare.lit'>"
+                "<password>cauldronburn</password>"
                 "<reason>Meeting adjourned</reason>"
                 "</destroy>"
                 "</query></iq>"_s);
@@ -8438,7 +8445,7 @@ void tst_QXmppMuc::handleSurvivesManager()
     check(room.setPresence({}), NotJoined);
     check(room.leave(), NotJoined);
     check(room.requestVoice(), NotJoined);
-    check(room.answerVoiceRequest({}, true), NotJoined);
+    check(room.approveVoiceRequest({}), NotJoined);
     check(room.invite(u"a@shakespeare.lit"_s), NotJoined);
     check(room.sendDirectInvitation(u"a@shakespeare.lit"_s), NotJoined);
     check(room.sendMediatedInvitation({}), NotJoined);

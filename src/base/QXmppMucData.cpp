@@ -54,7 +54,9 @@ std::optional<HistoryOptions> HistoryOptions::fromDom(const QDomElement &el)
     };
     opts.m_maxChars = parseInt(u"maxchars"_s);
     opts.m_maxStanzas = parseInt(u"maxstanzas"_s);
-    opts.m_seconds = parseInt(u"seconds"_s);
+    if (const auto seconds = parseInt(u"seconds"_s)) {
+        opts.m_seconds = std::chrono::seconds(*seconds);
+    }
     if (el.hasAttribute(u"since"_s)) {
         opts.m_since = QXmppUtils::datetimeFromString(el.attribute(u"since"_s));
     }
@@ -67,7 +69,7 @@ void HistoryOptions::toXml(QXmlStreamWriter *writer) const
         u"history",
         OptionalAttribute { u"maxchars", m_maxChars },
         OptionalAttribute { u"maxstanzas", m_maxStanzas },
-        OptionalAttribute { u"seconds", m_seconds },
+        OptionalAttribute { u"seconds", m_seconds ? std::optional(qint64(m_seconds->count())) : std::nullopt },
         OptionalAttribute { u"since", m_since },
     });
 }

@@ -262,7 +262,7 @@ struct MucRoomData {
     bool nonAnonymousAnnounced = false;
     // only announced with status codes
     QProperty<bool> isLogged;
-    QProperty<bool> isPublic = QProperty<bool> { true };
+    QProperty<bool> isPublic;
     QProperty<bool> isMembersOnly;
     QProperty<bool> isModerated;
     QProperty<bool> isPersistent;
@@ -657,6 +657,22 @@ static QDateTime sentTime(const QXmppMessage &message)
 {
     const auto now = QDateTime::currentDateTimeUtc();
     return message.stamp().isValid() ? std::min(message.stamp().toUTC(), now) : now;
+}
+
+static QXmppDiscoServicesWatch watchMucServices(QXmppClient *client)
+{
+    return watchServices(client, Disco::Category::Conference, Disco::Type::Text, { QXmpp::Namespace::Muc });
+}
+
+template<typename Stanza>
+static QXmppTask<Result<>> sendWithoutAck(QXmppClient *client, Stanza &&stanza)
+{
+    return chain<Result<>>(client->send(std::forward<Stanza>(stanza)), client, [](SendResult &&result) -> Result<> {
+        if (auto *error = std::get_if<QXmppError>(&result)) {
+            return std::move(*error);
+        }
+        return Success();
+    });
 }
 
 static QXmppError notJoinedError()
@@ -1060,10 +1076,6 @@ MucManager::~MucManager()
     of the watch to distinguish a server without MUC services from a discovery that has not
     finished yet.
 
-    The services include their full \xep{0030}{Service Discovery} info, e.g. to check whether a
-    service supports \xep{0307}{Unique Room Names} before creating a room without an explicit
-    name.
-
     A server with no MUC service cannot host group chats at all. Whether a particular user may
     create rooms on a service is server policy and is not advertised anywhere in
     \xep{0045}{Multi-User Chat}, so that only becomes visible when createRoom() fails.
@@ -1071,15 +1083,23 @@ MucManager::~MucManager()
     \code
     auto watch = muc->watchServices();
     for (const auto &service : co_await watch.resolve()) {
-        qDebug() << service.jid << service.info.features();
+        qDebug() << service.jid << service.name;
     }
     \endcode
 
     \since QXmpp 1.18
 */
-QXmppDiscoServicesWatch MucManager::watchServices() const
+Disco::ServicesWatch<Muc::Service> MucManager::watchServices() const
 {
-    return Private::watchServices(client(), Disco::Category::Conference, Disco::Type::Text, { QXmpp::Namespace::Muc });
+    return { watchMucServices(client()), [](const QXmppDiscoService &service) {
+                const auto identities = service.info.identities();
+                auto identity = std::ranges::find_if(identities, [](const auto &identity) { return identity.category() == u"conference"; });
+                return Muc::Service {
+                    service.jid,
+                    identity != identities.end() ? identity->name() : QString(),
+                    service.info.features().contains(ns_muc_unique),
+                };
+            } };
 }
 
 /*!
@@ -1586,7 +1606,7 @@ bool MucManager::handleMessage(const QXmppMessage &uncheckedMessage, bool encryp
 
     \since QXmpp 1.16
 */
-QXmppTask<SendResult> MucManager::declineInvitation(const QString &roomJid, QXmpp::Muc::Decline decline)
+QXmppTask<Result<>> MucManager::declineInvitation(const QString &roomJid, QXmpp::Muc::Decline decline)
 {
     QXmppMessage message;
     message.setTo(roomJid);
@@ -1594,7 +1614,7 @@ QXmppTask<SendResult> MucManager::declineInvitation(const QString &roomJid, QXmp
     QXmpp::Muc::UserQuery ue;
     ue.setDecline(std::move(decline));
     message.setMucUserQuery(std::move(ue));
-    return client()->send(std::move(message));
+    return sendWithoutAck(client(), std::move(message));
 }
 
 void MucManager::onRegistered(QXmppClient *client)
@@ -1603,7 +1623,7 @@ void MucManager::onRegistered(QXmppClient *client)
     QX_ALWAYS_ASSERT(disco);
 
     // the deprecated mucServices() needs the services all the time
-    d->servicesWatch = watchServices();
+    d->servicesWatch = watchMucServices(client);
     d->mucServiceInfos.setBinding([this]() {
         return d->servicesWatch.services().value();
     });
@@ -3762,7 +3782,7 @@ QBindable<bool> Muc::Room::isNonAnonymous() const
     Populated from the \c muc_public disco feature on join and re-fetched
     on status code 104.
 
-    Defaults to \c true until disco\#info arrives.
+    Defaults to \c false until disco\#info arrives.
 
     \since QXmpp 1.16
 */
@@ -4348,17 +4368,17 @@ QXmppTask<Result<>> Muc::Room::setNickname(const QString &nickname) const
     An available presence is kept when changing the nickname and when the room is rejoined
     automatically, until the room is left.
 */
-QXmppTask<SendResult> Muc::Room::setPresence(QXmppPresence presence) const
+QXmppTask<Result<>> Muc::Room::setPresence(QXmppPresence presence) const
 {
     if (m_data->state != MucRoomState::Joined) {
-        return makeReadyTask<SendResult>(notJoinedError());
+        return makeReadyTask<Result<>>(notJoinedError());
     }
 
     if (presence.type() == QXmppPresence::Available) {
         m_data->ownPresence = presence;
     }
     presence.setTo(m_data->roomJid + u'/' + m_data->nickname.value());
-    return m_data->manager->client()->send(std::move(presence));
+    return sendWithoutAck(m_data->manager->client(), std::move(presence));
 }
 
 /*!
@@ -4644,47 +4664,55 @@ QXmppTask<Result<>> Muc::Room::submitRegistration(const QXmppDataForm &form) con
     Requests voice in a moderated room as a visitor.
 
     Sends a \c muc#request data form to the room. The MUC service forwards an
-    approval form to all moderators, who can then call answerVoiceRequest()
-    to grant or deny voice.
+    approval form to all moderators, who can then call approveVoiceRequest()
+    or denyVoiceRequest().
 
-    The returned task reflects the stream-management acknowledgement:
-    QXmpp::SendSuccess::acknowledged is \c true once the server has confirmed
-    receipt. Returns an error task immediately if the room is not currently joined.
+    The returned task finishes when the message has been sent. It fails if the room is not joined.
 
     \since QXmpp 1.16
 */
-QXmppTask<SendResult> Muc::Room::requestVoice() const
+QXmppTask<Result<>> Muc::Room::requestVoice() const
 {
     if (m_data->state != MucRoomState::Joined) {
-        return makeReadyTask<SendResult>(notJoinedError());
+        return makeReadyTask<Result<>>(notJoinedError());
     }
 
     QXmppMessage message;
     message.setTo(m_data->roomJid);
     message.setType(QXmppMessage::Normal);
     message.setMucVoiceRequest(Muc::VoiceRequest {});
-    return m_data->manager->client()->send(std::move(message));
+    return sendWithoutAck(m_data->manager->client(), std::move(message));
 }
 
 /*!
+    Approves a voice \a request of a visitor as a moderator, the visitor becomes a participant.
 
-    Approves or denies a voice request as a moderator.
+    The returned task finishes when the message has been sent. It fails if the room is not joined.
 
-    Sends the \a request form back to the room with \c muc#request_allow set to
-    \a allow. If \a allow is \c true the MUC service promotes the visitor to
-    participant; if \c false the request is denied and the visitor remains a
-    visitor.
-
-    The returned task reflects the stream-management acknowledgement:
-    QXmpp::SendSuccess::acknowledged is \c true once the server has confirmed
-    receipt. Returns an error task immediately if the room is not currently joined.
-
-    \since QXmpp 1.16
+    \since QXmpp 1.18
 */
-QXmppTask<SendResult> Muc::Room::answerVoiceRequest(const Muc::VoiceRequest &request, bool allow) const
+QXmppTask<Result<>> Muc::Room::approveVoiceRequest(const Muc::VoiceRequest &request) const
+{
+    return answerVoiceRequest(request, true);
+}
+
+/*!
+    Denies a voice \a request of a visitor as a moderator.
+
+    The returned task finishes when the message has been sent. It fails if the room is not joined.
+
+    \since QXmpp 1.18
+*/
+QXmppTask<Result<>> Muc::Room::denyVoiceRequest(const Muc::VoiceRequest &request) const
+{
+    return answerVoiceRequest(request, false);
+}
+
+// Sends the form of the request back to the room.
+QXmppTask<Result<>> Muc::Room::answerVoiceRequest(const Muc::VoiceRequest &request, bool allow) const
 {
     if (m_data->state != MucRoomState::Joined) {
-        return makeReadyTask<SendResult>(notJoinedError());
+        return makeReadyTask<Result<>>(notJoinedError());
     }
 
     auto response = request;
@@ -4694,7 +4722,7 @@ QXmppTask<SendResult> Muc::Room::answerVoiceRequest(const Muc::VoiceRequest &req
     message.setTo(m_data->roomJid);
     message.setType(QXmppMessage::Normal);
     message.setMucVoiceRequest(std::move(response));
-    return m_data->manager->client()->send(std::move(message));
+    return sendWithoutAck(m_data->manager->client(), std::move(message));
 }
 
 /*!
@@ -5042,14 +5070,14 @@ QXmppTask<Result<>> Muc::Room::cancelRoomCreation() const
     Destroys the MUC room on the server.
 
     Only valid in the \c Joined state. Sends a destroy IQ to the MUC service.
-    An optional \a reason and an \a alternateJid can be provided; the alternate
-    JID is sent to occupants so they may join an alternative room.
+    The occupants are told the reason and the alternate room with its password in \a destroy, if
+    set.
 
     QXmpp::MucManager::removedFromRoom() is not emitted for the room.
 
     \since QXmpp 1.16
 */
-QXmppTask<Result<>> Muc::Room::destroyRoom(QString reason, QString alternateJid) const
+QXmppTask<Result<>> Muc::Room::destroyRoom(Muc::Destroy destroy) const
 {
     // The handle may be a temporary that is gone when the coroutine resumes.
     auto data = m_data;
@@ -5059,7 +5087,7 @@ QXmppTask<Result<>> Muc::Room::destroyRoom(QString reason, QString alternateJid)
 
     data->destroying = true;
     const auto sessionId = data->sessionId;
-    auto result = co_await data->manager->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = data->jid, .payload = MucOwnerQuery { .destroy = MucOwnerDestroy { .alternateJid = alternateJid, .reason = reason } } }).withContext(data->manager);
+    auto result = co_await data->manager->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = data->jid, .payload = MucOwnerQuery { .destroy = MucOwnerDestroy { .alternateJid = destroy.alternateRoom(), .password = destroy.password(), .reason = destroy.reason() } } }).withContext(data->manager);
     if (data->sessionId == sessionId) {
         data->destroying = false;
     }

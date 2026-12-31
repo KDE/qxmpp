@@ -11,7 +11,6 @@
 #include "QXmppMucData.h"
 #include "QXmppMucForms.h"
 #include "QXmppPresence.h"
-#include "QXmppSendResult.h"
 #include "QXmppTask.h"
 
 #include <chrono>
@@ -35,6 +34,28 @@ namespace QXmpp::Muc {
 
 class Occupant;
 class Room;
+
+/*!
+    \struct QXmpp::Muc::Service
+    \inmodule QXmpp
+    \inheaderfile QXmppMucManagerV2.h
+
+    \brief Service hosting \xep{0045}{Multi-User Chat} rooms.
+
+    \sa QXmpp::MucManager::watchServices()
+    \since QXmpp 1.18
+*/
+struct Service {
+    /*! JID of the service, rooms can be created there. */
+    QString jid;
+    /*! Human-readable name of the service, may be empty. */
+    QString name;
+    /*! Whether the service generates room names (\xep{0307}{Unique Room Names for Multi-User Chat}). */
+    bool supportsUniqueRoomNames = false;
+
+    /*! Returns true if both are equal. */
+    bool operator==(const Service &) const = default;
+};
 
 class QXMPP_EXPORT MembersWatch
 {
@@ -71,7 +92,7 @@ public:
     MucManager();
     ~MucManager() override;
 
-    QXmppDiscoServicesWatch watchServices() const;
+    QXmpp::Disco::ServicesWatch<QXmpp::Muc::Service> watchServices() const;
 
 #if QXMPP_DEPRECATED_SINCE(1, 18)
     [[deprecated("Use watchServices()")]]
@@ -151,7 +172,8 @@ public:
         Emitted when a voice \a request is received in the joined moderated room at \a roomJid.
 
         This signal is only emitted for moderators. The moderator can approve or
-        deny the request by calling QXmpp::Muc::Room::answerVoiceRequest().
+        deny the request by calling QXmpp::Muc::Room::approveVoiceRequest() or
+        QXmpp::Muc::Room::denyVoiceRequest().
 
         \since QXmpp 1.16
     */
@@ -188,7 +210,7 @@ public:
     */
     Q_SIGNAL void directInvitationReceived(const QXmpp::Muc::DirectInvitation &invitation, const QString &from, const QXmppMessage &message);
 
-    QXmppTask<QXmpp::SendResult> declineInvitation(const QString &roomJid, QXmpp::Muc::Decline decline);
+    QXmppTask<QXmpp::Result<>> declineInvitation(const QString &roomJid, QXmpp::Muc::Decline decline);
 
 protected:
     void onRegistered(QXmppClient *client) override;
@@ -319,7 +341,7 @@ public:
 
     QXmppTask<QXmpp::Result<>> setSubject(const QString &subject) const;
     QXmppTask<QXmpp::Result<>> setNickname(const QString &nickname) const;
-    QXmppTask<QXmpp::SendResult> setPresence(QXmppPresence presence) const;
+    QXmppTask<QXmpp::Result<>> setPresence(QXmppPresence presence) const;
     QXmppTask<QXmpp::Result<>> leave() const;
 
     QXmppTask<QXmpp::Result<>> moderateMessage(const QString &stanzaId, const QString &reason = {}) const;
@@ -334,8 +356,9 @@ public:
     QXmppTask<QXmpp::Result<QXmppDataForm>> requestRegistrationForm() const;
     QXmppTask<QXmpp::Result<>> submitRegistration(const QXmppDataForm &form) const;
 
-    QXmppTask<QXmpp::SendResult> requestVoice() const;
-    QXmppTask<QXmpp::SendResult> answerVoiceRequest(const QXmpp::Muc::VoiceRequest &request, bool allow) const;
+    QXmppTask<QXmpp::Result<>> requestVoice() const;
+    QXmppTask<QXmpp::Result<>> approveVoiceRequest(const QXmpp::Muc::VoiceRequest &request) const;
+    QXmppTask<QXmpp::Result<>> denyVoiceRequest(const QXmpp::Muc::VoiceRequest &request) const;
     QXmppTask<QXmpp::Result<QXmppMessage>> invite(QString jid, QString reason = {}, QXmppMessage message = {}) const;
     QXmppTask<QXmpp::Result<QXmppMessage>> sendDirectInvitation(QString to, QXmpp::Muc::DirectInvitation invitation = {}, QXmppMessage message = {}) const;
     QXmppTask<QXmpp::Result<QXmppMessage>> sendMediatedInvitation(QXmpp::Muc::Invite invite, QXmppMessage message = {}) const;
@@ -343,7 +366,7 @@ public:
     QXmppTask<QXmpp::Result<RoomConfig>> requestRoomConfig(bool watch = false) const;
     QXmppTask<QXmpp::Result<>> setRoomConfig(const RoomConfig &config) const;
     QXmppTask<QXmpp::Result<>> cancelRoomCreation() const;
-    QXmppTask<QXmpp::Result<>> destroyRoom(QString reason = {}, QString alternateJid = {}) const;
+    QXmppTask<QXmpp::Result<>> destroyRoom(QXmpp::Muc::Destroy destroy = {}) const;
 
     /*!
         Connects \a f to the QXmpp::MucManager::occupantJoined() signal, filtered for this room,
@@ -403,6 +426,9 @@ private:
     friend class QXmpp::MucManager;
     friend struct QXmpp::Private::MucManagerPrivate;
     friend class ::tst_QXmppMuc;
+
+    QXmppTask<QXmpp::Result<>> answerVoiceRequest(const QXmpp::Muc::VoiceRequest &request, bool allow) const;
+
     std::shared_ptr<QXmpp::Private::MucRoomData> m_data;
 };
 

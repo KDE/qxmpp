@@ -9,6 +9,7 @@
 #include "QXmppGlobal.h"
 #include "QXmppJid.h"
 
+#include <chrono>
 #include <optional>
 
 #include <QDateTime>
@@ -58,9 +59,9 @@ public:
     void setMaxStanzas(std::optional<int> value) { m_maxStanzas = value; }
 
     /*! Returns the seconds window for history, or \c std::nullopt if unrestricted. */
-    std::optional<int> seconds() const { return m_seconds; }
+    std::optional<std::chrono::seconds> seconds() const { return m_seconds; }
     /*! Sets the seconds window for history to \a value. Pass \c std::nullopt for unrestricted. */
-    void setSeconds(std::optional<int> value) { m_seconds = value; }
+    void setSeconds(std::optional<std::chrono::seconds> value) { m_seconds = value; }
 
     /*! Returns the earliest time to include in history, or \c std::nullopt if unrestricted. */
     std::optional<QDateTime> since() const { return m_since; }
@@ -74,7 +75,7 @@ public:
 private:
     std::optional<int> m_maxChars;
     std::optional<int> m_maxStanzas;
-    std::optional<int> m_seconds;
+    std::optional<std::chrono::seconds> m_seconds;
     std::optional<QDateTime> m_since;
 };
 
