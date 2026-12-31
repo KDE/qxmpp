@@ -216,6 +216,11 @@ struct MucMembersWatchData {
     QProperty<QList<Muc::Member>> members;
 };
 
+// Exists as long as the configuration or the avatar of a room is watched.
+struct MucRoomWatchData {
+    std::shared_ptr<MucRoomData> room;
+};
+
 static bool isMemberAffiliation(Muc::Affiliation affiliation)
 {
     using enum Muc::Affiliation;
@@ -290,10 +295,10 @@ struct MucRoomData {
     QProperty<std::optional<Muc::RoomInfo>> roomInfo;
     // Room config — populated when subscribeToRoomConfig(true) is called, re-fetched on status 104
     QProperty<std::optional<Muc::RoomConfig>> roomConfig;
-    bool watchingRoomConfig = false;
+    std::weak_ptr<MucRoomWatchData> configWatch;
     bool fetchingRoomConfig = false;
     std::vector<QXmppPromise<Result<Muc::RoomConfig>>> roomConfigWaiters;
-    // Avatar — populated when setWatchAvatar(true) is called, re-fetched on status 104
+    // Avatar — populated while watched, re-fetched on status 104
     QProperty<QStringList> avatarHashes;
     QProperty<std::optional<QXmpp::Muc::Avatar>> avatar;
     bool supportsOccupantIds = false;
@@ -330,7 +335,7 @@ struct MucRoomData {
     // encrypted messages waiting in resolveRecipients() for the end of the join
     std::vector<QXmppPromise<void>> joinWaiters;
     bool supportsVCard = false;
-    bool watchingAvatar = false;
+    std::weak_ptr<MucRoomWatchData> avatarWatch;
     bool fetchingAvatar = false;
     bool avatarOutdated = true;
     // Convenience bindings derived from roomInfo
@@ -988,22 +993,23 @@ static Result<QString> normalizeNickname(const Jid &roomJid, const QString &nick
     The password of the room is the one used for joining, or set via
     QXmpp::Muc::Room::setRoomConfig() or received while watching the room configuration.
 
-    Received invitations of both kinds are reported via invitationReceived(). Clients may send both for the same room, only one of them should be
-    shown. Invitations to rooms that are joined or being joined are discarded (\xep{0249}{Direct
-    MUC Invitations} §4), like the copies of invitations sent by other own devices. Accept an
-    invitation by joining the room with joinRoom() and the password of the invitation, if any.
+    Received invitations of both kinds are reported via invitationReceived(). Clients may send
+    both for the same room, only one of them should be shown. Invitations to rooms that are joined
+    or being joined are discarded (\xep{0249}{Direct MUC Invitations} §4), like the
+    copies of invitations sent by other own devices. Accept an invitation by joining the room with
+    joinRoom() and the password of the invitation, if any.
     Mediated invitations can be declined with declineInvitation(); the inviting user is notified
     via invitationDeclined().
 
     \section1 Room configuration
 
     Call QXmpp::Muc::Room::requestRoomConfig() to retrieve a typed configuration form. Edit the
-    returned QXmpp::Muc::RoomConfig and submit it with QXmpp::Muc::Room::setRoomConfig(). Pass \c watch =
-    \c true (or call QXmpp::Muc::Room::setWatchRoomConfig()) to be notified of configuration changes
-    via the QXmpp::Muc::Room::roomConfig() bindable.
+    returned QXmpp::Muc::RoomConfig and submit it with QXmpp::Muc::Room::setRoomConfig(). Use
+    QXmpp::Muc::Room::watchConfig() to keep the configuration up to date while the returned watch
+    exists.
 
     \code
-    r.requestRoomConfig(true).then(this, [r](auto result) {
+    r.requestRoomConfig().then(this, [r](auto result) {
         if (auto *config = std::get_if<QXmpp::Muc::RoomConfig>(&result)) {
             config->setMaxUsers(50);
             r.setRoomConfig(*config);
@@ -1607,7 +1613,7 @@ bool MucManager::handleMessage(Messages::Context &context)
             // requests sent before the change must not be used
             DiscoInfoTracking::invalidate(client(), bareFrom);
             d->fetchRoomInfo(bareFrom);
-            if (data.watchingRoomConfig) {
+            if (!data.configWatch.expired()) {
                 d->fetchRoomConfigSubscribed(bareFrom);
             }
         }
@@ -2683,7 +2689,7 @@ void MucManagerPrivate::fetchRoomInfo(const QString &roomJid)
             if (data.avatarHashes.value() != oldHashes) {
                 data.avatarOutdated = true;
             }
-            if (data.watchingAvatar && !data.fetchingAvatar && data.avatarOutdated) {
+            if (!data.avatarWatch.expired() && !data.fetchingAvatar && data.avatarOutdated) {
                 fetchAvatar(roomJid);
             }
         }
@@ -2768,6 +2774,10 @@ void MucManagerPrivate::finishJoin(const QString &roomJid, MucRoomData &data)
     // the room may have been left meanwhile
     if (!data.membersWatch.expired() && isJoined(data)) {
         requestAffiliations(data);
+    }
+    // changes while not being in the room are not announced
+    if (!data.configWatch.expired() && isJoined(data) && !data.fetchingRoomConfig) {
+        fetchRoomConfigSubscribed(roomJid);
     }
 }
 
@@ -3990,13 +4000,12 @@ QBindable<std::optional<Muc::RoomInfo>> Muc::Room::roomInfo() const
 
     Returns the current room configuration form from \xep{0045}{Multi-User Chat}.
 
-    The form is populated after requestRoomConfig() or setWatchRoomConfig(true) has been called
-    and the initial fetch has completed. While watching is active, the form is automatically
-    re-fetched whenever a status code 104 (room configuration changed) is received.
+    This is the last known configuration: it is set by requestRoomConfig(), when creating a room and
+    while it is watched. It is only kept up to date while a watch of watchConfig() exists.
 
     Returns \c std::nullopt until the first response has arrived.
 
-    \sa requestRoomConfig(), setWatchRoomConfig()
+    \sa requestRoomConfig(), watchConfig()
     \since QXmpp 1.16
 */
 QBindable<std::optional<Muc::RoomConfig>> Muc::Room::roomConfig() const
@@ -4005,39 +4014,27 @@ QBindable<std::optional<Muc::RoomConfig>> Muc::Room::roomConfig() const
 }
 
 /*!
+    Watches the configuration of the room.
 
-    Enables or disables automatic room configuration updates based on \a watch.
+    The configuration is retrieved now, or once the room is joined, and again whenever the room
+    announces a change, as long as the returned watch or a copy of it exists. Only owners can
+    retrieve it (see canConfigureRoom()). requestRoomConfig() reports errors.
 
-    When set to \c true, status code 104 messages (room configuration changed)
-    will automatically trigger a re-fetch to keep roomConfig() current. If the
-    configuration has not been fetched yet, a fetch is triggered immediately
-    (fire-and-forget; use requestRoomConfig() if you need the result).
-
-    When set to \c false, disables auto-refresh. The last fetched configuration
-    remains available in roomConfig() but is no longer updated automatically.
-
-    \sa roomConfig(), requestRoomConfig()
-    \since QXmpp 1.16
+    \sa requestRoomConfig()
+    \since QXmpp 1.18
 */
-void Muc::Room::setWatchRoomConfig(bool watch) const
+Muc::RoomConfigWatch Muc::Room::watchConfig() const
 {
-    const bool needsFetch = watch && !m_data->watchingRoomConfig;
-    m_data->watchingRoomConfig = watch;
-    if (needsFetch && !MucManagerPrivate::managerError(*m_data)) {
-        m_data->manager->d->fetchRoomConfigSubscribed(m_data->roomJid);
+    auto watch = m_data->configWatch.lock();
+    if (!watch) {
+        watch = std::make_shared<MucRoomWatchData>(m_data);
+        m_data->configWatch = watch;
+        // changes have not been tracked before
+        if (m_data->state == MucRoomState::Joined && !m_data->fetchingRoomConfig) {
+            m_data->manager->d->fetchRoomConfigSubscribed(m_data->roomJid);
+        }
     }
-}
-
-/*!
-
-    Returns whether automatic room configuration updates are enabled.
-
-    \sa setWatchRoomConfig()
-    \since QXmpp 1.16
-*/
-bool Muc::Room::isWatchingRoomConfig() const
-{
-    return m_data->watchingRoomConfig;
+    return Muc::RoomConfigWatch(std::move(watch));
 }
 
 /*!
@@ -4051,7 +4048,7 @@ bool Muc::Room::isWatchingRoomConfig() const
     Returns an empty list until the first \c disco\#info response has arrived or if no avatar
     has been published.
 
-    \sa avatar(), setWatchAvatar()
+    \sa avatar(), watchAvatar()
     \since QXmpp 1.16
 */
 QBindable<QStringList> Muc::Room::avatarHashes() const
@@ -4063,14 +4060,13 @@ QBindable<QStringList> Muc::Room::avatarHashes() const
 
     Returns the cached room avatar.
 
-    Populated after setWatchAvatar(true) has been called and the vcard-temp fetch has completed.
-    Automatically re-fetched whenever a status code 104 (room configuration changed) causes the
-    avatar hashes to change.
+    This is the last known avatar. It is only retrieved and kept up to date while a watch of
+    watchAvatar() exists.
 
     Returns \c std::nullopt until the first fetch completes, or if the room has no avatar or the
     MUC service does not support vcard-temp.
 
-    \sa avatarHashes(), setWatchAvatar()
+    \sa avatarHashes(), watchAvatar()
     \since QXmpp 1.16
 */
 QBindable<std::optional<QXmpp::Muc::Avatar>> Muc::Room::avatar() const
@@ -4079,38 +4075,25 @@ QBindable<std::optional<QXmpp::Muc::Avatar>> Muc::Room::avatar() const
 }
 
 /*!
+    Watches the avatar of the room.
 
-    Enables or disables automatic avatar updates based on \a watch.
+    The avatar is retrieved once the room info is available, and again whenever its hashes change,
+    as long as the returned watch or a copy of it exists.
 
-    When set to \c true, the avatar is fetched immediately if the room info is already available
-    and the hashes have not been fetched yet. Whenever a status code 104 (room configuration
-    changed) causes the avatar hashes to change, the avatar is re-fetched automatically.
-
-    When set to \c false, auto-refresh is disabled. The last fetched avatar remains available in
-    avatar() but is no longer updated automatically.
-
-    \sa avatar(), avatarHashes()
-    \since QXmpp 1.16
+    \sa avatarHashes(), setAvatar()
+    \since QXmpp 1.18
 */
-void Muc::Room::setWatchAvatar(bool watch) const
+Muc::AvatarWatch Muc::Room::watchAvatar() const
 {
-    const bool needsFetch = watch && !m_data->watchingAvatar && m_data->roomInfo.value().has_value() && !m_data->fetchingAvatar && m_data->avatarOutdated;
-    m_data->watchingAvatar = watch;
-    if (needsFetch && !MucManagerPrivate::managerError(*m_data)) {
-        m_data->manager->d->fetchAvatar(m_data->roomJid);
+    auto watch = m_data->avatarWatch.lock();
+    if (!watch) {
+        watch = std::make_shared<MucRoomWatchData>(m_data);
+        m_data->avatarWatch = watch;
+        if (m_data->roomInfo.value() && !m_data->fetchingAvatar && m_data->avatarOutdated && !MucManagerPrivate::managerError(*m_data)) {
+            m_data->manager->d->fetchAvatar(m_data->roomJid);
+        }
     }
-}
-
-/*!
-
-    Returns whether automatic avatar updates are enabled.
-
-    \sa setWatchAvatar()
-    \since QXmpp 1.16
-*/
-bool Muc::Room::isWatchingAvatar() const
-{
-    return m_data->watchingAvatar;
+    return Muc::AvatarWatch(std::move(watch));
 }
 
 /*!
@@ -4250,6 +4233,70 @@ Muc::MembersWatch Muc::Room::watchMembers() const
         m_data->updateMembers();
     }
     return Muc::MembersWatch(std::move(watch));
+}
+
+/*!
+    \class QXmpp::Muc::RoomConfigWatch
+    \inmodule QXmpp
+    \inheaderfile QXmppMucManagerV2.h
+
+    \brief Watch of the configuration of a \xep{0045}{Multi-User Chat} room.
+
+    The configuration is retrieved and kept up to date while at least one watch of the room exists.
+    Copies share the same data. Destroy all of them, or replace them by a default-constructed one,
+    to stop watching.
+
+    \warning THIS API IS NOT FINALIZED YET and may still change in incompatible ways
+    before it is released.
+
+    \sa QXmpp::Muc::Room::watchConfig()
+    \since QXmpp 1.18
+*/
+
+/*! Constructs an empty watch that watches nothing. */
+Muc::RoomConfigWatch::RoomConfigWatch() = default;
+
+Muc::RoomConfigWatch::RoomConfigWatch(std::shared_ptr<MucRoomWatchData> data)
+    : d(std::move(data))
+{
+}
+
+/*! Returns the configuration, or \c std::nullopt if it is not known. */
+QBindable<std::optional<Muc::RoomConfig>> Muc::RoomConfigWatch::config() const
+{
+    return d ? &std::as_const(d->room->roomConfig) : QBindable<std::optional<Muc::RoomConfig>>();
+}
+
+/*!
+    \class QXmpp::Muc::AvatarWatch
+    \inmodule QXmpp
+    \inheaderfile QXmppMucManagerV2.h
+
+    \brief Watch of the avatar of a \xep{0045}{Multi-User Chat} room.
+
+    The avatar is retrieved and kept up to date while at least one watch of the room exists.
+    Copies share the same data. Destroy all of them, or replace them by a default-constructed one,
+    to stop watching.
+
+    \warning THIS API IS NOT FINALIZED YET and may still change in incompatible ways
+    before it is released.
+
+    \sa QXmpp::Muc::Room::watchAvatar()
+    \since QXmpp 1.18
+*/
+
+/*! Constructs an empty watch that watches nothing. */
+Muc::AvatarWatch::AvatarWatch() = default;
+
+Muc::AvatarWatch::AvatarWatch(std::shared_ptr<MucRoomWatchData> data)
+    : d(std::move(data))
+{
+}
+
+/*! Returns the avatar, or \c std::nullopt if it is not known. */
+QBindable<std::optional<Muc::Avatar>> Muc::AvatarWatch::avatar() const
+{
+    return d ? &std::as_const(d->room->avatar) : QBindable<std::optional<Muc::Avatar>>();
 }
 
 /*!
@@ -4963,19 +5010,13 @@ QXmppTask<Result<QXmppMessage>> Muc::Room::sendMediatedInvitation(QXmpp::Muc::In
     QXmpp::Muc::RoomConfig that can be edited and submitted via setRoomConfig().
     Also updates the roomConfig() bindable on success.
 
-    If watching is active (setWatchRoomConfig(true) or \a watch = \c true) and
-    the configuration has already been fetched, the cached value is returned
-    immediately without a network request. When watching is disabled the cached
-    value may be stale, so a fresh fetch is always performed in that case.
+    While the configuration is watched (see watchConfig()) or the room is being created, the
+    already received configuration is returned without a request.
 
-    If \a watch is \c true, enables automatic re-fetching on status code 104
-    (room configuration changed). Equivalent to calling setWatchRoomConfig(true)
-    before this call.
-
-    \sa setRoomConfig(), roomConfig(), setWatchRoomConfig()
+    \sa setRoomConfig(), roomConfig(), watchConfig()
     \since QXmpp 1.16
 */
-QXmppTask<Result<Muc::RoomConfig>> Muc::Room::requestRoomConfig(bool watch) const
+QXmppTask<Result<Muc::RoomConfig>> Muc::Room::requestRoomConfig() const
 {
     // The handle may be a temporary that is gone when the coroutine resumes.
     auto data = m_data;
@@ -4984,17 +5025,9 @@ QXmppTask<Result<Muc::RoomConfig>> Muc::Room::requestRoomConfig(bool watch) cons
         co_return QXmppError { u"Room is not in Creating or Joined state."_s, Muc::Error::NotJoined };
     }
 
-    // Capture wasWatching before potentially enabling watch, so we only use the cache
-    // when watching was already active (status 104 was keeping it current).
-    // If we're just (re-)enabling watch now, the cache may be stale — always re-fetch.
-    const bool wasWatching = data->watchingRoomConfig;
-    if (watch) {
-        data->watchingRoomConfig = true;
-    }
-
-    if (wasWatching) {
-        // If a status-104 re-fetch is in progress, join it — its result will be fresher
-        // than the current cache. Otherwise return the cache directly.
+    // Without a watch, the cached configuration may be outdated.
+    if (data->state == Creating || !data->configWatch.expired()) {
+        // the result of a running request is newer than the cached configuration
         if (data->fetchingRoomConfig) {
             QXmppPromise<Result<Muc::RoomConfig>> p;
             auto task = p.task();

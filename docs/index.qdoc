@@ -73,13 +73,14 @@ as bindable properties that update automatically when the server reports changes
 
 \code
 auto room = *muc->findRoom("room@conference.example.org");
-room.setWatchAvatar(true);
+// the avatar is kept up to date as long as the watch exists
+m_avatarWatch = room.watchAvatar();
 
 // m_avatarNotifier is a QPropertyNotifier member: discarding the handle
 // returned by addNotifier() unsubscribes the callback immediately.
-m_avatarNotifier = room.avatar().addNotifier([room]() {
+m_avatarNotifier = m_avatarWatch.avatar().addNotifier([this]() {
     // called whenever the room avatar changes
-    auto val = room.avatar().value();
+    auto val = m_avatarWatch.avatar().value();
 });
 \endcode
 

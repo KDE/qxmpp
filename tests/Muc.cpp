@@ -256,7 +256,7 @@ private:
     Q_SLOT void destroyRoomFromTemporaryHandle();
     Q_SLOT void ownerQueryDestroy();
     Q_SLOT void subscribeToRoomConfig();
-    Q_SLOT void setWatchRoomConfigFetch();
+    Q_SLOT void watchConfigFetch();
     Q_SLOT void rewatchRoomConfigStaleCache();
     Q_SLOT void requestRoomConfigJoinsInFlightFetch();
 
@@ -841,7 +841,7 @@ void tst_QXmppMuc::avatarFetch()
 
     // Now enable avatar watching — roomInfo is already available so fetch starts immediately.
     // The vcard IQ is sent with id=qx1 (counter was reset by the disco#info inject above).
-    room.setWatchAvatar(true);
+    auto avatarWatch = room.watchAvatar();
     test.ignore();  // consume the vcard IQ
 
     // Inject vcard result
@@ -6880,11 +6880,10 @@ void tst_QXmppMuc::subscribeToRoomConfig()
     auto room = joinedRoom(test, muc);
 
     QVERIFY(!room.roomConfig().value().has_value());
-    QVERIFY(!room.isWatchingRoomConfig());
 
-    // requestRoomConfig(true) — fetches fresh and enables watch
-    auto reqTask = room.requestRoomConfig(true);
-    QVERIFY(room.isWatchingRoomConfig());
+    // the request of the watch is used
+    auto watch = room.watchConfig();
+    auto reqTask = room.requestRoomConfig();
     test.expect(roomConfigRequestXml());
     QVERIFY(!reqTask.isFinished());
 
@@ -6931,9 +6930,8 @@ void tst_QXmppMuc::subscribeToRoomConfig()
                                          "</query></iq>");
     QCOMPARE(room.roomConfig().value()->name(), u"The New Coven"_s);
 
-    // setWatchRoomConfig(false) — stop watching, cached value stays
-    room.setWatchRoomConfig(false);
-    QVERIFY(!room.isWatchingRoomConfig());
+    // stop watching, cached value stays
+    watch = {};
     QCOMPARE(room.roomConfig().value()->name(), u"The New Coven"_s);
 
     // requestRoomConfig() after disabling watch must re-fetch (cache may be stale)
@@ -6944,17 +6942,18 @@ void tst_QXmppMuc::subscribeToRoomConfig()
     QVERIFY(staleTask.isFinished());
     QCOMPARE(expectFutureVariant<Muc::RoomConfig>(staleTask).name(), u"The New Coven"_s);
 
-    // setWatchRoomConfig(true) after watch was disabled — always re-fetches (cache may be stale)
-    room.setWatchRoomConfig(true);
-    QVERIFY(room.isWatchingRoomConfig());
+    // watching again always re-fetches (cache may be stale)
+    watch = room.watchConfig();
     test.expect(roomConfigRequestXml());
     test.inject(roomConfigResultXml(u"The New Coven"_s));
     QCOMPARE(room.roomConfig().value()->name(), u"The New Coven"_s);
 }
 
-void tst_QXmppMuc::setWatchRoomConfigFetch()
+static void simulateLeave(TestClient &test, Muc::Room &room, const QString &roomJid, const QString &nick);
+
+void tst_QXmppMuc::watchConfigFetch()
 {
-    // setWatchRoomConfig(true) with no prior fetch triggers a background fetch
+    // watching with no prior fetch triggers a background fetch
     TestClient test(true);
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
@@ -6962,11 +6961,24 @@ void tst_QXmppMuc::setWatchRoomConfigFetch()
     auto room = joinedRoom(test, muc);
 
     QVERIFY(!room.roomConfig().value().has_value());
-    room.setWatchRoomConfig(true);
-    QVERIFY(room.isWatchingRoomConfig());
+    auto watch = room.watchConfig();
     test.expect(roomConfigRequestXml());
     test.inject(roomConfigResultXml());
     QVERIFY(room.roomConfig().value().has_value());
+    QVERIFY(watch.config().value().has_value());
+
+    // copies share the watch, handles do not keep it
+    auto copy = watch;
+    watch = {};
+    simulateLeave(test, room, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    copy = room.watchConfig();
+    test.expectNoPacket();
+
+    // changes while not being in the room are not announced
+    joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    test.expect(roomConfigRequestXml());
+    test.inject(roomConfigResultXml(u"New Name"_s));
+    QCOMPARE(copy.config().value()->name(), u"New Name"_s);
 }
 
 void tst_QXmppMuc::rewatchRoomConfigStaleCache()
@@ -6981,20 +6993,18 @@ void tst_QXmppMuc::rewatchRoomConfigStaleCache()
     auto room = joinedRoom(test, muc);
 
     // Enable watching — triggers initial fetch
-    room.setWatchRoomConfig(true);
+    auto watch = room.watchConfig();
     test.expect(roomConfigRequestXml());
     test.inject(roomConfigResultXml(u"Old Name"_s));
     QCOMPARE(room.roomConfig().value()->name(), u"Old Name"_s);
 
     // Disable watching — cache stays but is now potentially stale
-    room.setWatchRoomConfig(false);
-    QVERIFY(!room.isWatchingRoomConfig());
+    watch = {};
 
     // Config changed on server while not watching (no status 104 received)
 
-    // Re-enable watching via setWatchRoomConfig — must re-fetch, not use stale cache
-    room.setWatchRoomConfig(true);
-    QVERIFY(room.isWatchingRoomConfig());
+    // Watch again — must re-fetch, not use stale cache
+    watch = room.watchConfig();
     test.expect(roomConfigRequestXml());
     test.inject(roomConfigResultXml(u"New Name"_s));
     QCOMPARE(room.roomConfig().value()->name(), u"New Name"_s);
@@ -7004,10 +7014,10 @@ void tst_QXmppMuc::rewatchRoomConfigStaleCache()
     QVERIFY(cachedTask.isFinished());
     QCOMPARE(expectFutureVariant<Muc::RoomConfig>(cachedTask).name(), u"New Name"_s);
 
-    // Re-enable watching via requestRoomConfig(true) when watching was off must also re-fetch
-    room.setWatchRoomConfig(false);
-    auto freshTask = room.requestRoomConfig(true);
-    QVERIFY(room.isWatchingRoomConfig());
+    // the same for requests
+    watch = {};
+    QVERIFY(!watch.config().value());
+    auto freshTask = room.requestRoomConfig();
     QVERIFY(!freshTask.isFinished());
     test.expect(roomConfigRequestXml());
     test.inject(roomConfigResultXml(u"New Name"_s));
@@ -7026,7 +7036,7 @@ void tst_QXmppMuc::requestRoomConfigJoinsInFlightFetch()
     auto room = joinedRoom(test, muc);
 
     // Enable watching — triggers initial fetch
-    room.setWatchRoomConfig(true);
+    auto watch = room.watchConfig();
     test.expect(roomConfigRequestXml());
     test.inject(roomConfigResultXml(u"Old Name"_s));
     QCOMPARE(room.roomConfig().value()->name(), u"Old Name"_s);
@@ -8434,7 +8444,7 @@ void tst_QXmppMuc::avatarFetchFormerSession()
     };
 
     auto room = join();
-    room.setWatchAvatar(true);
+    auto avatarWatch = room.watchAvatar();
     const auto formerId = idRegex.match(test.takePacket()).captured(1);
     simulateLeave(test, room, roomJid, u"thirdwitch"_s);
 
@@ -8502,8 +8512,8 @@ void tst_QXmppMuc::handleSurvivesManager()
     check(room.requestRoomConfig(), NotJoined);
     check(room.setRoomConfig({}), NotJoined);
     check(room.destroyRoom(), NotJoined);
-    room.setWatchRoomConfig(true);
-    room.setWatchAvatar(true);
+    auto watch = room.watchConfig();
+    auto avatarWatch = room.watchAvatar();
     room.watchMembers();
     QObject context;
     QVERIFY(!room.onOccupantJoined(&context, [](const auto &) { }));

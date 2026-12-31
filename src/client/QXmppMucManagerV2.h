@@ -25,6 +25,7 @@ namespace QXmpp::Private {
 struct MucRoomData;
 struct MucOccupantData;
 struct MucMembersWatchData;
+struct MucRoomWatchData;
 struct MucManagerPrivate;
 }  // namespace QXmpp::Private
 
@@ -85,6 +86,34 @@ struct Service {
 
     /*! Returns true if both are equal. */
     bool operator==(const Service &) const = default;
+};
+
+class QXMPP_EXPORT RoomConfigWatch
+{
+public:
+    RoomConfigWatch();
+
+    QBindable<std::optional<RoomConfig>> config() const;
+
+private:
+    friend class Room;
+    explicit RoomConfigWatch(std::shared_ptr<Private::MucRoomWatchData> data);
+
+    std::shared_ptr<Private::MucRoomWatchData> d;
+};
+
+class QXMPP_EXPORT AvatarWatch
+{
+public:
+    AvatarWatch();
+
+    QBindable<std::optional<Avatar>> avatar() const;
+
+private:
+    friend class Room;
+    explicit AvatarWatch(std::shared_ptr<Private::MucRoomWatchData> data);
+
+    std::shared_ptr<Private::MucRoomWatchData> d;
 };
 
 class QXMPP_EXPORT MembersWatch
@@ -347,15 +376,13 @@ public:
     QBindable<QStringList> contactJids() const;
     QBindable<std::optional<RoomInfo>> roomInfo() const;
     QBindable<std::optional<RoomConfig>> roomConfig() const;
-    void setWatchRoomConfig(bool watch) const;
-    bool isWatchingRoomConfig() const;
+    QXmpp::Muc::RoomConfigWatch watchConfig() const;
 
     QXmpp::Muc::MembersWatch watchMembers() const;
 
     QBindable<QStringList> avatarHashes() const;
     QBindable<std::optional<QXmpp::Muc::Avatar>> avatar() const;
-    void setWatchAvatar(bool watch) const;
-    bool isWatchingAvatar() const;
+    QXmpp::Muc::AvatarWatch watchAvatar() const;
     QXmppTask<QXmpp::Result<>> setAvatar(std::optional<QXmpp::Muc::Avatar> avatar) const;
 
     QXmppTask<QXmpp::Result<>> setSubject(const QString &subject) const;
@@ -382,7 +409,7 @@ public:
     QXmppTask<QXmpp::Result<QXmppMessage>> sendDirectInvitation(QString to, QXmpp::Muc::DirectInvitation invitation = {}, QXmppMessage message = {}) const;
     QXmppTask<QXmpp::Result<QXmppMessage>> sendMediatedInvitation(QXmpp::Muc::Invite invite, QXmppMessage message = {}) const;
 
-    QXmppTask<QXmpp::Result<RoomConfig>> requestRoomConfig(bool watch = false) const;
+    QXmppTask<QXmpp::Result<RoomConfig>> requestRoomConfig() const;
     QXmppTask<QXmpp::Result<>> setRoomConfig(const RoomConfig &config) const;
     QXmppTask<QXmpp::Result<>> cancelRoomCreation() const;
     QXmppTask<QXmpp::Result<>> destroyRoom(QXmpp::Muc::Destroy destroy = {}) const;

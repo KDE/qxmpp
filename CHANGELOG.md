@@ -187,6 +187,7 @@ Breaking changes:
  - BlockingManager: Add `watchReportingSupport()` for the support of XEP-0377: Spam Reporting by the own server (@lnj, !881)
  - HttpUploadManager: Add `watchServices()`; deprecate `services()`, `servicesChanged()`, `support()` and `supportChanged()`; uploads wait for a running service discovery (@lnj, !881)
  - MixManager: Add `watchServices()`; deprecate `services()` and `servicesChanged()` (@lnj, !881)
+ - MucManager: Add `QXmpp::Muc::Room::watchConfig()` and `watchAvatar()`, which watch as long as the returned object exists; remove `setWatchRoomConfig()`, `setWatchAvatar()` and the parameter of `requestRoomConfig()` (@lnj, !909)
  - MucManager: Add `watchServices()`; deprecate `mucServices()`, `mucServiceInfos()` and `mucServicesLoaded()` (@lnj, !881)
 
 QXmpp 1.17.2 (November 9, 2026)
