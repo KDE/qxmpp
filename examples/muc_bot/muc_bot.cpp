@@ -45,8 +45,8 @@ public:
         connect(m_muc, &MucManager::occupantJoined, this, &MucBot::onOccupantJoined);
         connect(m_muc, &MucManager::occupantLeft, this, &MucBot::onOccupantLeft);
         connect(m_muc, &MucManager::removedFromRoom,
-                this, [](const QString &roomJid, Muc::LeaveReason reason, const std::optional<Muc::Destroy> &) {
-                    qWarning() << "Removed from room" << roomJid << "reason:" << int(reason);
+                this, [](const QString &roomJid, const Muc::Removal &removal) {
+                    qWarning() << "Removed from room" << roomJid << "reason:" << int(removal.reason) << removal.reasonText;
                 });
 
         m_client.connectToServer(jid, password);
@@ -146,9 +146,9 @@ private:
         qDebug() << participant.nickname().value() << "joined" << roomJid;
     }
 
-    void onOccupantLeft(const QString &roomJid, const Muc::Occupant &participant, Muc::LeaveReason reason)
+    void onOccupantLeft(const QString &roomJid, const Muc::Occupant &participant, const Muc::Removal &removal)
     {
-        Q_UNUSED(reason)
+        Q_UNUSED(removal)
         qDebug() << participant.nickname().value() << "left" << roomJid;
     }
 

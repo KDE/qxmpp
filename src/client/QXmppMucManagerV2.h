@@ -124,8 +124,8 @@ public:
                                                           std::optional<QString> roomId = std::nullopt);
     /*! Emitted when \a occupant joins the room at \a roomJid. */
     Q_SIGNAL void occupantJoined(const QString &roomJid, const QXmpp::Muc::Occupant &occupant);
-    /*! Emitted when \a occupant leaves the room at \a roomJid for the given \a reason. */
-    Q_SIGNAL void occupantLeft(const QString &roomJid, const QXmpp::Muc::Occupant &occupant, QXmpp::Muc::LeaveReason reason);
+    /*! Emitted when \a occupant leaves the room at \a roomJid, \a removal contains the reason. */
+    Q_SIGNAL void occupantLeft(const QString &roomJid, const QXmpp::Muc::Occupant &occupant, const QXmpp::Muc::Removal &removal);
     /*!
         Emitted when the room at \a roomJid announces a new affiliation of a user who is not in
         the room (\xep{0045}{Multi-User Chat} §9, §10), e.g. Muc::Affiliation::None after a ban
@@ -139,19 +139,18 @@ public:
     Q_SIGNAL void affiliationChanged(const QString &roomJid, const QXmpp::Muc::Item &item);
     /*!
         Emitted when we are forcibly removed from the room at \a roomJid (kicked, banned, etc.)
-        for the given \a reason.
+        \a removal contains the reason and, depending on the room, who has removed us.
 
         The room state is still accessible during this signal's emission.
         After all handlers return, the room state is cleaned up.
-        The \a destroy parameter contains room destruction info if the reason is \c RoomDestroyed.
 
         Not emitted for QXmpp::Muc::Room::leave(), QXmpp::Muc::Room::destroyRoom() and
         QXmpp::Muc::Room::cancelRoomCreation().
 
         Rooms are rejoined automatically when the connection is lost and the stream is not
         resumed, see \l{Rejoining rooms}. If rejoining fails, it is emitted with the reason of the
-        failure, e.g. \c LeaveReason::Banned, or \c LeaveReason::ConnectionLost if the room did
-        not answer. Rooms still being joined are not rejoined, their joinRoom() tasks fail instead.
+        failure, e.g. \c LeaveReason::Banned, or \c LeaveReason::RejoinFailed if it is unknown or the
+        room did not answer. The error is set then. Rooms still being joined are not rejoined, their joinRoom() tasks fail instead.
 
         After QXmppClient::disconnectFromServer(), it is emitted with
         \c LeaveReason::ConnectionLost for each joined room, and the rooms are not rejoined.
@@ -159,7 +158,7 @@ public:
         To clean up whenever the room is no longer joined, including after QXmpp::Muc::Room::leave()
         and QXmpp::Muc::Room::destroyRoom(), use QXmpp::Muc::Room::joined() instead.
     */
-    Q_SIGNAL void removedFromRoom(const QString &roomJid, QXmpp::Muc::LeaveReason reason, const std::optional<QXmpp::Muc::Destroy> &destroy);
+    Q_SIGNAL void removedFromRoom(const QString &roomJid, const QXmpp::Muc::Removal &removal);
     /*!
         Emitted with the discussion history \a messages received for the room at \a roomJid
         during joining.
@@ -397,9 +396,9 @@ public:
         if (!manager) {
             return {};
         }
-        return QObject::connect(manager, &QXmpp::MucManager::occupantLeft, context, [jid = jid(), f = std::forward<Func>(f)](const QString &roomJid, const Occupant &occupant, QXmpp::Muc::LeaveReason reason) {
+        return QObject::connect(manager, &QXmpp::MucManager::occupantLeft, context, [jid = jid(), f = std::forward<Func>(f)](const QString &roomJid, const Occupant &occupant, const Removal &removal) {
             if (roomJid == jid) {
-                f(occupant, reason);
+                f(occupant, removal);
             }
         });
     }

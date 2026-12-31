@@ -103,7 +103,9 @@ std::optional<Item> Item::fromDom(const QDomElement &el)
     item.m_affiliation = Enums::fromString<Affiliation>(el.attribute(u"affiliation"_s));
     item.m_role = Enums::fromString<Role>(el.attribute(u"role"_s));
     item.m_reason = el.firstChildElement(u"reason"_s).text();
-    item.m_actor = el.firstChildElement(u"actor"_s).attribute(u"jid"_s);
+    const auto actorElement = el.firstChildElement(u"actor"_s);
+    item.m_actor = actorElement.attribute(u"jid"_s);
+    item.m_actorNick = actorElement.attribute(u"nick"_s);
     return item;
 }
 
@@ -116,7 +118,10 @@ void Item::toXml(QXmlStreamWriter *writer) const
         OptionalAttribute { u"jid", m_jid },
         OptionalAttribute { u"nick", m_nick },
         OptionalAttribute { u"role", m_role },
-        OptionalContent { !m_actor.isEmpty(), Element { u"actor", Attribute { u"jid", m_actor } } },
+        OptionalContent {
+            !m_actor.isEmpty() || !m_actorNick.isEmpty(),
+            Element { u"actor", OptionalAttribute { u"jid", m_actor }, OptionalAttribute { u"nick", m_actorNick } },
+        },
         OptionalTextElement { u"reason", m_reason },
     });
 }

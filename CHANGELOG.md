@@ -151,6 +151,7 @@ Breaking changes:
  - MUC: Rename `QXmppMucRoomInfo`, `QXmppMucRoomConfig` and `QXmppMucVoiceRequest` to `QXmpp::Muc::RoomInfo`, `RoomConfig` and `VoiceRequest`; the old names are deprecated (@lnj, !909)
  - MucManager: `setPresence()`, `requestVoice()` and `declineInvitation()` return a `QXmpp::Result<>` instead of a `QXmpp::SendResult`; `answerVoiceRequest()` is replaced by `approveVoiceRequest()` and `denyVoiceRequest()` (@lnj, !909)
  - MucManager: `QXmpp::Muc::Room::destroyRoom()` takes a `QXmpp::Muc::Destroy`, which can also contain the password of the alternate room (@lnj, !909)
+ - MucManager: `occupantLeft()` and `removedFromRoom()` have a `QXmpp::Muc::Removal` as parameter, which also contains the reason text, who has removed the occupant and the error if rejoining failed; `QXmpp::Muc::LeaveReason::RejoinFailed` is used for failed rejoins without a more specific reason (@lnj, !909)
  - MucManager: `isPublic()` is `false` until the features of the room are known (@lnj, !909)
  - MUC: `QXmpp::Muc::HistoryOptions::seconds()` uses `std::chrono::seconds` (@lnj, !909)
  - `QXmppClient::addExtension()`/`insertExtension()` fail for an extension added to another client (@lnj, !839)

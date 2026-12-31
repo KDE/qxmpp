@@ -2608,7 +2608,9 @@ void tst_QXmppMuc::rejoinRequirementsError()
     test.inject(roomInfoResult(reconnect(), { u"muc_nonanonymous"_s }));
     QCOMPARE(room.state().value(), Muc::RoomState::NotJoined);
     QCOMPARE(removedSignal.size(), 1);
-    QCOMPARE(removedSignal.constFirst().at(1).value<QXmpp::Muc::LeaveReason>(), QXmpp::Muc::LeaveReason::Error);
+    const auto removal = removedSignal.constFirst().at(1).value<Muc::Removal>();
+    QCOMPARE(removal.reason, Muc::LeaveReason::RejoinFailed);
+    QVERIFY(removal.error);
     test.expectNoPacket();
 }
 
@@ -3372,7 +3374,7 @@ void tst_QXmppMuc::selfNicknameChangeInvalid()
 
     test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
     QCOMPARE(removedSpy.size(), 1);
-    QCOMPARE(removedSpy.at(0).at(1).value<Muc::LeaveReason>(), Muc::LeaveReason::Error);
+    QCOMPARE(removedSpy.at(0).at(1).value<Muc::Removal>().reason, Muc::LeaveReason::Error);
     QVERIFY(!room.joined().value());
 }
 
@@ -3413,10 +3415,10 @@ void tst_QXmppMuc::participantJoinLeave()
     bool leftSignalReceived = false;
     Muc::LeaveReason leftReason = Muc::LeaveReason::Left;
     QObject::connect(muc, &MucManager::occupantLeft, muc,
-                     [&](const QString &roomJid, const Muc::Occupant &p, Muc::LeaveReason reason) {
+                     [&](const QString &roomJid, const Muc::Occupant &p, const Muc::Removal &removal) {
                          leftSignalReceived = true;
                          leftParticipant = p;
-                         leftReason = reason;
+                         leftReason = removal.reason;
                      });
 
     // firstwitch leaves
@@ -3623,9 +3625,9 @@ void tst_QXmppMuc::participantKicked()
     Muc::LeaveReason receivedReason = Muc::LeaveReason::Left;
     bool leftSignalReceived = false;
     QObject::connect(muc, &MucManager::occupantLeft, muc,
-                     [&](const QString &, const Muc::Occupant &, Muc::LeaveReason reason) {
+                     [&](const QString &, const Muc::Occupant &, const Muc::Removal &removal) {
                          leftSignalReceived = true;
-                         receivedReason = reason;
+                         receivedReason = removal.reason;
                      });
 
     QXmppPresence kickPresence;
@@ -3657,9 +3659,9 @@ void tst_QXmppMuc::selfBanned()
     bool removedSignalReceived = false;
     bool roomStillJoinedDuringSignal = false;
     QObject::connect(muc, &MucManager::removedFromRoom, muc,
-                     [&](const QString &, Muc::LeaveReason reason, const std::optional<Muc::Destroy> &) {
+                     [&](const QString &, const Muc::Removal &removal) {
                          removedSignalReceived = true;
-                         removedReason = reason;
+                         removedReason = removal.reason;
                          roomStillJoinedDuringSignal = room.joined().value();
                      });
 
@@ -3694,8 +3696,8 @@ void tst_QXmppMuc::selfBannedWithoutHandle()
 
     std::optional<Muc::LeaveReason> removedReason;
     QObject::connect(muc, &MucManager::removedFromRoom, muc,
-                     [&](const QString &, Muc::LeaveReason reason, const std::optional<Muc::Destroy> &) {
-                         removedReason = reason;
+                     [&](const QString &, const Muc::Removal &removal) {
+                         removedReason = removal.reason;
                      });
 
     // 172 would also change the anonymity of the room
@@ -3729,12 +3731,17 @@ void tst_QXmppMuc::selfKickedWithoutStatus110()
     parsePacket(presence,
                 "<presence from='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'>"
                 "<x xmlns='http://jabber.org/protocol/muc#user'>"
-                "<item affiliation='none' role='none'/><status code='307'/>"
+                "<item affiliation='none' role='none'><actor nick='firstwitch'/><reason>Avaunt, you cullion!</reason></item><status code='307'/>"
                 "</x>"
                 "</presence>");
     test.injectPresence(presence);
     QCOMPARE(removedSpy.count(), 1);
-    QCOMPARE(removedSpy.at(0).at(1).value<Muc::LeaveReason>(), Muc::LeaveReason::Kicked);
+    const auto removal = removedSpy.at(0).at(1).value<Muc::Removal>();
+    QCOMPARE(removal.reason, Muc::LeaveReason::Kicked);
+    QCOMPARE(removal.reasonText, u"Avaunt, you cullion!"_s);
+    QCOMPARE(removal.actorNick, u"firstwitch"_s);
+    QVERIFY(!removal.destroy);
+    QVERIFY(!removal.error);
     QCOMPARE(leftSpy.count(), 0);
     QVERIFY(!room.joined().value());
 }
@@ -3814,10 +3821,10 @@ void tst_QXmppMuc::roomDestroyed()
     std::optional<Muc::Destroy> destroyInfo;
     bool removedSignalReceived = false;
     QObject::connect(muc, &MucManager::removedFromRoom, muc,
-                     [&](const QString &, Muc::LeaveReason reason, const std::optional<Muc::Destroy> &destroy) {
+                     [&](const QString &, const Muc::Removal &removal) {
                          removedSignalReceived = true;
-                         removedReason = reason;
-                         destroyInfo = destroy;
+                         removedReason = removal.reason;
+                         destroyInfo = removal.destroy;
                      });
 
     // Room is destroyed (XEP-0045 §10.9)
@@ -3878,7 +3885,7 @@ void tst_QXmppMuc::roomDestroyedWithoutStatusCode()
     test.injectPresence(destroyPresence);
 
     QCOMPARE(removedSpy.size(), 1);
-    QCOMPARE(removedSpy.at(0).at(1).value<Muc::LeaveReason>(), Muc::LeaveReason::RoomDestroyed);
+    QCOMPARE(removedSpy.at(0).at(1).value<Muc::Removal>().reason, Muc::LeaveReason::RoomDestroyed);
     QCOMPARE(participantLeftSpy.size(), 0);
     QVERIFY(!room.joined().value());
 }
@@ -3895,9 +3902,9 @@ void tst_QXmppMuc::selfRemovedMembersOnly()
     Muc::LeaveReason removedReason = Muc::LeaveReason::Left;
     bool removedSignalReceived = false;
     QObject::connect(muc, &MucManager::removedFromRoom, muc,
-                     [&](const QString &, Muc::LeaveReason reason, const std::optional<Muc::Destroy> &) {
+                     [&](const QString &, const Muc::Removal &removal) {
                          removedSignalReceived = true;
-                         removedReason = reason;
+                         removedReason = removal.reason;
                      });
 
     // Removed because room became members-only (status 322 + 110)
@@ -3928,9 +3935,9 @@ void tst_QXmppMuc::selfRemovedServiceShutdown()
     Muc::LeaveReason removedReason = Muc::LeaveReason::Left;
     bool removedSignalReceived = false;
     QObject::connect(muc, &MucManager::removedFromRoom, muc,
-                     [&](const QString &, Muc::LeaveReason reason, const std::optional<Muc::Destroy> &) {
+                     [&](const QString &, const Muc::Removal &removal) {
                          removedSignalReceived = true;
-                         removedReason = reason;
+                         removedReason = removal.reason;
                      });
 
     // Removed because service is shutting down (status 332 + 110)
@@ -3961,8 +3968,8 @@ void tst_QXmppMuc::selfRemovedError()
 
     std::optional<Muc::LeaveReason> removedReason;
     QObject::connect(muc, &MucManager::removedFromRoom, muc,
-                     [&](const QString &, Muc::LeaveReason reason, const std::optional<Muc::Destroy> &) {
-                         removedReason = reason;
+                     [&](const QString &, const Muc::Removal &removal) {
+                         removedReason = removal.reason;
                      });
 
     // Removed because of a technical problem (XEP-0045 §7.2.18: 110, 307 and 333): rejoined
@@ -4013,8 +4020,8 @@ void tst_QXmppMuc::otherOccupantRemovedError()
 
     // XEP-0045 §11.1: 307 is ignored together with 333
     std::optional<Muc::LeaveReason> leftReason;
-    QObject::connect(muc, &MucManager::occupantLeft, muc, [&](const QString &, const Muc::Occupant &, Muc::LeaveReason reason) {
-        leftReason = reason;
+    QObject::connect(muc, &MucManager::occupantLeft, muc, [&](const QString &, const Muc::Occupant &, const Muc::Removal &removal) {
+        leftReason = removal.reason;
     });
     QXmppPresence presence;
     parsePacket(presence,
@@ -4235,8 +4242,8 @@ void tst_QXmppMuc::roomInfoForm()
 static auto watchRemovedFromRoom(MucManager *muc, QList<std::pair<QString, bool>> &removed)
 {
     return QObject::connect(muc, &MucManager::removedFromRoom, muc,
-                            [muc, &removed](const QString &roomJid, Muc::LeaveReason reason, const auto &) {
-                                QCOMPARE(reason, Muc::LeaveReason::ConnectionLost);
+                            [muc, &removed](const QString &roomJid, const Muc::Removal &removal) {
+                                QCOMPARE(removal.reason, Muc::LeaveReason::ConnectionLost);
                                 removed.append({ roomJid, muc->findRoom(roomJid)->joined().value() });
                             });
 }
@@ -4391,8 +4398,8 @@ void tst_QXmppMuc::rejoinAfterConnectionLoss()
     QObject::connect(muc, &MucManager::occupantJoined, muc, [&](const QString &, const Muc::Occupant &participant) {
         joined << participant.nickname().value();
     });
-    QObject::connect(muc, &MucManager::occupantLeft, muc, [&](const QString &, const Muc::Occupant &participant, Muc::LeaveReason reason) {
-        QCOMPARE(reason, Muc::LeaveReason::Left);
+    QObject::connect(muc, &MucManager::occupantLeft, muc, [&](const QString &, const Muc::Occupant &participant, const Muc::Removal &removal) {
+        QCOMPARE(removal.reason, Muc::LeaveReason::Left);
         left << participant.nickname().value();
     });
     QObject::connect(muc, &MucManager::removedFromRoom, muc, [&]() { removed = true; });
@@ -4474,9 +4481,9 @@ void tst_QXmppMuc::rejoinFails()
     auto room = joinedRoom(test, muc);
 
     std::optional<Muc::LeaveReason> reason;
-    QObject::connect(muc, &MucManager::removedFromRoom, muc, [&](const QString &jid, Muc::LeaveReason r, const auto &) {
+    QObject::connect(muc, &MucManager::removedFromRoom, muc, [&](const QString &jid, const Muc::Removal &removal) {
         QCOMPARE(jid, roomJid);
-        reason = r;
+        reason = removal.reason;
     });
 
     test.setStreamManagementState(QXmppClient::NoStreamManagement);
@@ -6410,9 +6417,9 @@ void tst_QXmppMuc::selfPingGhosted()
     Muc::LeaveReason seenReason = Muc::LeaveReason::Left;
     QString seenRoomJid;
     QObject::connect(muc, &MucManager::removedFromRoom, muc,
-                     [&](const QString &jid, Muc::LeaveReason reason, const std::optional<Muc::Destroy> &) {
+                     [&](const QString &jid, const Muc::Removal &removal) {
                          seenRoomJid = jid;
-                         seenReason = reason;
+                         seenReason = removal.reason;
                      });
 
     muc->d->testForceDueForSelfPing(roomJid);
@@ -6549,9 +6556,9 @@ void tst_QXmppMuc::selfPingUnknownErrorCondition()
     Muc::LeaveReason seenReason = Muc::LeaveReason::Left;
     QString seenRoomJid;
     QObject::connect(muc, &MucManager::removedFromRoom, muc,
-                     [&](const QString &jid, Muc::LeaveReason reason, const std::optional<Muc::Destroy> &) {
+                     [&](const QString &jid, const Muc::Removal &removal) {
                          seenRoomJid = jid;
-                         seenReason = reason;
+                         seenReason = removal.reason;
                      });
 
     muc->d->testForceDueForSelfPing(roomJid);

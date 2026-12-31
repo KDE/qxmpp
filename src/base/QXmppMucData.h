@@ -6,6 +6,7 @@
 #define QXMPPMUCDATA_H
 
 #include "QXmppConstants_p.h"
+#include "QXmppError.h"
 #include "QXmppGlobal.h"
 #include "QXmppJid.h"
 
@@ -170,10 +171,11 @@ enum class RoomState {
     \value RoomDestroyed The room was destroyed by its owner (§10.9).
     \value ServiceShutdown The participant was removed because the MUC service is being shut down (status 332).
     \value Error The participant was removed because of a technical problem (status 333, also
-    together with status 307), or rejoining a room failed. A joined room is rejoined
-    automatically if the own participant is removed because of a technical problem.
-    \value ConnectionLost The connection to the room was lost: the client disconnected from the
-    server, or rejoining the room after a connection loss timed out.
+    together with status 307). A joined room is rejoined automatically if the own participant is
+    removed because of a technical problem.
+    \value ConnectionLost The client disconnected from the server.
+    \value RejoinFailed The room could not be rejoined and none of the other reasons is known to be
+    the cause, e.g. it did not answer (since QXmpp 1.18).
 */
 enum class LeaveReason {
     Left,
@@ -185,6 +187,7 @@ enum class LeaveReason {
     ServiceShutdown,
     Error,
     ConnectionLost,
+    RejoinFailed,
 };
 
 /*!
@@ -289,6 +292,16 @@ public:
     /*! Sets the JID of the \a actor. */
     void setActor(const QString &actor) { m_actor = actor; }
 
+    /*!
+        Returns the nickname of the actor who performed the action, or an empty string if not set.
+        Semi-anonymous rooms do not disclose the JID of the actor to everyone.
+
+        \since QXmpp 1.18
+    */
+    QString actorNick() const { return m_actorNick; }
+    /*! Sets the nickname of the actor to \a nick. \since QXmpp 1.18 */
+    void setActorNick(const QString &nick) { m_actorNick = nick; }
+
     static constexpr std::tuple XmlTag = { u"item", QXmpp::Private::ns_muc_admin };
     static std::optional<Item> fromDom(const QDomElement &el);
     void toXml(QXmlStreamWriter *writer) const;
@@ -300,6 +313,32 @@ private:
     std::optional<Role> m_role;
     QString m_reason;
     QString m_actor;
+    QString m_actorNick;
+};
+
+/*!
+    \struct QXmpp::Muc::Removal
+    \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
+
+    \brief Details about why an occupant is no longer in a \xep{0045}{Multi-User Chat} room.
+
+    \sa QXmpp::MucManager::occupantLeft(), QXmpp::MucManager::removedFromRoom()
+    \since QXmpp 1.18
+*/
+struct Removal {
+    /*! Kind of the removal. */
+    LeaveReason reason = LeaveReason::Left;
+    /*! Human-readable reason, e.g. entered by the moderator. */
+    QString reasonText = {};
+    /*! Nickname of the user who removed the occupant, if known. */
+    QString actorNick = {};
+    /*! JID of the user who removed the occupant, if known. */
+    QString actorJid = {};
+    /*! Details if the room has been destroyed, e.g. an alternate room. */
+    std::optional<Destroy> destroy = {};
+    /*! The error if the room could not be rejoined. */
+    std::optional<QXmppError> error = {};
 };
 
 /*!

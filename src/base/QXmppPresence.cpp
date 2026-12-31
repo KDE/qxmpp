@@ -63,7 +63,7 @@ public:
     int priority;
 
     // XEP-0045: Multi-User Chat
-    QXmppMucItem mucItem;
+    Muc::Item mucItem;
     QString mucPassword;
     QList<int> mucStatusCodes;
     bool mucSupported;
@@ -320,43 +320,17 @@ void QXmppPresence::setMujiContents(const QList<QXmppJingleIq::Content> &mujiCon
     d->mujiContents = mujiContents;
 }
 
-/*!
-    Returns the MUC item.
-    \deprecated Use mucParticipantItem() instead.
-*/
-QXmppMucItem QXmppPresence::mucItem() const
-{
-    return d->mucItem;
-}
-
-/*!
-    Sets the MUC \a item.
-    \deprecated Use setMucParticipantItem() instead.
-*/
-void QXmppPresence::setMucItem(const QXmppMucItem &item)
-{
-    d->mucItem = item;
-}
-
-/*!
-    Returns the MUC participant item containing role and affiliation data.
-
-    This is the modern replacement for mucItem(). It is populated from the
-    \c <item/> element inside the \c muc#user \c <x/> block of incoming MUC presences.
-
-    \since QXmpp 1.16
-*/
-QXmpp::Muc::Item QXmppPresence::mucParticipantItem() const
+static Muc::Item fromLegacyItem(const QXmppMucItem &legacy)
 {
     Muc::Item item;
-    item.setJid(d->mucItem.jid());
-    if (const auto nick = d->mucItem.nick(); !nick.isEmpty()) {
+    item.setJid(legacy.jid());
+    if (const auto nick = legacy.nick(); !nick.isEmpty()) {
         item.setNick(nick);
     }
-    item.setReason(d->mucItem.reason());
-    item.setActor(d->mucItem.actor());
+    item.setReason(legacy.reason());
+    item.setActor(legacy.actor());
     using A = QXmppMucItem::Affiliation;
-    switch (d->mucItem.affiliation()) {
+    switch (legacy.affiliation()) {
     case A::UnspecifiedAffiliation:
         break;
     case A::OutcastAffiliation:
@@ -376,7 +350,7 @@ QXmpp::Muc::Item QXmppPresence::mucParticipantItem() const
         break;
     }
     using R = QXmppMucItem::Role;
-    switch (d->mucItem.role()) {
+    switch (legacy.role()) {
     case R::UnspecifiedRole:
         break;
     case R::NoRole:
@@ -395,19 +369,14 @@ QXmpp::Muc::Item QXmppPresence::mucParticipantItem() const
     return item;
 }
 
-/*!
-    Sets the MUC participant \a newItem.
-
-    \since QXmpp 1.16
-*/
-void QXmppPresence::setMucParticipantItem(const QXmpp::Muc::Item &newItem)
+static QXmppMucItem toLegacyItem(const Muc::Item &item)
 {
     QXmppMucItem legacy;
-    legacy.setJid(newItem.jid());
-    legacy.setNick(newItem.nick().value_or(QString()));
-    legacy.setReason(newItem.reason());
-    legacy.setActor(newItem.actor());
-    if (auto a = newItem.affiliation()) {
+    legacy.setJid(item.jid());
+    legacy.setNick(item.nick().value_or(QString()));
+    legacy.setReason(item.reason());
+    legacy.setActor(item.actor());
+    if (auto a = item.affiliation()) {
         using A = QXmppMucItem::Affiliation;
         switch (*a) {
         case Muc::Affiliation::None:
@@ -427,7 +396,7 @@ void QXmppPresence::setMucParticipantItem(const QXmpp::Muc::Item &newItem)
             break;
         }
     }
-    if (auto r = newItem.role()) {
+    if (auto r = item.role()) {
         using R = QXmppMucItem::Role;
         switch (*r) {
         case Muc::Role::None:
@@ -444,7 +413,48 @@ void QXmppPresence::setMucParticipantItem(const QXmpp::Muc::Item &newItem)
             break;
         }
     }
-    d->mucItem = legacy;
+    return legacy;
+}
+
+/*!
+    Returns the MUC item.
+    \deprecated Use mucParticipantItem() instead.
+*/
+QXmppMucItem QXmppPresence::mucItem() const
+{
+    return toLegacyItem(d->mucItem);
+}
+
+/*!
+    Sets the MUC \a item.
+    \deprecated Use setMucParticipantItem() instead.
+*/
+void QXmppPresence::setMucItem(const QXmppMucItem &item)
+{
+    d->mucItem = fromLegacyItem(item);
+}
+
+/*!
+    Returns the MUC participant item containing role and affiliation data.
+
+    This is the modern replacement for mucItem(). It is populated from the
+    \c <item/> element inside the \c muc#user \c <x/> block of incoming MUC presences.
+
+    \since QXmpp 1.16
+*/
+QXmpp::Muc::Item QXmppPresence::mucParticipantItem() const
+{
+    return d->mucItem;
+}
+
+/*!
+    Sets the MUC participant \a newItem.
+
+    \since QXmpp 1.16
+*/
+void QXmppPresence::setMucParticipantItem(const QXmpp::Muc::Item &newItem)
+{
+    d->mucItem = newItem;
 }
 
 /*! Returns the password used to join a MUC room. */
@@ -684,7 +694,7 @@ void QXmppPresence::parseExtension(const QDomElement &element)
         d->mucHistory = parseOptionalChildElement<Muc::HistoryOptions>(element);
     } else if (element.tagName() == u"x" && element.namespaceURI() == ns_muc_user) {
         const auto itemEl = firstChildElement(element, u"item");
-        d->mucItem.parse(itemEl);
+        d->mucItem = Muc::Item::fromDom(itemEl).value_or(Muc::Item());
 
         d->mucStatusCodes.clear();
         for (const auto &statusElement : iterChildElements(element, u"status")) {
@@ -745,6 +755,7 @@ void QXmppPresence::parseExtension(const QDomElement &element)
 
 void QXmppPresence::toXml(QXmlStreamWriter *xmlWriter) const
 {
+    const bool hasMucItem = !toLegacyItem(d->mucItem).isNull() || !d->mucItem.actorNick().isEmpty();
     XmlWriter w(xmlWriter);
     w.write(Element {
         u"presence",
@@ -767,10 +778,10 @@ void QXmppPresence::toXml(QXmlStreamWriter *xmlWriter) const
             },
         },
         OptionalContent {
-            !d->mucItem.isNull() || !d->mucStatusCodes.isEmpty() || d->mucDestroy,
+            hasMucItem || !d->mucStatusCodes.isEmpty() || d->mucDestroy,
             Element {
                 { u"x", ns_muc_user },
-                d->mucItem,
+                OptionalContent { hasMucItem, d->mucItem },
                 SingleAttributeElements { u"status", u"code", d->mucStatusCodes },
                 d->mucDestroy,
             },

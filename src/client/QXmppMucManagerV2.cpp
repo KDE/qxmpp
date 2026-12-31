@@ -78,6 +78,19 @@ static Muc::LeaveReason leaveReasonFromPresence(const QXmppPresence &presence)
     return Muc::LeaveReason::Left;
 }
 
+static Muc::Removal removalFromPresence(const QXmppPresence &presence)
+{
+    const auto item = presence.mucParticipantItem();
+    const auto &destroy = presence.mucDestroy();
+    return {
+        .reason = leaveReasonFromPresence(presence),
+        .reasonText = destroy && item.reason().isEmpty() ? destroy->reason() : item.reason(),
+        .actorNick = item.actorNick(),
+        .actorJid = item.actor(),
+        .destroy = destroy,
+    };
+}
+
 //
 // Manager
 //
@@ -649,7 +662,7 @@ static Muc::LeaveReason rejoinFailureReason(const QXmppError &error)
             break;
         }
     }
-    return Muc::LeaveReason::Error;
+    return Muc::LeaveReason::RejoinFailed;
 }
 
 // When a message of the discussion history was sent, not in the future.
@@ -1760,11 +1773,12 @@ void MucManagerPrivate::handleSelfUnavailable(const QString &roomJid, MucRoomDat
         }
     }
 
-    auto reason = leaveReasonFromPresence(presence);
+    const auto removal = removalFromPresence(presence);
+    const auto reason = removal.reason;
     auto promise = std::exchange(data.leavePromise, {});
 
     if (reason != Muc::LeaveReason::Left && !(reason == Muc::LeaveReason::RoomDestroyed && data.destroying)) {
-        Q_EMIT q->removedFromRoom(roomJid, reason, presence.mucDestroy());
+        Q_EMIT q->removedFromRoom(roomJid, removal);
     }
 
     deactivateRoom(roomJid);
@@ -1911,11 +1925,11 @@ void MucManagerPrivate::handleRoomPresence(const QString &roomJid, QXmpp::Privat
                     if (isSelf) {
                         sendLeavePresence(roomJid, nickname);
                         if (data.joined) {
-                            Q_EMIT q->removedFromRoom(roomJid, Muc::LeaveReason::Error, std::nullopt);
+                            Q_EMIT q->removedFromRoom(roomJid, { .reason = Muc::LeaveReason::Error });
                         }
                         throwRoomError(roomJid, QXmppError { u"MUC changed the nickname to an invalid one."_s, Muc::Error::ProtocolViolation });
                     } else if (auto node = data.occupants.extract(nickname); !node.empty()) {
-                        Q_EMIT q->occupantLeft(roomJid, Muc::Occupant(node.mapped()), leaveReasonFromPresence(presence));
+                        Q_EMIT q->occupantLeft(roomJid, Muc::Occupant(node.mapped()), removalFromPresence(presence));
                     }
                     return;
                 }
@@ -1953,9 +1967,8 @@ void MucManagerPrivate::handleRoomPresence(const QString &roomJid, QXmpp::Privat
             return;
         } else if (presence.type() == QXmppPresence::Unavailable) {
             // Another occupant left the room
-            auto reason = leaveReasonFromPresence(presence);
             if (auto node = data.occupants.extract(nickname); !node.empty()) {
-                Q_EMIT q->occupantLeft(roomJid, Muc::Occupant(node.mapped()), reason);
+                Q_EMIT q->occupantLeft(roomJid, Muc::Occupant(node.mapped()), removalFromPresence(presence));
             }
         } else if (presence.type() == QXmppPresence::Available) {
             if (auto pItr = data.occupants.find(nickname); pItr != data.occupants.end()) {
@@ -2213,7 +2226,7 @@ void MucManagerPrivate::throwRoomError(const QString &roomJid, QXmppError &&erro
         promise = std::exchange(data.createPromise, {});
     }
     if (data.rejoin) {
-        Q_EMIT q->removedFromRoom(roomJid, rejoinReason.value_or(rejoinFailureReason(error)), std::nullopt);
+        Q_EMIT q->removedFromRoom(roomJid, { .reason = rejoinReason.value_or(rejoinFailureReason(error)), .error = error });
     }
     auto rejoinWaiters = data.abortRejoin();
     deactivateRoom(roomJid);
@@ -2330,7 +2343,7 @@ void MucManagerPrivate::handleConnectionLost()
         }
     }
     for (const auto &jid : std::as_const(joinedRooms)) {
-        Q_EMIT q->removedFromRoom(jid, Muc::LeaveReason::ConnectionLost, std::nullopt);
+        Q_EMIT q->removedFromRoom(jid, { .reason = Muc::LeaveReason::ConnectionLost });
     }
     deactivateAllRooms({ u"Disconnected from server."_s, SendError::Disconnected });
 }
@@ -2612,7 +2625,7 @@ void MucManagerPrivate::fetchRoomInfo(const QString &roomJid)
             auto error = hasError(result) ? std::optional(getError(std::move(result))) : unmetRequirementsError(data, data.joinOptions.requirements);
             if (error) {
                 // the conditions of disco#info errors do not tell why we may not be in the room
-                throwRoomError(roomJid, std::move(*error), Muc::LeaveReason::Error);
+                throwRoomError(roomJid, std::move(*error), Muc::LeaveReason::RejoinFailed);
                 return;
             }
         }
@@ -2703,7 +2716,7 @@ void MucManagerPrivate::finishJoin(const QString &roomJid, MucRoomData &data)
     }
     const auto room = activeRooms.at(roomJid);
     for (const auto &occupant : changes.left) {
-        Q_EMIT q->occupantLeft(roomJid, Muc::Occupant(occupant), Muc::LeaveReason::Left);
+        Q_EMIT q->occupantLeft(roomJid, Muc::Occupant(occupant), {});
     }
     for (const auto &occupant : changes.joined) {
         Q_EMIT q->occupantJoined(roomJid, Muc::Occupant(occupant));
@@ -2905,7 +2918,7 @@ void MucManagerPrivate::handleJoinTimeout(const QString &roomJid)
 
     using namespace std::chrono;
     auto secs = duration_cast<seconds>(timeout).count();
-    throwRoomError(roomJid, QXmppError { u"Joining room timed out after %1 seconds."_s.arg(secs), TimeoutError() }, Muc::LeaveReason::ConnectionLost);
+    throwRoomError(roomJid, QXmppError { u"Joining room timed out after %1 seconds."_s.arg(secs), TimeoutError() });
 }
 
 void MucManagerPrivate::handleLeaveTimeout(const QString &roomJid)
