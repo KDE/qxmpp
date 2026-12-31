@@ -3301,6 +3301,7 @@ public:
     void prepareBodyOnly(Messages::BodyOnlyMessage &bodyOnly);
     // deprecated, replaced by the GenerateMetadata hook
     MetadataGenerator metadataGenerator;
+    QXmppTask<void> runMetadataGenerator(FileSharing::MetadataRequest &request);
     std::chrono::milliseconds metadataTimeout = MetadataTimeout;
     // Uploads at the same time, e.g. so that the slots of HTTP File Upload don't expire while
     // waiting for other uploads and the bandwidth is shared by fewer files.
@@ -4104,6 +4105,9 @@ QXmppFileSharingManager::QXmppFileSharingManager()
     },
                                    HookSequence::Late);
 
+    // the deprecated generator runs first, like before the hook existed
+    hooks().add<FileSharing::GenerateMetadata>([this](FileSharing::MetadataRequest &request) { return d->runMetadataGenerator(request); }, HookSequence::First);
+
     // before handlers of applications, so they can adapt the result
     hooks().add<Messages::PrepareBodyOnly>([this](Messages::BodyOnlyMessage &message) { d->prepareBodyOnly(message); }, HookSequence::Early);
 
@@ -4240,6 +4244,33 @@ void QXmppFileSharingManager::setOmemoMediaSharingThumbnailsEnabled(bool enabled
 void QXmppFileSharingManager::setMetadataGenerator(MetadataGenerator &&generator)
 {
     d->metadataGenerator = std::move(generator);
+}
+
+// Runs the deprecated metadata generator as a handler of QXmpp::FileSharing::GenerateMetadata.
+QXmppTask<void> QXmppFileSharingManagerPrivate::runMetadataGenerator(FileSharing::MetadataRequest &request)
+{
+    if (!metadataGenerator) {
+        return makeReadyTask();
+    }
+    auto file = std::make_unique<QFile>(request.filePath());
+    // The file fails to be uploaded as well.
+    if (!file->open(QIODevice::ReadOnly)) {
+        return makeReadyTask();
+    }
+    // The request is kept until the handlers have finished.
+    QXmppPromise<void> promise;
+    auto task = promise.task();
+    await(metadataGenerator(std::move(file)), q, [&request, promise = std::move(promise)](std::shared_ptr<MetadataGeneratorResult> result) mutable {
+        if (result) {
+            request.setDimensions(result->dimensions);
+            request.setLength(result->length);
+            for (const auto &thumbnail : std::as_const(result->thumbnails)) {
+                request.addThumbnail(thumbnail.data, thumbnail.mimeType, QSize(int(thumbnail.width), int(thumbnail.height)));
+            }
+        }
+        promise.finish();
+    });
+    return task;
 }
 
 static QXmppError noUploadProviderError(bool encrypted)
@@ -4416,17 +4447,6 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManagerPrivate::createUpload(st
     }
     upload->d->metadataGenerated = !generateMetadata;
 
-    std::unique_ptr<QIODevice> metadataIoDevice;
-    if (generateMetadata && metadataGenerator) {
-        auto device = std::make_unique<QFile>(upload->d->filePath);
-        if (!device->open(QIODevice::ReadOnly)) {
-            upload->d->error = QXmppError::fromFileDevice(*device);
-            upload->reportFinished();
-            return upload;
-        }
-        metadataIoDevice = std::move(device);
-    }
-
     // The file is read for hashing and uploading separately, since the hashes may be sent before
     // the file has been uploaded. It is opened only when a thread is free for hashing it.
     upload->d->hashesFuture = calculateHashes(std::make_unique<QFile>(upload->d->filePath), hashAlgorithms());
@@ -4575,7 +4595,7 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManagerPrivate::createUpload(st
             onMetadata(*request);
         });
     };
-    metadataQueue->add([this, weakUpload = std::weak_ptr(upload), runHook, startMetadataTimeout, metadataIoDevice = std::make_shared<std::unique_ptr<QIODevice>>(std::move(metadataIoDevice)), request](std::shared_ptr<JobQueue::Slot> slot) mutable {
+    metadataQueue->add([weakUpload = std::weak_ptr(upload), runHook, startMetadataTimeout](std::shared_ptr<JobQueue::Slot> slot) mutable {
         auto upload = weakUpload.lock();
         if (!upload || upload->d->finished) {
             return;
@@ -4583,21 +4603,7 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManagerPrivate::createUpload(st
         upload->d->metadataStarted = true;
         upload->d->metadataSlot = slot;
         startMetadataTimeout();
-        if (!*metadataIoDevice) {
-            runHook(std::move(slot));
-            return;
-        }
-        // deprecated generator
-        await(metadataGenerator(std::move(*metadataIoDevice)), q, [request, runHook, slot](std::shared_ptr<MetadataGeneratorResult> result) mutable {
-            if (result) {
-                request->setDimensions(result->dimensions);
-                request->setLength(result->length);
-                for (const auto &thumbnail : std::as_const(result->thumbnails)) {
-                    request->addThumbnail(thumbnail.data, thumbnail.mimeType, QSize(int(thumbnail.width), int(thumbnail.height)));
-                }
-            }
-            runHook(std::move(slot));
-        });
+        runHook(std::move(slot));
     });
 
     queueProviderUpload(upload, std::move(provider), std::move(onProgress), std::move(onFinished));

@@ -156,6 +156,11 @@ Run by:
 \li QXmppFileSharingManager
 \endlist
 
+Handlers are added by:
+\list
+\li QXmppFileSharingManager
+\endlist
+
 //! [QXmpp::FileSharing::GenerateMetadata]
 
 //! [QXmpp::Iq::Received]
@@ -528,6 +533,7 @@ Adds handlers to the hooks:
 Adds handlers to the hooks:
 \list
 \li QXmpp::Disco::CollectInfo
+\li QXmpp::FileSharing::GenerateMetadata
 \li QXmpp::Messages::Prepare
 \li QXmpp::Messages::PrepareBodyOnly
 \endlist
