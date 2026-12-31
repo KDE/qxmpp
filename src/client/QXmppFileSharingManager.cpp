@@ -2968,6 +2968,12 @@ static QXmppMessage createAttachment(const AttachReference &reference, const QXm
     return attachment;
 }
 
+static bool hasAesGcmUrl(const QXmppFileShare &fileShare)
+{
+    const auto sources = fileShare.encryptedSources();
+    return std::ranges::any_of(sources, [](const auto &source) { return OmemoMediaSharing::aesGcmUrl(source).has_value(); });
+}
+
 // Checks that the keys of encrypted files are not sent in the clear and that files are not
 // uploaded unencrypted for an encrypted message.
 // Encrypted files may be sent in unencrypted messages: the server would get the file anyway if it
@@ -3274,6 +3280,24 @@ public:
     using BodyOnlyInfos = std::multimap<QString, BodyOnlyInfo>;
     BodyOnlyInfos bodyOnlyInfos;
 
+    // The state of a file while sending it, by its index in the files of the sending.
+    struct FileProgress {
+        // cancelled before the message has been sent, which does not contain it
+        bool removed = false;
+        // its sources are contained in the message, so attaching them is only a fallback
+        bool inMessage = false;
+        // its sources do not need to be attached (anymore)
+        bool handled = false;
+        // attached only for recipients of an encryption protecting only the body
+        bool attachedForBodyOnly = false;
+        // the message attaching the sources and its entry of bodyOnlyInfos
+        std::optional<QXmppTask<Result<Messages::Sent>>> attachment;
+        std::optional<BodyOnlyInfos::iterator> attachmentInfo;
+        // the ID of the message attaching the sources if known before sending it, i.e. not in group
+        // chats
+        QString attachmentId;
+    };
+
     void prepareBodyOnly(Messages::BodyOnlyMessage &bodyOnly);
     // deprecated, replaced by the GenerateMetadata hook
     MetadataGenerator metadataGenerator;
@@ -3321,6 +3345,8 @@ public:
     // The manager may be used without a client, e.g. for downloads only.
     bool isServerInLocalNetwork() const { return q->client() && q->client()->d->isServerInLocalNetwork(); }
     QXmppTask<bool> assignsStanzaIds(const QString &chatJid);
+    QXmppTask<std::variant<QString, FileSharing::TransferError>> selectEncryption(QXmppMessage message, QXmppSendStanzaParams params);
+    std::optional<Sending::Result> startUploads(const Sending::Data &sending, bool encrypted);
     QXmppTask<void> sendFilesTask(std::shared_ptr<Sending::Data> sending, QXmppMessage message, QXmppSendStanzaParams params, FileSharing::SendOptions options, std::optional<AttachReference> reference);
 
     using SendingFile = FileSharing::SendingFile;
@@ -3484,15 +3510,15 @@ public:
 
     // The message with the files, the sources of uploaded ones included. A body can only contain the
     // URL of one file without any text, the others are sent in additional messages with the sources of
-    // the file (XEP-0447). Sets handled for the files whose sources do not need to be attached.
-    static QXmppMessage createFileMessage(const QXmppMessage &message, const SendingFiles &allFiles, bool fallbacksEnabled, std::vector<bool> &handled)
+    // the file (XEP-0447). Marks the files whose sources do not need to be attached as handled.
+    static QXmppMessage createFileMessage(const QXmppMessage &message, const SendingFiles &allFiles, bool fallbacksEnabled, std::span<FileProgress> progress)
     {
         // Cancelled files are not contained in the message.
         SendingFiles files;
         std::vector<size_t> indexes;
         for (size_t i = 0; i < size_t(allFiles.size()); i++) {
             if (allFiles.at(i).d->cancelled) {
-                handled[i] = true;
+                progress[i].handled = true;
             } else {
                 files.append(allFiles.at(i));
                 indexes.push_back(i);
@@ -3527,10 +3553,130 @@ public:
             if (url && urlInBody) {
                 setFallbackBody(fileMessage, *url, fileShare.metadata().description());
             }
-            handled[indexes.at(size_t(i))] = !url || urlInBody;
+            progress[indexes.at(size_t(i))].handled = !url || urlInBody;
         }
         addFiles(fileMessage, fileShares, dataBlobs);
         return fileMessage;
+    }
+
+    // Marks the files only attached for recipients of an encryption protecting only the body, whose
+    // body can contain the URL of one file without any text. Returns whether the body is used by the
+    // text or the URL of a file.
+    static bool markAttachedForBodyOnly(const SendingFiles &files, std::span<FileProgress> progress, bool hasText)
+    {
+        bool bodyUsed = hasText;
+        for (size_t i = 0; i < progress.size(); i++) {
+            const auto &uploaded = files.at(i).d->uploaded.value();
+            if (uploaded && !progress[i].removed && hasAesGcmUrl(uploaded->fileShare)) {
+                // without a text, the first file is the body
+                progress[i].attachedForBodyOnly = bodyUsed;
+                bodyUsed = true;
+            }
+        }
+        return bodyUsed;
+    }
+
+    // Checks the files before uploading them.
+    static std::optional<Sending::Result> validateFiles(const SendingFiles &files, const std::optional<AttachReference> &reference)
+    {
+        if (reference && reference->id.isEmpty()) {
+            return toMessageTransferError(QXmppError { u"The message to attach the files to has no ID, or no stanza ID of the group chat"_s, {} });
+        }
+        if (reference && std::ranges::any_of(files, [](const auto &file) { return file.d->id.isEmpty(); })) {
+            return toTransferError(QXmppError { u"The files to attach have no IDs"_s, {} });
+        }
+        // XEP-0447, 4.2 Multiple files: the IDs must differ, so the sources can be attached
+        if (std::ranges::any_of(files, [&](const auto &file) {
+                return std::ranges::count(files, file.d->id, [](const auto &other) { return other.d->id; }) > 1;
+            })) {
+            return toTransferError(QXmppError { u"The files have the same ID"_s, {} });
+        }
+        return {};
+    }
+
+    // Resets the files of an earlier upload that can not be sent with the encryption of the message,
+    // so they are uploaded again with it.
+    static std::optional<Sending::Result> resetMismatchedUploads(const SendingFiles &files, bool encrypted)
+    {
+        for (const auto &file : files) {
+            if (const auto &uploaded = file.d->uploaded.value()) {
+                if (auto error = checkEncryption(uploaded->fileShare, encrypted)) {
+                    if (file.d->filePath.isEmpty()) {
+                        return toTransferError(std::move(*error));
+                    }
+                    file.d->uploaded = std::nullopt;
+                    file.d->state = SendingFile::State::Queued;
+                    file.d->bytesTotal = fileSizeOrZero(file.d->filePath);
+                }
+            }
+        }
+        return {};
+    }
+
+    // The result if a file could not be uploaded before the message has been sent, which is then not
+    // sent.
+    static std::optional<Sending::Result> uploadFailure(const Sending::Data &sending)
+    {
+        // A cancelled upload may have failed while it was being aborted.
+        if (sending.cancelled) {
+            return Cancelled();
+        }
+        if (auto failed = std::ranges::find_if(sending.files, isFailed); failed != sending.files.end()) {
+            return failure(*failed);
+        }
+        return {};
+    }
+
+    // Finishes a sending when the manager is destroyed.
+    static void finishOnManagerDestroyed(Sending::Data &sending, bool attachToSentMessage)
+    {
+        if (sending.finished) {
+            return;
+        }
+        auto unconfirmed = makeTransferError(u"The manager has been destroyed before the delivery of the message was confirmed"_s, FileSharing::TransferError::Type::DeliveryUnconfirmed);
+        if (const auto *sentMessage = sending.sentMessage.get(); sentMessage && *sentMessage) {
+            // only the sources of some files are missing
+            for (const auto &file : std::as_const(sending.files)) {
+                if (file.d->sourcesSending) {
+                    file.d->finish(SendingFile::State::Failed, QXmppError(unconfirmed));
+                } else {
+                    file.d->finish(SendingFile::State::Cancelled);
+                }
+            }
+            sending.finish(FileSharing::FilesPartiallySent { *sentMessage });
+        } else if (sending.state.value() == Sending::State::Sending || (sending.messageStarted && !attachToSentMessage)) {
+            sending.unconfirmed = sending.preparedMessage.has_value();
+            sending.finish(std::move(unconfirmed));
+        } else {
+            sending.finish(Cancelled());
+        }
+    }
+
+    // The result once all files have been sent, or could not be.
+    static Sending::Result finalResult(Sending::Data &sending, std::span<const FileProgress> progress, bool attachToSentMessage)
+    {
+        const auto &files = sending.files;
+        auto isSent = [](const SendingFile &file) { return file.d->state.value() == SendingFile::State::Sent; };
+        if (attachToSentMessage && std::ranges::none_of(files, isSent)) {
+            // nothing has been sent by attachSources()
+            if (auto failed = std::ranges::find_if(files, [](const SendingFile &file) { return file.d->error.has_value(); });
+                failed != files.end()) {
+                return *failed->d->error;
+            }
+            return Cancelled();
+        }
+        std::optional<Messages::Sent> sentMessage;
+        if (!attachToSentMessage) {
+            sentMessage = *sending.sentMessage.get();
+        }
+        bool complete = true;
+        for (size_t i = 0; i < progress.size(); i++) {
+            complete = complete && (progress[i].removed || (isSent(files.at(i)) && !files.at(i).d->error));
+        }
+        if (complete) {
+            return FileSharing::FilesSent { std::move(sentMessage) };
+        }
+        return FileSharing::FilesPartiallySent { std::move(sentMessage) };
     }
 };
 
@@ -3838,12 +3984,6 @@ static std::optional<QXmppError> checkEncryption(const QXmppMessage &message, bo
 
 // The largest thumbnail sent in a body. XEP-0454 recommends about 5 KiB.
 constexpr qsizetype MaxBodyThumbnailSize = 8 * 1024;
-
-static bool hasAesGcmUrl(const QXmppFileShare &fileShare)
-{
-    const auto sources = fileShare.encryptedSources();
-    return std::ranges::any_of(sources, [](const auto &source) { return OmemoMediaSharing::aesGcmUrl(source).has_value(); });
-}
 
 // XEP-0454: the data URI of a thumbnail, only JPEG is allowed
 static std::optional<QString> thumbnailDataUri(const QXmppFileShare &fileShare, const QXmppBitsOfBinaryDataList &dataBlobs)
@@ -5268,19 +5408,54 @@ QXmppTask<bool> QXmppFileSharingManagerPrivate::assignsStanzaIds(const QString &
     co_return features.contains(ns_sid) || features.contains(ns_mam) || features.contains(ns_mix);
 }
 
+// Selects the end-to-end encryption of the message once, so the files are uploaded for it.
+QXmppTask<std::variant<QString, FileSharing::TransferError>> QXmppFileSharingManagerPrivate::selectEncryption(QXmppMessage message, QXmppSendStanzaParams params)
+{
+    QString encryption;
+    if (auto forced = params.forcedEncryption()) {
+        encryption = *forced;
+    } else {
+        auto to = Jid::fromString(message.to().isEmpty() ? q->client()->configuration().jidBare() : message.to());
+        if (!to) {
+            co_return toMessageTransferError(QXmppError { u"Invalid recipient"_s, {} });
+        }
+        Messages::EncryptionSelection selection(message, *to, params.isEncryptionRequired());
+        co_await q->hooks().run<Messages::SelectEncryption>(selection).withContext(q);
+        encryption = selection.encryption();
+    }
+    if (encryption.isEmpty() && params.isEncryptionRequired()) {
+        co_return toMessageTransferError(QXmppError { u"No end-to-end encryption has been selected for a message that must be encrypted"_s, SendError::EncryptionError });
+    }
+    co_return encryption;
+}
+
+// Starts uploading all files at once that have not been uploaded before.
+std::optional<FileSharing::Sending::Result> QXmppFileSharingManagerPrivate::startUploads(const Sending::Data &sending, bool encrypted)
+{
+    std::shared_ptr<QXmppFileSharingProvider> provider;
+    for (const auto &file : sending.files) {
+        if (file.d->uploaded.value()) {
+            continue;
+        }
+        if (!provider) {
+            provider = uploadProvider(encrypted);
+            if (!provider) {
+                return toTransferError(noUploadProviderError(encrypted));
+            }
+        }
+        file.d->upload = createUpload(provider, file.d->filePath, file.d->description, { .filename = file.d->filename, .sentMetadata = file.d->sentMetadata, .uploadFilename = sending.uploadFilename });
+    }
+    return {};
+}
+
 QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<FileSharing::Sending::Data> sending, QXmppMessage message, QXmppSendStanzaParams params, FileSharing::SendOptions options, std::optional<AttachReference> reference)
 {
+    using State = FileSharing::Sending::State;
     // reference is set for a message sent before, see attachSources()
     const bool attachToSentMessage = reference.has_value();
-    using State = FileSharing::Sending::State;
     bool sourcesLater = options.mode == FileSharing::SendMode::AttachSources;
     const bool groupChat = attachToSentMessage ? reference->groupChat : message.type() == QXmppMessage::GroupChat;
     const bool correction = !attachToSentMessage && !message.replaceId().isEmpty();
-    // The ID of a new message is set once it is sent. For new groupchat messages, it is the stanza
-    // ID that the group chat assigns to the message.
-    if (!reference) {
-        reference = AttachReference { message.to(), groupChat, correction && groupChat ? options.correctedArchiveId : QString() };
-    }
     const bool fallbacksEnabled = this->fallbacksEnabled;
     const auto &files = sending->files;
 
@@ -5288,86 +5463,42 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
     std::erase_if(sendings, [](const auto &sending) { return sending.expired(); });
     sendings.push_back(events);
     addTransfer(sending, [weakSending = std::weak_ptr(sending), attachToSentMessage] {
-        auto sending = weakSending.lock();
-        if (!sending || sending->finished) {
-            return;
-        }
-        auto unconfirmed = makeTransferError(u"The manager has been destroyed before the delivery of the message was confirmed"_s, FileSharing::TransferError::Type::DeliveryUnconfirmed);
-        if (const auto *sentMessage = sending->sentMessage.get(); sentMessage && *sentMessage) {
-            // only the sources of some files are missing
-            for (const auto &file : std::as_const(sending->files)) {
-                if (file.d->sourcesSending) {
-                    file.d->finish(SendingFile::State::Failed, QXmppError(unconfirmed));
-                } else {
-                    file.d->finish(SendingFile::State::Cancelled);
-                }
-            }
-            sending->finish(FileSharing::FilesPartiallySent { *sentMessage });
-        } else if (sending->state.value() == State::Sending || (sending->messageStarted && !attachToSentMessage)) {
-            sending->unconfirmed = sending->preparedMessage.has_value();
-            sending->finish(std::move(unconfirmed));
-        } else {
-            sending->finish(Cancelled());
+        if (auto sending = weakSending.lock()) {
+            finishOnManagerDestroyed(*sending, attachToSentMessage);
         }
     });
 
-    auto onMessageResult = [events](Result<Messages::Sent> &&result) {
-        events->messageResult = std::move(result);
-        events->notify();
-    };
-    // takes a FileSharing::Sending::Result or a QXmppError
-    auto fail = [&](auto &&result) {
-        sending->finish(std::forward<decltype(result)>(result));
-    };
     auto wait = [events] {
         events->waiting = true;
         return events->promise.task();
     };
 
     if (files.isEmpty()) {
-        fail(QXmppError { u"No files to send"_s, {} });
+        sending->finish(QXmppError { u"No files to send"_s, {} });
         co_return;
     }
     sending->messageStarted = attachToSentMessage;
     enableCancellingFiles(sending, events, !message.body().isEmpty());
-    if (attachToSentMessage && reference->id.isEmpty()) {
-        fail(toMessageTransferError(QXmppError { u"The message to attach the files to has no ID, or no stanza ID of the group chat"_s, {} }));
+    if (auto error = validateFiles(files, reference)) {
+        sending->finish(std::move(*error));
         co_return;
     }
-    if (attachToSentMessage && std::ranges::any_of(files, [](const auto &file) { return file.d->id.isEmpty(); })) {
-        fail(QXmppError { u"The files to attach have no IDs"_s, {} });
-        co_return;
-    }
-    // XEP-0447, 4.2 Multiple files: the IDs must differ, so the sources can be attached
-    if (std::ranges::any_of(files, [&](const auto &file) {
-            return std::ranges::count(files, file.d->id, [](const auto &other) { return other.d->id; }) > 1;
-        })) {
-        fail(QXmppError { u"The files have the same ID"_s, {} });
-        co_return;
+    // The ID of a new message is set once it is sent. For new groupchat messages, it is the stanza
+    // ID that the group chat assigns to the message.
+    if (!reference) {
+        reference = AttachReference { message.to(), groupChat, correction && groupChat ? options.correctedArchiveId : QString() };
     }
 
-    // The encryption is selected once, so the files are uploaded for it.
-    QString encryption;
-    if (auto forced = params.forcedEncryption()) {
-        encryption = *forced;
-    } else {
-        auto to = Jid::fromString(message.to().isEmpty() ? q->client()->configuration().jidBare() : message.to());
-        if (!to) {
-            fail(toMessageTransferError(QXmppError { u"Invalid recipient"_s, {} }));
-            co_return;
-        }
-        Messages::EncryptionSelection selection(message, *to, params.isEncryptionRequired());
-        co_await q->hooks().run<Messages::SelectEncryption>(selection).withContext(q);
-        encryption = selection.encryption();
-    }
-    if (encryption.isEmpty() && params.isEncryptionRequired()) {
-        fail(toMessageTransferError(QXmppError { u"No end-to-end encryption has been selected for a message that must be encrypted"_s, SendError::EncryptionError }));
+    auto selectedEncryption = co_await selectEncryption(message, params);
+    if (auto *error = std::get_if<FileSharing::TransferError>(&selectedEncryption)) {
+        sending->finish(std::move(*error));
         co_return;
     }
     if (sending->cancelled) {
-        fail(Cancelled());
+        sending->finish(Cancelled());
         co_return;
     }
+    const auto encryption = std::get<QString>(std::move(selectedEncryption));
     params.setForcedEncryption(encryption);
     const bool encrypted = !encryption.isEmpty();
 
@@ -5381,44 +5512,21 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
             sourcesLater = co_await assignsStanzaIds(jidBare(message.to()));
         }
         if (sending->cancelled) {
-            fail(Cancelled());
+            sending->finish(Cancelled());
             co_return;
         }
     }
 
-    // files of an earlier upload
-    for (const auto &file : files) {
-        if (const auto &uploaded = file.d->uploaded.value()) {
-            if (auto error = checkEncryption(uploaded->fileShare, encrypted)) {
-                if (file.d->filePath.isEmpty()) {
-                    fail(std::move(*error));
-                    co_return;
-                }
-                // uploaded again with the encryption of the message
-                file.d->uploaded = std::nullopt;
-                file.d->state = SendingFile::State::Queued;
-                file.d->bytesTotal = fileSizeOrZero(file.d->filePath);
-            }
-        }
+    if (auto error = resetMismatchedUploads(files, encrypted)) {
+        sending->finish(std::move(*error));
+        co_return;
     }
 
     QElapsedTimer uploadTimer;
     uploadTimer.start();
-
-    // upload all files at once
-    std::shared_ptr<QXmppFileSharingProvider> provider;
-    for (const auto &file : files) {
-        if (file.d->uploaded.value()) {
-            continue;
-        }
-        if (!provider) {
-            provider = uploadProvider(encrypted);
-            if (!provider) {
-                fail(noUploadProviderError(encrypted));
-                co_return;
-            }
-        }
-        file.d->upload = createUpload(provider, file.d->filePath, file.d->description, { .filename = file.d->filename, .sentMetadata = file.d->sentMetadata, .uploadFilename = sending->uploadFilename });
+    if (auto error = startUploads(*sending, encrypted)) {
+        sending->finish(std::move(*error));
+        co_return;
     }
     watchUploads(q, files, events);
 
@@ -5447,34 +5555,14 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
         }
 
         // nothing has been sent yet, so no file is sent if one could not be uploaded
-        // A cancelled upload may have failed while it was being aborted.
-        if (sending->cancelled) {
-            fail(Cancelled());
-            co_return;
-        }
-        if (auto failed = std::ranges::find_if(files, isFailed); failed != files.end()) {
-            fail(failure(*failed));
+        if (auto error = uploadFailure(*sending)) {
+            sending->finish(std::move(*error));
             co_return;
         }
     }
 
-    const auto fileCount = size_t(files.size());
-    // files whose sources do not need to be attached anymore
-    std::vector<bool> handled(fileCount, false);
-    std::vector<std::optional<QXmppTask<Result<Messages::Sent>>>> attachmentTasks(fileCount);
-    // IDs of the messages attaching the sources, known before sending them in other chats than
-    // group chats
-    std::vector<QString> attachmentIds(fileCount);
-    // entries of bodyOnlyInfos for the messages attaching the sources
-    std::vector<std::optional<QXmppFileSharingManagerPrivate::BodyOnlyInfos::iterator>> attachmentInfos(fileCount);
-
-    // files whose sources are contained in the message, so attaching them is only a fallback
-    std::vector<bool> inMessage(fileCount, false);
-
-    // files cancelled before the message has been sent, which it does not contain
-    std::vector<bool> removed(fileCount, false);
+    std::vector<FileProgress> progress(size_t(files.size()));
     auto isUploadedOrCancelled = [](const SendingFile &file) { return isUploaded(file) || file.d->cancelled; };
-
     if (attachToSentMessage && std::ranges::all_of(files, isUploadedOrCancelled)) {
         sending->state = State::Sending;
     }
@@ -5492,33 +5580,24 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
         if (!groupChat) {
             reference->id = attachToId(message);
         }
-        handled.assign(fileCount, false);
-        for (size_t i = 0; i < fileCount; i++) {
-            inMessage[i] = isUploaded(files.at(i));
-            removed[i] = files.at(i).d->cancelled;
-            files.at(i).d->sourcesSending = inMessage[i];
+        for (size_t i = 0; i < progress.size(); i++) {
+            const auto &file = files.at(i);
+            progress[i] = { .removed = file.d->cancelled, .inMessage = isUploaded(file) };
+            file.d->sourcesSending = progress[i].inMessage;
         }
         sending->messageStarted = true;
-        auto fileMessage = createFileMessage(message, files, fallbacksEnabled, handled);
+        auto fileMessage = createFileMessage(message, files, fallbacksEnabled, progress);
 
-        // files only to be attached for recipients of an encryption protecting only the body
         const bool hasText = !message.body().isEmpty();
-        std::vector<bool> attachedForBodyOnly(fileCount, false);
-        // the body is used by the text or the URL of a file
-        bool bodyUsed = hasText;
-        for (size_t i = 0; i < fileCount && fallbacksEnabled && encrypted; i++) {
-            const auto &uploaded = files.at(i).d->uploaded.value();
-            if (uploaded && !removed[i] && hasAesGcmUrl(uploaded->fileShare)) {
-                // without a text, the first file is the body
-                attachedForBodyOnly[i] = bodyUsed;
-                bodyUsed = true;
-            }
-        }
+        const bool bodyUsed = fallbacksEnabled && encrypted ? markAttachedForBodyOnly(files, progress, hasText) : hasText;
 
         const auto bodyOnlyInfo = bodyOnlyInfos.insert({ message.id(), { .keepText = hasText || !fallbacksEnabled } });
         events->messageResult.reset();
         sending->preparedMessage = fileMessage;
-        q->client()->sendMessage(std::move(fileMessage), params).then(q, onMessageResult);
+        q->client()->sendMessage(std::move(fileMessage), params).then(q, [events](Result<Messages::Sent> &&result) {
+            events->messageResult = std::move(result);
+            events->notify();
+        });
         while (!events->messageResult) {
             co_await wait().withContext(q);
         }
@@ -5530,8 +5609,8 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
                 // The message may have been delivered, so the missing sources are still needed.
                 unconfirmedError = toMessageTransferError(QXmppError(*error));
                 sending->unconfirmed = true;
-                for (size_t i = 0; i < fileCount; i++) {
-                    handled[i] = handled[i] || inMessage[i];
+                for (auto &fileProgress : progress) {
+                    fileProgress.handled = fileProgress.handled || fileProgress.inMessage;
                 }
                 sending->finishMessage(std::nullopt);
                 break;
@@ -5541,19 +5620,14 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
             const bool needsUrl = fallbacksEnabled && encrypted && !bodyUsed && !allUploaded &&
                 (sendError == SendError::EncryptionError || sendError == SendError::NoEncryptionRecipients);
             if (!needsUrl) {
-                fail(toMessageTransferError(QXmppError(*error)));
+                sending->finish(toMessageTransferError(QXmppError(*error)));
                 co_return;
             }
             while (!std::ranges::all_of(files, isFinished) && std::ranges::none_of(files, isFailed)) {
                 co_await wait().withContext(q);
             }
-            // A cancelled upload may have failed while it was being aborted.
-            if (sending->cancelled) {
-                fail(Cancelled());
-                co_return;
-            }
-            if (auto failed = std::ranges::find_if(files, isFailed); failed != files.end()) {
-                fail(failure(*failed));
+            if (auto error = uploadFailure(*sending)) {
+                sending->finish(std::move(*error));
                 co_return;
             }
             // nothing has been sent
@@ -5562,10 +5636,8 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
         }
         const auto &sent = std::get<Messages::Sent>(*events->messageResult);
         if (sent.contentEncryption() == E2ee::ContentEncryption::BodyOnly) {
-            for (size_t i = 0; i < fileCount; i++) {
-                if (attachedForBodyOnly[i]) {
-                    handled[i] = false;
-                }
+            for (auto &fileProgress : progress) {
+                fileProgress.handled = fileProgress.handled && !fileProgress.attachedForBodyOnly;
             }
         }
         // Messages are attached to groupchat messages via the stanza ID assigned by the group chat
@@ -5573,8 +5645,8 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
         if (const auto &archiveId = sent.archiveId(); archiveId && groupChat && !correction) {
             reference->id = archiveId->id;
         }
-        for (size_t i = 0; i < fileCount; i++) {
-            if (handled[i]) {
+        for (size_t i = 0; i < progress.size(); i++) {
+            if (progress[i].handled) {
                 files.at(i).d->finish(SendingFile::State::Sent);
             }
         }
@@ -5585,12 +5657,13 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
 
     // sent after the message they are attached to, once the file has been uploaded
     while (true) {
-        for (size_t i = 0; i < fileCount; i++) {
+        for (size_t i = 0; i < progress.size(); i++) {
             const auto &file = files.at(i);
-            if (handled[i] || !isFinished(file)) {
+            auto &fileProgress = progress[i];
+            if (fileProgress.handled || !isFinished(file)) {
                 continue;
             }
-            handled[i] = true;
+            fileProgress.handled = true;
             if (const auto &uploaded = file.d->uploaded.value(); uploaded && !file.d->cancelled) {
                 if (reference->id.isEmpty()) {
                     // the file gets the error of the result
@@ -5599,7 +5672,7 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
                     }
                     // Without a stanza ID of the group chat, only the fallback of a file contained in
                     // the message is missing.
-                    if (inMessage[i]) {
+                    if (fileProgress.inMessage) {
                         file.d->finish(SendingFile::State::Sent);
                     } else {
                         file.d->finish(SendingFile::State::Failed, toMessageTransferError(QXmppError { u"The sources can not be attached, since the group chat has not assigned a stanza ID to the message"_s, {} }));
@@ -5609,71 +5682,52 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
                 file.d->sourcesSending = true;
                 auto attachment = createAttachment(*reference, uploaded->fileShare, fallbacksEnabled);
                 if (!groupChat) {
-                    attachmentIds[i] = attachToId(attachment);
+                    fileProgress.attachmentId = attachToId(attachment);
                 }
                 if (encrypted) {
-                    attachmentInfos[i] = bodyOnlyInfos.insert({ attachment.id(), { .keepText = !fallbacksEnabled, .thumbnail = thumbnailDataUri(uploaded->fileShare, uploaded->dataBlobs) } });
+                    fileProgress.attachmentInfo = bodyOnlyInfos.insert({ attachment.id(), { .keepText = !fallbacksEnabled, .thumbnail = thumbnailDataUri(uploaded->fileShare, uploaded->dataBlobs) } });
                 }
-                attachmentTasks[i] = q->client()->sendMessage(std::move(attachment), params);
+                fileProgress.attachment = q->client()->sendMessage(std::move(attachment), params);
             }
             // otherwise the upload failed or has been cancelled, which is the state of the file
         }
-        if (std::ranges::all_of(handled, std::identity())) {
+        if (std::ranges::all_of(progress, &FileProgress::handled)) {
             break;
         }
         co_await wait().withContext(q);
     }
 
     sending->state = State::Sending;
-    for (size_t i = 0; i < fileCount; i++) {
-        if (attachmentTasks[i]) {
-            auto result = co_await attachmentTasks[i]->withContext(q);
-            if (attachmentInfos[i]) {
-                bodyOnlyInfos.erase(*attachmentInfos[i]);
+    for (size_t i = 0; i < progress.size(); i++) {
+        auto &fileProgress = progress[i];
+        if (!fileProgress.attachment) {
+            continue;
+        }
+        auto result = co_await fileProgress.attachment->withContext(q);
+        if (fileProgress.attachmentInfo) {
+            bodyOnlyInfos.erase(*fileProgress.attachmentInfo);
+        }
+        if (auto *error = std::get_if<QXmppError>(&result)) {
+            // The message may have been delivered, so it can be retracted.
+            if (error->value<SendError>() == SendError::ConfirmationTimeout) {
+                files.at(i).d->sourcesMessageId = fileProgress.attachmentId;
             }
-            if (auto *error = std::get_if<QXmppError>(&result)) {
-                // The message may have been delivered, so it can be retracted.
-                if (error->value<SendError>() == SendError::ConfirmationTimeout) {
-                    files.at(i).d->sourcesMessageId = attachmentIds[i];
-                }
-                // Clients supporting stateless file sharing got the sources via the message with
-                // the files, only the fallback for others is missing.
-                files.at(i).d->finish(inMessage[i] ? SendingFile::State::Sent : SendingFile::State::Failed, toMessageTransferError(std::move(*error)));
-            } else {
-                // XEP-0424: groupchat messages are retracted via the stanza ID of the group chat
-                const auto &sent = std::get<Messages::Sent>(result);
-                files.at(i).d->sourcesMessageId = groupChat ? (sent.archiveId() ? sent.archiveId()->id : QString()) : attachmentIds[i];
-                files.at(i).d->finish(SendingFile::State::Sent);
-            }
+            // Clients supporting stateless file sharing got the sources via the message with
+            // the files, only the fallback for others is missing.
+            files.at(i).d->finish(fileProgress.inMessage ? SendingFile::State::Sent : SendingFile::State::Failed, toMessageTransferError(std::move(*error)));
+        } else {
+            // XEP-0424: groupchat messages are retracted via the stanza ID of the group chat
+            const auto &sent = std::get<Messages::Sent>(result);
+            files.at(i).d->sourcesMessageId = groupChat ? (sent.archiveId() ? sent.archiveId()->id : QString()) : fileProgress.attachmentId;
+            files.at(i).d->finish(SendingFile::State::Sent);
         }
     }
 
     if (unconfirmedError) {
-        fail(std::move(*unconfirmedError));
+        sending->finish(std::move(*unconfirmedError));
         co_return;
     }
-
-    auto isSent = [](const SendingFile &file) { return file.d->state.value() == SendingFile::State::Sent; };
-    if (attachToSentMessage && std::ranges::none_of(files, isSent)) {
-        // nothing has been sent by attachSources()
-        if (auto failed = std::ranges::find_if(files, [](const SendingFile &file) { return file.d->error.has_value(); });
-            failed != files.end()) {
-            sending->finish(FileSharing::Sending::Result(*failed->d->error));
-        } else {
-            sending->finish(Cancelled());
-        }
-        co_return;
-    }
-    std::optional<Messages::Sent> sentMessage;
-    if (!attachToSentMessage) {
-        sentMessage = *sending->sentMessage.get();
-    }
-    auto isComplete = [&](size_t i) { return removed[i] || (isSent(files.at(i)) && !files.at(i).d->error); };
-    if (std::ranges::all_of(std::views::iota(size_t(0), fileCount), isComplete)) {
-        sending->finish(FileSharing::FilesSent { std::move(sentMessage) });
-    } else {
-        sending->finish(FileSharing::FilesPartiallySent { std::move(sentMessage) });
-    }
+    sending->finish(finalResult(*sending, progress, attachToSentMessage));
 }
 
 void QXmppFileSharingManager::internalRegisterProvider(std::type_index index, std::shared_ptr<QXmppFileSharingProvider> provider)
