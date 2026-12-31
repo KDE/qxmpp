@@ -299,6 +299,8 @@ struct MucRoomData {
     // Whether the disco#info result for the current session has been received.
     bool roomInfoFetched = false;
     MucJoinOptions joinOptions;
+    // set via setPresence(), sent again when rejoining and changing the nickname
+    std::optional<QXmppPresence> ownPresence;
     // the history to request once the requirements have been checked
     std::optional<Muc::HistoryOptions> requestedHistory;
     // when the last message of the room was sent, the history of a rejoin starts there
@@ -1259,6 +1261,7 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &req
     roomData->nickname = nickname;
     roomData->joinOptions = { nickname, options.history, options.password, options.requirements };
     roomData->lastMessageTime.reset();
+    roomData->ownPresence.reset();
 
     QXmppPromise<Result<QXmppMucRoomV2>> promise;
     auto task = promise.task();
@@ -1336,6 +1339,7 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoomAtJid(const QStri
     roomData->joining = true;
     roomData->nickname = nickname;
     roomData->joinOptions = { nickname, {}, {}, {} };
+    roomData->ownPresence.reset();
 
     QXmppPromise<Result<QXmppMucRoomV2>> promise;
     auto task = promise.task();
@@ -2367,7 +2371,7 @@ void QXmppMucManagerV2Private::sendJoinPresence(MucRoomData &data)
 {
     data.state = MucRoomState::JoiningOccupantPresences;
 
-    QXmppPresence p;
+    auto p = data.ownPresence.value_or(QXmppPresence());
     p.setId(QXmppUtils::generateStanzaUuid());
     p.setTo(data.roomJid + u'/' + data.nickname.value());
     p.setMucSupported(true);
@@ -4210,7 +4214,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setNickname(const QString &nickname)
     auto task = promise.task();
     data.nickChangePromise = std::move(promise);
 
-    QXmppPresence p;
+    auto p = data.ownPresence.value_or(QXmppPresence());
     p.setId(QXmppUtils::generateStanzaUuid());
     p.setTo(m_data->roomJid + u'/' + newNick);
     data.nickChangePresence = SentPresence::of(p);
@@ -4236,6 +4240,9 @@ QXmppTask<Result<>> QXmppMucRoomV2::setNickname(const QString &nickname)
 
     The presence is addressed to the user's current occupant JID. The returned
     task completes when the presence has been sent to the server.
+
+    An available presence is kept when changing the nickname and when the room is rejoined
+    automatically, until the room is left.
 */
 QXmppTask<SendResult> QXmppMucRoomV2::setPresence(QXmppPresence presence)
 {
@@ -4243,6 +4250,9 @@ QXmppTask<SendResult> QXmppMucRoomV2::setPresence(QXmppPresence presence)
         return makeReadyTask<SendResult>(QXmppError { u"Room is not joined."_s });
     }
 
+    if (presence.type() == QXmppPresence::Available) {
+        m_data->ownPresence = presence;
+    }
     presence.setTo(m_data->roomJid + u'/' + m_data->nickname.value());
     return m_data->manager->client()->send(std::move(presence));
 }

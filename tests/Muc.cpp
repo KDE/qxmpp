@@ -4026,6 +4026,7 @@ void tst_QXmppMuc::changePresence()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    connectWithoutServices(test);
 
     auto room = joinedRoom(test, muc);
 
@@ -4042,6 +4043,35 @@ void tst_QXmppMuc::changePresence()
     QCOMPARE(sentPresence.to(), u"coven@chat.shakespeare.lit/thirdwitch"_s);
     QCOMPARE(sentPresence.availableStatusType(), QXmppPresence::Away);
     QCOMPARE(sentPresence.statusText(), u"brewing"_s);
+
+    // kept when changing the nickname
+    room.setNickname(u"oldhag"_s);
+    expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/oldhag'><show>away</show><status>brewing</status></presence>"_s);
+    test.injectPresence([] {
+        QXmppPresence presence;
+        parsePacket(presence,
+                    "<presence from='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'>"
+                    "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                    "<item affiliation='admin' role='moderator' nick='oldhag'/><status code='303'/><status code='110'/>"
+                    "</x></presence>");
+        return presence;
+    }());
+
+    // and when rejoining
+    test.setStreamManagementState(QXmppClient::NoStreamManagement);
+    test.simulateDisconnected();
+    test.setStreamManagementState(QXmppClient::NewStream);
+    test.simulateConnected();
+    QXmppPresence rejoinPresence;
+    while (test.hasPacket()) {
+        if (const auto packet = test.takePacket(); packet.startsWith(u"<presence"_s)) {
+            parsePacket(rejoinPresence, packet.toUtf8());
+        }
+    }
+    QCOMPARE(rejoinPresence.to(), u"coven@chat.shakespeare.lit/oldhag"_s);
+    QVERIFY(rejoinPresence.isMucSupported());
+    QCOMPARE(rejoinPresence.availableStatusType(), QXmppPresence::Away);
+    QCOMPARE(rejoinPresence.statusText(), u"brewing"_s);
 }
 
 void tst_QXmppMuc::leaveRoom()
