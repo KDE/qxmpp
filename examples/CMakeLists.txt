@@ -29,8 +29,8 @@ target_link_libraries(muc_create ${QXMPP_TARGET})
 
 # AV Calls
 if(WITH_GSTREAMER)
-    add_executable(audio_call audio_call/AudioCall.cpp)
-    target_link_libraries(audio_call PUBLIC ${QXMPP_TARGET} PkgConfig::GStreamer)
+    add_executable(av_call av_call/av_call.cpp)
+    target_link_libraries(av_call PUBLIC ${QXMPP_TARGET} PkgConfig::GStreamer)
 endif()
 
 if(BUILD_OMEMO)
