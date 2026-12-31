@@ -4,6 +4,8 @@
 
 #include "QXmppThumbnail.h"
 
+#include "QXmppBitsOfBinaryContentId.h"
+#include "QXmppBitsOfBinaryDataList.h"
 #include "QXmppConstants_p.h"
 #include "QXmppUtils.h"
 #include "QXmppUtils_p.h"
@@ -11,6 +13,7 @@
 #include "StringLiterals.h"
 #include "XmlWriter.h"
 
+#include <QCryptographicHash>
 #include <QDomElement>
 #include <QMimeDatabase>
 #include <QMimeType>
@@ -129,6 +132,29 @@ std::optional<uint32_t> QXmppThumbnail::height() const
 void QXmppThumbnail::setHeight(std::optional<uint32_t> newHeight)
 {
     d->height = newHeight;
+}
+
+/*!
+    Returns the data of the thumbnail if it is contained in \a dataBlobs, e.g. those of a received
+    message (QXmppMessage::bitsOfBinaryData()) or of an upload
+    (QXmpp::FileSharing::Uploaded::dataBlobs). Only data referenced via a \c cid: URI
+    (\xep{0231}{Bits of Binary}) is found.
+
+    Data that does not match the hash in its content ID is skipped.
+
+    \since QXmpp 1.18
+*/
+std::optional<QByteArray> QXmppThumbnail::data(const QXmppBitsOfBinaryDataList &dataBlobs) const
+{
+    const auto cid = QXmppBitsOfBinaryContentId::fromCidUrl(d->uri);
+    if (!cid.isValid()) {
+        return {};
+    }
+    // XEP-0231, 2. Protocol: the content ID contains the hash of the data
+    if (const auto blob = dataBlobs.find(cid); blob && QCryptographicHash::hash(blob->data(), cid.algorithm()) == cid.hash()) {
+        return blob->data();
+    }
+    return {};
 }
 
 bool QXmppThumbnail::parse(const QDomElement &el)

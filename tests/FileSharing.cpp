@@ -6066,6 +6066,19 @@ void tst_QXmppFileSharingManager::thumbnails()
     auto blobs = file.dataBlobs;
     blobs.first().setData("other"_ba);
     QVERIFY(!file.fileShare.thumbnailData(blobs));
+    QVERIFY(!thumbnail.data(blobs));
+
+    // the data of each thumbnail
+    file.addThumbnail("larger thumbnail"_ba, jpeg, QSize(60, 40));
+    const auto thumbnails = file.fileShare.metadata().thumbnails();
+    QCOMPARE(thumbnails.size(), 2);
+    QCOMPARE(unwrap(thumbnails.at(0).data(file.dataBlobs)), "thumbnail"_ba);
+    QCOMPARE(unwrap(thumbnails.at(1).data(file.dataBlobs)), "larger thumbnail"_ba);
+    QCOMPARE(unwrap(file.fileShare.thumbnailData(file.dataBlobs)), "thumbnail"_ba);
+    // not referenced via Bits of Binary
+    QXmppThumbnail external;
+    external.setUri(u"https://example.org/thumbnail.jpg"_s);
+    QVERIFY(!external.data(file.dataBlobs));
 }
 
 void tst_QXmppFileSharingManager::parseMetadata()

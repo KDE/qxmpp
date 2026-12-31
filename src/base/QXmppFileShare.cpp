@@ -4,7 +4,6 @@
 
 #include "QXmppFileShare.h"
 
-#include "QXmppBitsOfBinaryContentId.h"
 #include "QXmppBitsOfBinaryDataList.h"
 #include "QXmppConstants_p.h"
 #include "QXmppEncryptedFileSource.h"
@@ -19,7 +18,6 @@
 
 #include <optional>
 
-#include <QCryptographicHash>
 #include <QDomElement>
 #include <QUrl>
 #include <QXmlStreamWriter>
@@ -305,21 +303,16 @@ void QXmppFileShare::setMetadata(const QXmppFileMetadata &metadata)
     received message (QXmppMessage::bitsOfBinaryData()) or of an upload
     (QXmpp::FileSharing::Uploaded::dataBlobs).
 
-    Data that does not match the hash in its content ID is skipped.
+    Data that does not match the hash in its content ID is skipped. QXmppThumbnail::data() returns
+    the data of the other thumbnails, e.g. for choosing one by its size.
 
     \since QXmpp 1.18
 */
 std::optional<QByteArray> QXmppFileShare::thumbnailData(const QXmppBitsOfBinaryDataList &dataBlobs) const
 {
-    const auto thumbnails = d->metadata.thumbnails();
-    for (const auto &thumbnail : thumbnails) {
-        const auto cid = QXmppBitsOfBinaryContentId::fromCidUrl(thumbnail.uri());
-        if (!cid.isValid()) {
-            continue;
-        }
-        // XEP-0231, 2. Protocol: the content ID contains the hash of the data
-        if (const auto blob = dataBlobs.find(cid); blob && QCryptographicHash::hash(blob->data(), cid.algorithm()) == cid.hash()) {
-            return blob->data();
+    for (const auto &thumbnail : d->metadata.thumbnails()) {
+        if (auto data = thumbnail.data(dataBlobs)) {
+            return data;
         }
     }
     return {};

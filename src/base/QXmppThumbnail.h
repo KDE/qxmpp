@@ -14,6 +14,7 @@
 
 class QDomElement;
 class QMimeType;
+class QXmppBitsOfBinaryDataList;
 class QXmlStreamWriter;
 class QXmppThumbnailPrivate;
 
@@ -41,6 +42,8 @@ public:
 
     std::optional<uint32_t> height() const;
     void setHeight(std::optional<uint32_t>);
+
+    std::optional<QByteArray> data(const QXmppBitsOfBinaryDataList &dataBlobs) const;
 
     static constexpr std::tuple XmlTag = { u"thumbnail", QXmpp::Private::ns_thumbs };
     bool parse(const QDomElement &);
