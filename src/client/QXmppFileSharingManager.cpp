@@ -495,64 +495,108 @@ private:
     std::shared_ptr<bool> m_sizeExceeded;
 };
 
-class QXmppFileUploadPrivate
+namespace {
+
+// Hashes a file, generates its metadata and uploads it. The deprecated QXmppFileUpload and the
+// handles of uploads and of files being sent only observe it.
+class UploadJob : public std::enable_shared_from_this<UploadJob>
 {
 public:
-    std::shared_ptr<QXmppFileSharingProvider::Upload> providerUpload;
-    QFuture<HashingResultPtr> hashesFuture;
-    std::optional<QXmppError> error;
+    using Result = std::variant<FileSharing::Uploaded, Cancelled, QXmppError>;
+    using Handlers = std::vector<std::function<void()>>;
+
+    ~UploadJob() { m_hashesFuture.cancel(); }
+
+    // Set before starting the job.
     QXmppFileMetadata metadata;
-    QXmppBitsOfBinaryDataList dataBlobs;
-    std::any source;
-    quint64 bytesSent = 0;
-    quint64 bytesTotal = 0;
-    bool finished = false;
-    bool cancelled = false;
-    bool success = false;
-    // the file has been uploaded, the metadata may still be generated
-    bool uploaded = false;
-    bool hashed = false;
-    // the handlers of QXmpp::FileSharing::GenerateMetadata have finished
-    bool metadataGenerated = false;
-    // the generated metadata is not waited for anymore
-    bool metadataTimedOut = false;
-    // the metadata including the hashes has been generated, the file may still be uploaded
-    bool metadataReady = false;
-    // called once the metadata is ready
-    std::vector<std::function<void()>> metadataHandlers;
-    // the metadata is being generated, not only queued
-    bool metadataStarted = false;
-    // the file is being uploaded, not only queued
-    bool uploadStarted = false;
-    std::vector<std::function<void()>> uploadStartedHandlers;
-    // held while uploading, or generating the metadata
-    std::shared_ptr<JobQueue::Slot> uploadSlot;
-    std::shared_ptr<JobQueue::Slot> metadataSlot;
     QString filePath;
     // the name of the file in the URL, see QXmppFileSharingManager::setUploadFilename()
     QString uploadFilename;
     // the file before uploading it, to detect changes while uploading it
     qint64 fileSize = 0;
     QDateTime fileModified;
+    // the metadata of the file in a message sent before, which the file must still match
+    std::optional<QXmppFileMetadata> sentMetadata;
 
-    void setGeneratedMetadata(const FileSharing::MetadataRequest &request);
+    // the data of the thumbnails in the metadata
+    QXmppBitsOfBinaryDataList dataBlobs;
+    quint64 bytesSent = 0;
+    quint64 bytesTotal = 0;
+
+    // Called when the progress changes, when the file is being uploaded (not only queued), when the
+    // metadata including the hashes is ready (the file may still be uploaded) and when the job has
+    // finished. They are removed once the job has finished.
+    Handlers progressHandlers;
+    Handlers startedHandlers;
+    Handlers metadataReadyHandlers;
+    Handlers finishedHandlers;
+
+    bool isFinished() const { return m_result.has_value(); }
+    // The job must be finished when calling this.
+    const Result &result() const { return *m_result; }
+    bool isStarted() const { return m_transfer != Transfer::Queued; }
+    bool isMetadataReady() const { return m_hashed && (m_metadata == Metadata::Generated || m_metadata == Metadata::TimedOut); }
+
+    void start(QXmppFileSharingManagerPrivate &manager, std::shared_ptr<QXmppFileSharingProvider> provider);
+    void cancel();
+    void fail(QXmppError &&error)
+    {
+        m_error = std::move(error);
+        finish();
+    }
+
+private:
+    enum class Metadata {
+        Queued,
+        // the handlers of QXmpp::FileSharing::GenerateMetadata are running
+        Generating,
+        // also if it is not generated, since it has been sent already
+        Generated,
+        // not waited for anymore
+        TimedOut,
+    };
+    enum class Transfer {
+        Queued,
+        Uploading,
+        // the metadata may still be generated
+        Uploaded,
+    };
+
+    void startTransfer(std::shared_ptr<QXmppFileSharingProvider> provider, std::shared_ptr<JobQueue::Slot> slot);
+    void onHashed(std::variant<std::vector<QXmppHash>, Cancelled, QXmppError> &&result);
+    void onMetadataGenerated(const FileSharing::MetadataRequest &request);
+    void onUploaded(QXmppFileSharingProvider::UploadResult &&result);
+    void onMetadataChanged();
+    void startMetadataTimeoutIfDue();
+    void finishSuccessfully();
+    void finish();
+    static void notify(const Handlers &handlers);
+
+    QPointer<QXmppFileSharingManager> m_manager;
+    std::chrono::milliseconds m_metadataTimeout {};
+    std::shared_ptr<QXmppFileSharingProvider::Upload> m_providerUpload;
+    QFuture<HashingResultPtr> m_hashesFuture;
+    // held while uploading, or generating the metadata
+    std::shared_ptr<JobQueue::Slot> m_uploadSlot;
+    std::shared_ptr<JobQueue::Slot> m_metadataSlot;
+    std::any m_source;
+    bool m_hashed = false;
+    Metadata m_metadata = Metadata::Queued;
+    Transfer m_transfer = Transfer::Queued;
+    bool m_metadataTimeoutStarted = false;
+    // The provider may report an error for the aborted upload, which is cancelled nevertheless.
+    bool m_cancelled = false;
+    std::optional<QXmppError> m_error;
+    std::optional<Result> m_result;
 };
 
-void QXmppFileUploadPrivate::setGeneratedMetadata(const FileSharing::MetadataRequest &request)
-{
-    if (const auto dimensions = request.dimensions()) {
-        metadata.setWidth(dimensions->width());
-        metadata.setHeight(dimensions->height());
-    }
-    if (const auto length = request.length()) {
-        metadata.setLength(*length);
-    }
+}  // namespace
 
-    const auto thumbnails = request.thumbnails();
-    for (const auto &thumbnail : thumbnails) {
-        appendThumbnail(metadata, dataBlobs, thumbnail.data, thumbnail.mediaType, thumbnail.dimensions);
-    }
-}
+class QXmppFileUploadPrivate
+{
+public:
+    std::shared_ptr<UploadJob> job;
+};
 
 namespace QXmpp::FileSharing {
 
@@ -762,15 +806,12 @@ void MetadataRequest::addThumbnail(const QByteArray &data, const QMimeType &medi
     or QXmppError (an error occurred while uploading).
 */
 
-QXmppFileUpload::~QXmppFileUpload()
-{
-    d->hashesFuture.cancel();
-}
+QXmppFileUpload::~QXmppFileUpload() = default;
 
 /*! Returns the current progress between 0.0 and 1.0. */
 float QXmppFileUpload::progress() const
 {
-    return calculateProgress(d->bytesSent, d->bytesTotal);
+    return calculateProgress(d->job->bytesSent, d->job->bytesTotal);
 }
 
 /*!
@@ -782,39 +823,25 @@ float QXmppFileUpload::progress() const
 /*! \brief Cancels the file transfer. finished() will be emitted. */
 void QXmppFileUpload::cancel()
 {
-    if (d->finished) {
-        return;
-    }
-    // The provider may report an error for the aborted upload, which is cancelled nevertheless.
-    d->cancelled = true;
-    // the provider may report its result while cancelling, which releases its upload
-    if (auto providerUpload = d->providerUpload) {
-        providerUpload->cancel();
-    }
-    d->hashesFuture.cancel();
-
-    // The handlers of cancelled futures are not called and those of the metadata may take long.
-    if ((!d->providerUpload || d->uploaded) && !d->finished) {
-        reportFinished();
-    }
+    d->job->cancel();
 }
 
 /*! \brief Returns whether the file transfer is finished. */
 bool QXmppFileUpload::isFinished() const
 {
-    return d->finished;
+    return d->job->isFinished();
 }
 
 /*! \brief Returns the number of bytes that have been uploaded or downloaded. */
 quint64 QXmppFileUpload::bytesTransferred() const
 {
-    return d->bytesSent;
+    return d->job->bytesSent;
 }
 
 /*! \brief Returns the number of bytes that totally need to be transferred. */
 quint64 QXmppFileUpload::bytesTotal() const
 {
-    return d->bytesTotal;
+    return d->job->bytesTotal;
 }
 
 /*!
@@ -824,23 +851,8 @@ quint64 QXmppFileUpload::bytesTotal() const
 */
 QXmppFileUpload::Result QXmppFileUpload::result() const
 {
-    Q_ASSERT(d->finished);
-
-    if (d->cancelled) {
-        return Cancelled();
-    }
-    if (d->error) {
-        return *d->error;
-    }
-    if (d->success) {
-        QXmppFileShare fs;
-        fs.setMetadata(d->metadata);
-        fs.addSource(d->source);
-
-        return FileResult { std::move(fs), d->dataBlobs };
-    }
-
-    Q_UNREACHABLE();
+    Q_ASSERT(d->job->isFinished());
+    return d->job->result();
 }
 
 /*!
@@ -856,18 +868,7 @@ QXmppFileUpload::QXmppFileUpload()
 
 void QXmppFileUpload::reportFinished()
 {
-    Q_ASSERT(d->error || d->cancelled || d->success);
-    if (!d->finished) {
-        d->finished = true;
-        // not needed anymore if the upload has failed
-        d->hashesFuture.cancel();
-        auto slot = std::exchange(d->uploadSlot, {});
-        Q_EMIT finished();
-        // after the handlers of the result, which may cancel waiting uploads
-        if (slot) {
-            slot->release();
-        }
-    }
+    Q_EMIT finished();
 }
 
 class QXmppFileDownloadPrivate
@@ -1008,7 +1009,7 @@ struct FileSharing::SendingFile::Data {
     // referenced by the message attaching the sources
     QString id;
     // set while uploading and afterwards
-    std::shared_ptr<QXmppFileUpload> upload;
+    std::shared_ptr<UploadJob> upload;
     // cancelled via SendingFile::cancel()
     bool cancelled = false;
     // the sources are being sent, so the file can not be cancelled anymore
@@ -1664,7 +1665,7 @@ struct FileSharing::Upload::Data {
     QProperty<quint64> bytesTransferred { 0 };
     QProperty<quint64> bytesTotal { 0 };
     SharedResult<Result> result;
-    std::shared_ptr<QXmppFileUpload> upload;
+    std::shared_ptr<UploadJob> upload;
 
     void finish(Result &&value)
     {
@@ -3327,8 +3328,9 @@ public:
         // instead of the one of the manager
         std::optional<FileSharing::UploadFilename> uploadFilename;
     };
-    std::shared_ptr<QXmppFileUpload> createUpload(std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description, const StartUploadOptions &options = {});
-    void queueProviderUpload(const std::shared_ptr<QXmppFileUpload> &upload, std::shared_ptr<QXmppFileSharingProvider> provider, std::function<void(quint64, quint64)> onProgress, std::function<void(QXmppFileSharingProvider::UploadResult)> onFinished);
+    std::shared_ptr<UploadJob> createUpload(std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description, const StartUploadOptions &options = {});
+    void warning(const QString &message) { q->warning(message); }
+    QXmpp::Hooks hooks() const { return q->hooks(); }
     std::shared_ptr<QXmppFileDownload> startDownload(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, std::optional<quint64> maxSize = {}, std::optional<quint64> maxSizeIfUnknown = {});
     void queueDownload(const std::shared_ptr<FileSharing::Download::Data> &data, const FileSharing::StoredFile &file, const FileSharing::DownloadOptions &options);
     static void addFileSource(QXmppFileShare &fileShare, const std::any &source) { fileShare.addSource(source); }
@@ -3414,23 +3416,26 @@ public:
                 [](Cancelled &&cancelled) -> FileSharing::Sending::Result { return cancelled; },
                 [](FileSharing::Uploaded &&) -> FileSharing::Sending::Result { Q_UNREACHABLE(); },
             },
-            file.d->upload->result());
+            UploadJob::Result(file.d->upload->result()));
     }
 
     // Updates the files with the progress and the results of their uploads.
     static void watchUploads(QObject *context, const SendingFiles &files, const std::shared_ptr<SendingEvents> &events)
     {
         for (const auto &file : files) {
-            const auto &upload = file.d->upload;
-            if (!upload) {
+            auto *job = file.d->upload.get();
+            if (!job) {
                 continue;
             }
-            // The upload is held by the file, so the handlers do not hold the file.
+            // The job is held by the file, so the handlers do not hold the file.
             std::weak_ptr<SendingFile::Data> weakFile = file.d;
-            auto updateProgress = [weakFile, events] {
-                if (auto file = weakFile.lock(); file && file->upload->bytesTotal() > 0) {
-                    file->bytesTransferred = file->upload->bytesTransferred();
-                    file->bytesTotal = file->upload->bytesTotal();
+            auto updateProgress = [context = QPointer(context), weakFile, events, job] {
+                if (!context) {
+                    return;
+                }
+                if (auto file = weakFile.lock(); file && job->bytesTotal > 0) {
+                    file->bytesTransferred = job->bytesSent;
+                    file->bytesTotal = job->bytesTotal;
                 }
                 events->notifyProgress();
             };
@@ -3441,17 +3446,20 @@ public:
                     file->state = SendingFile::State::Uploading;
                 }
             };
-            if (upload->d->uploadStarted) {
+            if (job->isStarted()) {
                 markUploading();
             } else {
-                upload->d->uploadStartedHandlers.push_back(markUploading);
+                job->startedHandlers.push_back(markUploading);
             }
-            QObject::connect(upload.get(), &QXmppFileUpload::progressChanged, context, updateProgress);
-            auto finishUpload = [weakFile, events] {
+            job->progressHandlers.push_back(updateProgress);
+            auto finishUpload = [context = QPointer(context), weakFile, events, job] {
+                if (!context) {
+                    return;
+                }
                 if (auto file = weakFile.lock()) {
-                    auto result = file->upload->result();
-                    file->bytesTransferred = file->upload->bytesTransferred();
-                    file->bytesTotal = file->upload->bytesTotal();
+                    auto result = job->result();
+                    file->bytesTransferred = job->bytesSent;
+                    file->bytesTotal = job->bytesTotal;
                     if (auto *fileResult = std::get_if<FileSharing::Uploaded>(&result)) {
                         fileResult->fileShare.setId(file->id);
                         fileResult->fileShare.setDisposition(file->disposition);
@@ -3467,12 +3475,12 @@ public:
                 }
                 events->notify();
             };
-            if (upload->isFinished()) {
+            if (job->isFinished()) {
                 finishUpload();
             } else {
-                QObject::connect(upload.get(), &QXmppFileUpload::finished, context, finishUpload);
-                if (!upload->d->metadataReady) {
-                    upload->d->metadataHandlers.push_back([events] { events->notify(); });
+                job->finishedHandlers.push_back(finishUpload);
+                if (!job->isMetadataReady()) {
+                    job->metadataReadyHandlers.push_back([events] { events->notify(); });
                 }
             }
         }
@@ -3538,13 +3546,13 @@ public:
             QXmppFileShare fileShare;
             fileShare.setId(file.d->id);
             fileShare.setDisposition(file.d->disposition);
-            fileShare.setMetadata(file.d->upload->d->metadata);
+            fileShare.setMetadata(file.d->upload->metadata);
             return fileShare;
         });
         QXmppBitsOfBinaryDataList dataBlobs;
         for (const auto &file : files) {
             const auto &uploaded = file.d->uploaded.value();
-            dataBlobs.append(uploaded ? uploaded->dataBlobs : file.d->upload->d->dataBlobs);
+            dataBlobs.append(uploaded ? uploaded->dataBlobs : file.d->upload->dataBlobs);
         }
 
         auto fileMessage = message;
@@ -4301,7 +4309,23 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManager::uploadFile(std::shared
                                                                      const QString &filePath,
                                                                      const std::optional<QString> &description)
 {
-    return d->createUpload(std::move(provider), filePath, description);
+    auto job = d->createUpload(std::move(provider), filePath, description);
+    std::shared_ptr<QXmppFileUpload> upload(new QXmppFileUpload());
+    upload->d->job = job;
+    if (!job->isFinished()) {
+        // Destroying the upload stops hashing the file unless the job is used otherwise.
+        job->progressHandlers.push_back([upload = QPointer(upload.get())] {
+            if (upload) {
+                Q_EMIT upload->progressChanged();
+            }
+        });
+        job->finishedHandlers.push_back([upload = QPointer(upload.get())] {
+            if (upload) {
+                upload->reportFinished();
+            }
+        });
+    }
+    return upload;
 }
 
 /*!
@@ -4339,54 +4363,46 @@ FileSharing::Upload QXmppFileSharingManager::uploadFile(const QString &filePath,
     }
     data->bytesTotal = fileSizeOrZero(filePath);
 
-    auto transfer = d->createUpload(std::move(provider), filePath, options.description, { .filename = options.filename, .sentMetadata = {}, .uploadFilename = options.uploadFilename });
-    auto finish = [this, data] {
-        auto transfer = std::exchange(data->upload, {});
-        if (!transfer) {
+    auto job = d->createUpload(std::move(provider), filePath, options.description, { .filename = options.filename, .sentMetadata = {}, .uploadFilename = options.uploadFilename });
+    // The handlers hold the data until the job has finished.
+    auto finish = [data] {
+        auto job = std::exchange(data->upload, {});
+        if (!job) {
             return;
         }
-        data->bytesTransferred = transfer->bytesTransferred();
-        data->bytesTotal = transfer->bytesTotal();
-        auto result = transfer->result();
-        if (auto *file = std::get_if<FileSharing::Uploaded>(&result)) {
-            data->finish(std::move(*file));
-        } else if (auto *error = std::get_if<QXmppError>(&result)) {
-            data->finish(std::move(*error));
-        } else {
-            data->finish(Cancelled());
-        }
-        // The upload holds this handler, so it must not be destroyed while running it.
-        later(this, [transfer] { });
+        data->bytesTransferred = job->bytesSent;
+        data->bytesTotal = job->bytesTotal;
+        std::visit([&](auto result) { data->finish(std::move(result)); }, job->result());
     };
-    data->upload = transfer;
-    if (transfer->isFinished()) {
+    data->upload = job;
+    if (job->isFinished()) {
         finish();
         return upload;
     }
     d->addTransfer(data, [weakData = std::weak_ptr(data)] {
         if (auto data = weakData.lock()) {
             data->finish(Cancelled());
-            if (auto transfer = std::exchange(data->upload, {})) {
-                transfer->cancel();
+            if (auto job = std::exchange(data->upload, {})) {
+                job->cancel();
             }
         }
     });
-    connect(transfer.get(), &QXmppFileUpload::progressChanged, this, [data] {
-        if (const auto &transfer = data->upload; transfer && transfer->bytesTotal() > 0) {
-            data->bytesTransferred = transfer->bytesTransferred();
-            data->bytesTotal = transfer->bytesTotal();
+    job->progressHandlers.push_back([data, job = job.get()] {
+        if (job->bytesTotal > 0) {
+            data->bytesTransferred = job->bytesSent;
+            data->bytesTotal = job->bytesTotal;
         }
     });
-    connect(transfer.get(), &QXmppFileUpload::finished, this, finish);
+    job->finishedHandlers.push_back(finish);
     auto markUploading = [data] {
         if (data->state.value() == FileSharing::Upload::State::Queued) {
             data->state = FileSharing::Upload::State::Uploading;
         }
     };
-    if (transfer->d->uploadStarted) {
+    if (job->isStarted()) {
         markUploading();
     } else {
-        transfer->d->uploadStartedHandlers.push_back(markUploading);
+        job->startedHandlers.push_back(markUploading);
     }
     return upload;
 }
@@ -4418,7 +4434,278 @@ static QXmppError changedSinceSentError()
     return QXmppError { u"The file has been changed since it was sent"_s, QFileDevice::ReadError };
 }
 
-std::shared_ptr<QXmppFileUpload> QXmppFileSharingManagerPrivate::createUpload(std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description, const StartUploadOptions &options)
+void UploadJob::notify(const Handlers &handlers)
+{
+    // a handler may add handlers
+    const auto copy = handlers;
+    for (const auto &handler : copy) {
+        handler();
+    }
+}
+
+// Starts hashing the file, generating its metadata and uploading it via provider.
+void UploadJob::start(QXmppFileSharingManagerPrivate &manager, std::shared_ptr<QXmppFileSharingProvider> provider)
+{
+    auto *q = manager.q;
+    m_manager = q;
+    m_metadataTimeout = manager.metadataTimeout;
+    // The metadata has been sent already, only the sources are sent.
+    if (sentMetadata) {
+        m_metadata = Metadata::Generated;
+    }
+
+    // The file is read for hashing and uploading separately, since the hashes may be sent before
+    // the file has been uploaded. It is opened only when a thread is free for hashing it.
+    m_hashesFuture = calculateHashes(std::make_unique<QFile>(filePath), hashAlgorithms());
+    // nothing waits for the result anymore
+    QObject::connect(q, &QObject::destroyed, [weakJob = weak_from_this()] {
+        if (auto job = weakJob.lock()) {
+            job->m_hashesFuture.cancel();
+        }
+    });
+    // The handlers don't keep the job alive, so destroying it stops hashing the file.
+    await(m_hashesFuture, q, [weakJob = weak_from_this()](HashingResultPtr hashResult) {
+        // The future keeps the result, but the file must not stay open. It could not be removed on
+        // Windows.
+        hashResult->data.reset();
+        if (auto job = weakJob.lock()) {
+            job->onHashed(std::move(hashResult->result));
+        }
+    });
+
+    if (!sentMetadata) {
+        // kept until the handlers have finished, also after the timeout
+        auto request = std::make_shared<FileSharing::MetadataRequest>(filePath, metadata.mediaType().value_or(QMimeType()));
+        manager.metadataQueue->add([q, weakJob = weak_from_this(), request](std::shared_ptr<JobQueue::Slot> slot) {
+            auto job = weakJob.lock();
+            if (!job || job->isFinished()) {
+                return;
+            }
+            job->m_metadata = Metadata::Generating;
+            job->m_metadataSlot = slot;
+            job->startMetadataTimeoutIfDue();
+            // The slot is held until the handlers have finished, also if the upload has been
+            // cancelled.
+            QXmppFileSharingManagerPrivate::get(*q).hooks().run<FileSharing::GenerateMetadata>(*request).then(q, [weakJob, request, slot] {
+                slot->release();
+                if (auto job = weakJob.lock()) {
+                    job->onMetadataGenerated(*request);
+                }
+            });
+        });
+    }
+
+    manager.uploadQueue->add([job = shared_from_this(), provider = std::move(provider)](std::shared_ptr<JobQueue::Slot> slot) mutable {
+        job->startTransfer(std::move(provider), std::move(slot));
+    });
+}
+
+void UploadJob::startTransfer(std::shared_ptr<QXmppFileSharingProvider> provider, std::shared_ptr<JobQueue::Slot> slot)
+{
+    // cancelled or failed while waiting
+    if (isFinished()) {
+        return;
+    }
+    m_transfer = Transfer::Uploading;
+    notify(startedHandlers);
+    auto device = std::make_unique<QFile>(filePath);
+    if (!device->open(QIODevice::ReadOnly)) {
+        fail(QXmppError::fromFileDevice(*device));
+        return;
+    }
+    m_uploadSlot = std::move(slot);
+    // the provider uploads the file with this name
+    auto providerMetadata = metadata;
+    providerMetadata.setFilename(uploadFilename);
+    // The provider may outlive the manager.
+    auto providerUpload = provider->uploadFile(
+        std::move(device),
+        providerMetadata,
+        [job = shared_from_this()](quint64 sent, quint64 total) {
+            job->bytesSent = sent;
+            job->bytesTotal = total;
+            notify(job->progressHandlers);
+        },
+        [job = shared_from_this()](QXmppFileSharingProvider::UploadResult result) {
+            job->onUploaded(std::move(result));
+        });
+    // The provider may have reported the result already. The job would then hold the provider's
+    // upload, which holds the handlers holding the job.
+    if (!isFinished() && m_transfer != Transfer::Uploaded) {
+        m_providerUpload = std::move(providerUpload);
+    }
+}
+
+void UploadJob::onHashed(std::variant<std::vector<QXmppHash>, Cancelled, QXmppError> &&result)
+{
+    if (isFinished()) {
+        return;
+    }
+    if (auto *hashes = std::get_if<std::vector<QXmppHash>>(&result)) {
+        auto hashList = transform<QList<QXmppHash>>(std::move(*hashes), [](auto &&hash) { return hash; });
+        if (!sentMetadata || matchesMetadata(fileSize, hashList, *sentMetadata)) {
+            metadata.setHashes(std::move(hashList));
+            m_hashed = true;
+            onMetadataChanged();
+            return;
+        }
+        m_error = changedSinceSentError();
+    } else if (std::holds_alternative<Cancelled>(result)) {
+        m_cancelled = true;
+    } else if (auto *error = std::get_if<QXmppError>(&result)) {
+        m_error = std::move(*error);
+    }
+    // finished before, so the provider reporting the cancelled upload does not change the result
+    auto providerUpload = m_providerUpload;
+    finish();
+    if (providerUpload) {
+        providerUpload->cancel();
+    }
+}
+
+void UploadJob::onMetadataGenerated(const FileSharing::MetadataRequest &request)
+{
+    if (isFinished() || m_metadata == Metadata::TimedOut) {
+        return;
+    }
+    if (const auto dimensions = request.dimensions()) {
+        metadata.setWidth(dimensions->width());
+        metadata.setHeight(dimensions->height());
+    }
+    if (const auto length = request.length()) {
+        metadata.setLength(*length);
+    }
+    const auto thumbnails = request.thumbnails();
+    for (const auto &thumbnail : thumbnails) {
+        appendThumbnail(metadata, dataBlobs, thumbnail.data, thumbnail.mediaType, thumbnail.dimensions);
+    }
+    m_metadata = Metadata::Generated;
+    onMetadataChanged();
+}
+
+void UploadJob::onUploaded(QXmppFileSharingProvider::UploadResult &&result)
+{
+    // breaks the reference cycle of the provider's upload, its callbacks and the job
+    m_providerUpload.reset();
+    // the slot is released once the job has finished, or here if the metadata is missing
+    auto releaseSlot = qScopeGuard([this] {
+        if (auto slot = std::exchange(m_uploadSlot, {})) {
+            slot->release();
+        }
+    });
+    if (isFinished()) {
+        return;
+    }
+    if (auto *source = std::get_if<std::any>(&result)) {
+        m_source = std::move(*source);
+        m_transfer = Transfer::Uploaded;
+        if (isMetadataReady()) {
+            finishSuccessfully();
+        } else {
+            startMetadataTimeoutIfDue();
+        }
+    } else if (std::holds_alternative<Cancelled>(result)) {
+        m_cancelled = true;
+        finish();
+    } else if (auto *error = std::get_if<QXmppError>(&result)) {
+        fail(std::move(*error));
+    }
+}
+
+// Called when the file has been hashed or the generated metadata is complete.
+void UploadJob::onMetadataChanged()
+{
+    if (!isMetadataReady()) {
+        startMetadataTimeoutIfDue();
+        return;
+    }
+    notify(std::exchange(metadataReadyHandlers, {}));
+    if (m_transfer == Transfer::Uploaded && !isFinished()) {
+        finishSuccessfully();
+    }
+}
+
+// The generated metadata is only waited for a limited time once everything else is done and
+// generating it has started.
+void UploadJob::startMetadataTimeoutIfDue()
+{
+    if (!m_manager || isFinished() || m_metadataTimeoutStarted || !m_hashed || m_transfer != Transfer::Uploaded || m_metadata != Metadata::Generating) {
+        return;
+    }
+    m_metadataTimeoutStarted = true;
+    QTimer::singleShot(m_metadataTimeout, m_manager, [manager = m_manager, weakJob = weak_from_this()] {
+        auto job = weakJob.lock();
+        if (!job || job->isFinished() || job->isMetadataReady()) {
+            return;
+        }
+        QXmppFileSharingManagerPrivate::get(*manager).warning(u"Generating the metadata of an uploaded file has timed out, it is sent without it"_s);
+        job->m_metadata = Metadata::TimedOut;
+        // the handlers may still be running, but the next file must not wait for them
+        if (auto slot = std::exchange(job->m_metadataSlot, {})) {
+            slot->release();
+        }
+        job->onMetadataChanged();
+    });
+}
+
+// Both reads are complete, a file changed in the meantime would not match its hashes or size.
+void UploadJob::finishSuccessfully()
+{
+    const QFileInfo fileInfo(filePath);
+    if (fileInfo.size() != fileSize || fileInfo.lastModified() != fileModified) {
+        m_error = QXmppError { u"The file has been changed while uploading it"_s, QFileDevice::ReadError };
+    }
+    finish();
+}
+
+void UploadJob::finish()
+{
+    if (isFinished()) {
+        return;
+    }
+    if (m_cancelled) {
+        m_result = Cancelled();
+    } else if (m_error) {
+        m_result = std::move(*m_error);
+    } else {
+        QXmppFileShare fileShare;
+        fileShare.setMetadata(metadata);
+        QXmppFileSharingManagerPrivate::addFileSource(fileShare, m_source);
+        m_result = FileSharing::Uploaded { std::move(fileShare), dataBlobs };
+    }
+    // not needed anymore if the upload has failed
+    m_hashesFuture.cancel();
+    auto slot = std::exchange(m_uploadSlot, {});
+    // The handlers may hold the observers, which hold the job.
+    progressHandlers.clear();
+    startedHandlers.clear();
+    metadataReadyHandlers.clear();
+    notify(std::exchange(finishedHandlers, {}));
+    // after the handlers of the result, which may cancel waiting uploads
+    if (slot) {
+        slot->release();
+    }
+}
+
+void UploadJob::cancel()
+{
+    if (isFinished()) {
+        return;
+    }
+    m_cancelled = true;
+    // the provider may report its result while cancelling, which releases its upload
+    if (auto providerUpload = m_providerUpload) {
+        providerUpload->cancel();
+    }
+    m_hashesFuture.cancel();
+
+    // The handlers of cancelled futures are not called and those of the metadata may take long.
+    if (!m_providerUpload || m_transfer == Transfer::Uploaded) {
+        finish();
+    }
+}
+
+std::shared_ptr<UploadJob> QXmppFileSharingManagerPrivate::createUpload(std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description, const StartUploadOptions &options)
 {
     QFileInfo fileInfo(filePath);
     // TODO: Optionally remove metadata of the file before uploading it, e.g. Exif tags of images
@@ -4428,220 +4715,26 @@ std::shared_ptr<QXmppFileUpload> QXmppFileSharingManagerPrivate::createUpload(st
     if (options.filename) {
         metadata.setFilename(*options.filename);
     }
-    // The metadata has been sent already, only the sources are sent.
-    const bool generateMetadata = !options.sentMetadata;
 
-    std::shared_ptr<QXmppFileUpload> upload(new QXmppFileUpload());
-    upload->d->uploadFilename = createUploadFilename(metadata, options.uploadFilename.value_or(uploadFilename));
-    upload->d->metadata = std::move(metadata);
-    upload->d->filePath = fileInfo.absoluteFilePath();
-    upload->d->fileSize = fileInfo.size();
-    upload->d->fileModified = fileInfo.lastModified();
+    auto job = std::make_shared<UploadJob>();
+    job->uploadFilename = createUploadFilename(metadata, options.uploadFilename.value_or(uploadFilename));
+    job->metadata = std::move(metadata);
+    job->filePath = fileInfo.absoluteFilePath();
+    job->fileSize = fileInfo.size();
+    job->fileModified = fileInfo.lastModified();
+    job->sentMetadata = options.sentMetadata;
 
     if (!fileInfo.exists()) {
-        upload->d->error = QXmppError { u"The file does not exist"_s, QFileDevice::OpenError };
-        upload->reportFinished();
-        return upload;
+        job->fail(QXmppError { u"The file does not exist"_s, QFileDevice::OpenError });
+        return job;
     }
     // Recipients could not verify a file changed since sending it.
     if (options.sentMetadata && !matchesMetadata(fileInfo.size(), {}, *options.sentMetadata)) {
-        upload->d->error = changedSinceSentError();
-        upload->reportFinished();
-        return upload;
+        job->fail(changedSinceSentError());
+        return job;
     }
-    upload->d->metadataGenerated = !generateMetadata;
-
-    // The file is read for hashing and uploading separately, since the hashes may be sent before
-    // the file has been uploaded. It is opened only when a thread is free for hashing it.
-    upload->d->hashesFuture = calculateHashes(std::make_unique<QFile>(upload->d->filePath), hashAlgorithms());
-    // nothing waits for the result anymore
-    QObject::connect(q, &QObject::destroyed, upload.get(), [upload = upload.get()] { upload->d->hashesFuture.cancel(); });
-
-    // Both reads are complete, a file changed in the meantime would not match its hashes or size.
-    auto finishSuccessfully = [](QXmppFileUpload &upload) {
-        const QFileInfo fileInfo(upload.d->filePath);
-        if (fileInfo.size() != upload.d->fileSize || fileInfo.lastModified() != upload.d->fileModified) {
-            upload.d->error = QXmppError { u"The file has been changed while uploading it"_s, QFileDevice::ReadError };
-        } else {
-            upload.d->success = true;
-        }
-        upload.reportFinished();
-    };
-
-    // The metadata is generated independently of the upload, so it can be sent before the file
-    // has been uploaded.
-    auto completeMetadata = [weakUpload = std::weak_ptr(upload), finishSuccessfully]() {
-        auto upload = weakUpload.lock();
-        if (!upload || upload->d->finished || upload->d->metadataReady || !upload->d->hashed ||
-            !(upload->d->metadataGenerated || upload->d->metadataTimedOut)) {
-            return;
-        }
-        upload->d->metadataReady = true;
-        for (auto &handler : std::exchange(upload->d->metadataHandlers, {})) {
-            handler();
-        }
-        if (upload->d->uploaded && !upload->d->finished) {
-            finishSuccessfully(*upload);
-        }
-    };
-    // The generated metadata is only waited for a limited time once everything else is done and
-    // generating it has started.
-    // Called by the provider, which may outlive the manager.
-    auto startMetadataTimeout = [this, manager = QPointer(q), weakUpload = std::weak_ptr(upload), completeMetadata]() {
-        auto upload = weakUpload.lock();
-        if (!manager || !upload || upload->d->finished || upload->d->metadataReady || upload->d->metadataGenerated ||
-            !upload->d->hashed || !upload->d->uploaded || !upload->d->metadataStarted) {
-            return;
-        }
-        QTimer::singleShot(metadataTimeout, q, [this, weakUpload, completeMetadata]() {
-            auto upload = weakUpload.lock();
-            if (!upload || upload->d->finished || upload->d->metadataReady) {
-                return;
-            }
-            q->warning(u"Generating the metadata of an uploaded file has timed out, it is sent without it"_s);
-            upload->d->metadataTimedOut = true;
-            // the handlers may still be running, but the next file must not wait for them
-            if (auto slot = std::exchange(upload->d->metadataSlot, {})) {
-                slot->release();
-            }
-            completeMetadata();
-        });
-    };
-
-    auto onProgress = [upload](quint64 sent, quint64 total) {
-        upload->d->bytesSent = sent;
-        upload->d->bytesTotal = total;
-        Q_EMIT upload->progressChanged();
-    };
-    auto onFinished = [upload, startMetadataTimeout, finishSuccessfully](QXmppFileSharingProvider::UploadResult uploadResult) {
-        // breaks the reference cycle of the provider's upload, its callbacks and the upload
-        upload->d->providerUpload.reset();
-        // the slot is released once the upload has finished, or here if the metadata is missing
-        auto releaseSlot = qScopeGuard([&] {
-            if (auto slot = std::exchange(upload->d->uploadSlot, {})) {
-                slot->release();
-            }
-        });
-        if (upload->d->finished) {
-            return;
-        }
-        if (std::holds_alternative<std::any>(uploadResult)) {
-            upload->d->source = std::get<std::any>(std::move(uploadResult));
-            upload->d->uploaded = true;
-            if (upload->d->metadataReady) {
-                finishSuccessfully(*upload);
-            } else {
-                startMetadataTimeout();
-            }
-        } else if (std::holds_alternative<Cancelled>(uploadResult)) {
-            upload->d->cancelled = true;
-            upload->reportFinished();
-        } else if (std::holds_alternative<QXmppError>(uploadResult)) {
-            upload->d->error = std::get<QXmppError>(std::move(uploadResult));
-            upload->reportFinished();
-        }
-    };
-
-    // The handlers don't keep the upload alive, so destroying it stops hashing the file.
-    await(upload->d->hashesFuture, q, [weakUpload = std::weak_ptr(upload), completeMetadata, startMetadataTimeout, sentMetadata = options.sentMetadata](HashingResultPtr hashResult) {
-        // The future keeps the result, but the file must not stay open. It could not be removed on
-        // Windows.
-        hashResult->data.reset();
-        auto upload = weakUpload.lock();
-        if (!upload || upload->d->finished) {
-            return;
-        }
-        auto &hashValue = hashResult->result;
-        if (auto *hashes = std::get_if<std::vector<QXmppHash>>(&hashValue)) {
-            auto hashList = transform<QList<QXmppHash>>(std::move(*hashes), [](auto &&hash) { return hash; });
-            if (!sentMetadata || matchesMetadata(upload->d->fileSize, hashList, *sentMetadata)) {
-                upload->d->metadata.setHashes(std::move(hashList));
-                upload->d->hashed = true;
-                completeMetadata();
-                startMetadataTimeout();
-                return;
-            }
-            upload->d->error = changedSinceSentError();
-        } else if (std::holds_alternative<Cancelled>(hashValue)) {
-            upload->d->cancelled = true;
-        } else if (auto *error = std::get_if<QXmppError>(&hashValue)) {
-            upload->d->error = std::move(*error);
-        }
-        // finished before, so the provider reporting the cancelled upload does not change the result
-        auto providerUpload = upload->d->providerUpload;
-        upload->reportFinished();
-        if (providerUpload) {
-            providerUpload->cancel();
-        }
-    });
-
-    auto onMetadata = [weakUpload = std::weak_ptr(upload), completeMetadata](const FileSharing::MetadataRequest &request) {
-        auto upload = weakUpload.lock();
-        if (!upload || upload->d->finished || upload->d->metadataTimedOut) {
-            return;
-        }
-        upload->d->setGeneratedMetadata(request);
-        upload->d->metadataGenerated = true;
-        completeMetadata();
-    };
-
-    if (!generateMetadata) {
-        queueProviderUpload(upload, std::move(provider), std::move(onProgress), std::move(onFinished));
-        return upload;
-    }
-
-    // kept until the handlers have finished, also after the timeout
-    auto request = std::make_shared<FileSharing::MetadataRequest>(upload->d->filePath, upload->d->metadata.mediaType().value_or(QMimeType()));
-    // The slot is held until the handlers have finished, also if the upload has been cancelled.
-    auto runHook = [this, onMetadata, request](std::shared_ptr<JobQueue::Slot> slot) {
-        q->hooks().run<FileSharing::GenerateMetadata>(*request).then(q, [onMetadata, request, slot]() {
-            slot->release();
-            onMetadata(*request);
-        });
-    };
-    metadataQueue->add([weakUpload = std::weak_ptr(upload), runHook, startMetadataTimeout](std::shared_ptr<JobQueue::Slot> slot) mutable {
-        auto upload = weakUpload.lock();
-        if (!upload || upload->d->finished) {
-            return;
-        }
-        upload->d->metadataStarted = true;
-        upload->d->metadataSlot = slot;
-        startMetadataTimeout();
-        runHook(std::move(slot));
-    });
-
-    queueProviderUpload(upload, std::move(provider), std::move(onProgress), std::move(onFinished));
-    return upload;
-}
-
-void QXmppFileSharingManagerPrivate::queueProviderUpload(const std::shared_ptr<QXmppFileUpload> &upload, std::shared_ptr<QXmppFileSharingProvider> provider, std::function<void(quint64, quint64)> onProgress, std::function<void(QXmppFileSharingProvider::UploadResult)> onFinished)
-{
-    uploadQueue->add([upload, provider = std::move(provider), onProgress = std::move(onProgress), onFinished = std::move(onFinished)](std::shared_ptr<JobQueue::Slot> slot) mutable {
-        // cancelled or failed while waiting
-        if (upload->d->finished) {
-            return;
-        }
-        upload->d->uploadStarted = true;
-        for (auto &handler : std::exchange(upload->d->uploadStartedHandlers, {})) {
-            handler();
-        }
-        auto device = std::make_unique<QFile>(upload->d->filePath);
-        if (!device->open(QIODevice::ReadOnly)) {
-            upload->d->error = QXmppError::fromFileDevice(*device);
-            upload->reportFinished();
-            return;
-        }
-        upload->d->uploadSlot = std::move(slot);
-        // the provider uploads the file with this name
-        auto metadata = upload->d->metadata;
-        metadata.setFilename(upload->d->uploadFilename);
-        auto providerUpload = provider->uploadFile(std::move(device), metadata, std::move(onProgress), std::move(onFinished));
-        // The provider may have reported the result already. The upload would then hold the
-        // provider's upload, which holds the handlers holding the upload.
-        if (!upload->d->finished && !upload->d->uploaded) {
-            upload->d->providerUpload = std::move(providerUpload);
-        }
-    });
+    job->start(*this, std::move(provider));
+    return job;
 }
 
 /*!
@@ -5544,7 +5637,7 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
 
     if (!attachToSentMessage) {
         auto isReady = [&](const SendingFile &file) {
-            return isFinished(file) || (sourcesLater && file.d->upload->d->metadataReady);
+            return isFinished(file) || (sourcesLater && file.d->upload->isMetadataReady());
         };
         while (!std::ranges::all_of(files, isReady) && std::ranges::none_of(files, isFailed)) {
             co_await wait().withContext(q);
