@@ -3340,7 +3340,11 @@ public:
     }
     void tryNextSource(std::shared_ptr<FileSharing::Download::Data> data, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error);
     void downloadFromSource(std::shared_ptr<FileSharing::Download::Data> data, QXmppFileShare fileShare, QList<std::any> sources, std::optional<QXmppError> error);
-    void fetchSize(std::shared_ptr<QXmppHttpFileSharingProvider> provider, const QUrl &url, bool rejectLocalNetwork, std::function<void(std::variant<quint64, QXmppError>)> onFinished);
+    void fetchSize(QNetworkAccessManager *manager, const QUrl &url, bool rejectLocalNetwork, std::function<void(std::variant<quint64, QXmppError>)> onFinished);
+    // The provider registered for QXmppHttpFileSource, if it is the built-in one. Its network access
+    // manager is used for fetching sizes and for resolving hosts.
+    std::shared_ptr<QXmppHttpFileSharingProvider> httpProvider;
+    QNetworkAccessManager *httpNetworkManager() const { return httpProvider ? httpProvider->networkAccessManager() : nullptr; }
     // Sends the files in message, or attaches them to the message of sentReference.
     Sending startSending(QXmppMessage &&message, QList<FileSharing::FileToSend> &&files, QXmppSendStanzaParams &&params, const FileSharing::SendOptions &options, std::optional<AttachReference> sentReference = {}, const QList<QXmppFileShare> &sentFiles = {});
     // The manager may be used without a client, e.g. for downloads only.
@@ -4921,7 +4925,7 @@ QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingMan
     using Result = std::variant<quint64, FileSharing::TransferError>;
 
     // the first source with a URL that the registered HTTP provider can download
-    std::shared_ptr<QXmppHttpFileSharingProvider> httpProvider;
+    auto *networkManager = d->httpNetworkManager();
     QUrl url;
     bool tagAppended = false;
     bool insecureSources = false;
@@ -4943,10 +4947,9 @@ QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingMan
         if (const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&source)) {
             tagAppended = encryptedSource->cipher() == Aes128GcmNoPad || encryptedSource->cipher() == Aes256GcmNoPad;
         }
-        httpProvider = std::dynamic_pointer_cast<QXmppHttpFileSharingProvider>(providerForSource(QXmppHttpFileSource(url)));
-        return bool(httpProvider);
+        return true;
     });
-    if (!httpProvider) {
+    if (!networkManager || url.isEmpty()) {
         return makeReadyTask<Result>(toTransferError(makeTransferError(insecureSources ? u"The file has no strong hash and only sources without TLS"_s : u"The file has no source whose size can be fetched"_s,
                                                                        FileSharing::TransferError::Type::NoSupportedSource)));
     }
@@ -4954,7 +4957,7 @@ QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingMan
     // shared, since the callback is stored in a std::function, which must be copyable
     auto promise = std::make_shared<QXmppPromise<Result>>();
     auto task = promise->task();
-    d->fetchSize(httpProvider, url, options.rejectLocalNetwork, [promise, tagAppended](std::variant<quint64, QXmppError> result) {
+    d->fetchSize(networkManager, url, options.rejectLocalNetwork, [promise, tagAppended](std::variant<quint64, QXmppError> result) {
         if (auto *size = std::get_if<quint64>(&result)) {
             constexpr quint64 GcmTagSize = 16;
             if (!tagAppended) {
@@ -4971,16 +4974,20 @@ QXmppTask<std::variant<quint64, FileSharing::TransferError>> QXmppFileSharingMan
     return task;
 }
 
-void QXmppFileSharingManagerPrivate::fetchSize(std::shared_ptr<QXmppHttpFileSharingProvider> provider, const QUrl &url, bool rejectLocalNetwork, std::function<void(std::variant<quint64, QXmppError>)> onFinished)
+void QXmppFileSharingManagerPrivate::fetchSize(QNetworkAccessManager *manager, const QUrl &url, bool rejectLocalNetwork, std::function<void(std::variant<quint64, QXmppError>)> onFinished)
 {
     if (!rejectLocalNetwork || isServerInLocalNetwork()) {
-        provider->fetchSize(url, std::move(onFinished));
+        fetchHttpSize(*manager, url, std::move(onFinished));
         return;
     }
-    locateHost(provider->networkAccessManager(), url, q, [provider, url, onFinished = std::move(onFinished)](HostLocation location) {
+    locateHost(manager, url, q, [manager = QPointer(manager), url, onFinished = std::move(onFinished)](HostLocation location) {
+        if (!manager) {
+            onFinished(QXmppError { u"The network access manager has been destroyed"_s, {} });
+            return;
+        }
         switch (location) {
         case HostLocation::Internet:
-            provider->fetchSize(url, onFinished);
+            fetchHttpSize(*manager, url, onFinished);
             break;
         case HostLocation::LocalNetwork:
             onFinished(localNetworkError(url));
@@ -5145,8 +5152,7 @@ void QXmppFileSharingManagerPrivate::tryNextSource(std::shared_ptr<FileSharing::
         return;
     }
 
-    const auto httpProvider = std::dynamic_pointer_cast<QXmppHttpFileSharingProvider>(q->providerForSource(QXmppHttpFileSource(url)));
-    locateHost(httpProvider ? httpProvider->networkAccessManager() : nullptr, url, q, [=, this](HostLocation location) {
+    locateHost(httpNetworkManager(), url, q, [=, this](HostLocation location) {
         // cancelled while resolving the host
         if (data->result.get()) {
             return;
@@ -5738,6 +5744,9 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
 
 void QXmppFileSharingManager::internalRegisterProvider(std::type_index index, std::shared_ptr<QXmppFileSharingProvider> provider)
 {
+    if (index == std::type_index(typeid(QXmppHttpFileSource))) {
+        d->httpProvider = std::dynamic_pointer_cast<QXmppHttpFileSharingProvider>(provider);
+    }
     d->providers.insert_or_assign(index, provider);
 }
 

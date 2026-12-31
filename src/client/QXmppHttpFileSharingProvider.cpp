@@ -507,33 +507,28 @@ void QXmpp::Private::setHttpRetryDelay(std::chrono::milliseconds delay)
     retryDelay = delay;
 }
 
-QNetworkAccessManager *QXmppHttpFileSharingProvider::networkAccessManager() const
-{
-    return d->netManager;
-}
-
 // Fetches the size of the file at url via a HEAD request.
-void QXmppHttpFileSharingProvider::fetchSize(const QUrl &url, std::function<void(std::variant<quint64, QXmppError>)> reportFinished)
+void QXmpp::Private::fetchHttpSize(QNetworkAccessManager &manager, const QUrl &url, std::function<void(std::variant<quint64, QXmppError>)> reportFinished)
 {
     // other schemes (e.g. file:, qrc:, data:) must not be accessed
     if (!isHttpUrl(url)) {
-        later(d->netManager, [scheme = url.scheme(), reportFinished = std::move(reportFinished)] {
+        later(&manager, [scheme = url.scheme(), reportFinished = std::move(reportFinished)] {
             reportFinished(unsupportedSchemeError(scheme));
         });
         return;
     }
 
     QNetworkRequest request(url);
-    setHttpTransferTimeout(*d->netManager, request, HttpDownloadTimeout);
+    setHttpTransferTimeout(manager, request, HttpDownloadTimeout);
     prepareAnonymousRequest(request);
     // the size of the file, not of a compressed response
     request.setRawHeader("Accept-Encoding", "identity");
-    const bool redirectsChecked = prepareRedirects(*d->netManager, request);
-    auto *reply = d->netManager->head(request);
+    const bool redirectsChecked = prepareRedirects(manager, request);
+    auto *reply = manager.head(request);
     abortOnNetworkChange(reply);
     auto redirectError = std::make_shared<std::optional<QXmppError>>();
     if (redirectsChecked) {
-        checkRedirects(*d->netManager, reply, std::nullopt, [reply, redirectError](QXmppError &&error) {
+        checkRedirects(manager, reply, std::nullopt, [reply, redirectError](QXmppError &&error) {
             *redirectError = std::move(error);
             reply->abort();
         });
@@ -556,6 +551,11 @@ void QXmppHttpFileSharingProvider::fetchSize(const QUrl &url, std::function<void
         }
         reportFinished(size);
     });
+}
+
+QNetworkAccessManager *QXmppHttpFileSharingProvider::networkAccessManager() const
+{
+    return d->netManager;
 }
 
 auto QXmppHttpFileSharingProvider::downloadFile(const std::any &source,

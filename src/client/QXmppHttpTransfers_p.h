@@ -9,6 +9,8 @@
 #include "QXmppGlobal.h"
 
 #include <chrono>
+#include <functional>
+#include <variant>
 
 #include <QNetworkAccessManager>
 #include <QNetworkInformation>
@@ -171,6 +173,9 @@ inline void abortOnNetworkChange(QNetworkReply *reply)
         });
     }
 }
+
+// Fetches the size of the file at url via a HEAD request.
+void fetchHttpSize(QNetworkAccessManager &manager, const QUrl &url, std::function<void(std::variant<quint64, QXmppError>)> reportFinished);
 
 }  // namespace QXmpp::Private
 
