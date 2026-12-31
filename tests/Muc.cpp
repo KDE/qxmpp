@@ -169,6 +169,9 @@ private:
     Q_SLOT void setAffiliation();
     Q_SLOT void setAffiliations();
     Q_SLOT void requestAffiliationList();
+    Q_SLOT void requestRoleList();
+    Q_SLOT void setItemsNormalized();
+    Q_SLOT void statusCodesWhenEntering();
     Q_SLOT void selfParticipant();
     Q_SLOT void permissions();
     Q_SLOT void permissionsSubjectChangeable();
@@ -281,6 +284,9 @@ private:
     // muc#roomconfig form
     Q_SLOT void roomConfigForm();
     Q_SLOT void roomConfigOfferedFields();
+    Q_SLOT void roomConfigRequiredFields();
+    Q_SLOT void roomInfoSubjectChangeable();
+    Q_SLOT void destroyPassword();
 };
 
 static QString roomConfigRequestXml(const QString &roomJid = u"coven@chat.shakespeare.lit"_s)
@@ -4849,6 +4855,90 @@ void tst_QXmppMuc::requestAffiliationList()
     QCOMPARE(items[1].nick(), u"Iago"_s);
 }
 
+void tst_QXmppMuc::requestRoleList()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinedRoom(test, muc);
+
+    auto task = room.requestRoleList(Muc::Role::Participant);
+    test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='get'>"
+                "<query xmlns='http://jabber.org/protocol/muc#admin'><item role='participant'/></query></iq>"_s);
+    test.inject(u"<iq id='qx1' type='result'><query xmlns='http://jabber.org/protocol/muc#admin'>"
+                "<item affiliation='none' jid='hecate@shakespeare.lit/broom' nick='Hecate' role='participant'/>"
+                "</query></iq>"_s);
+    auto items = expectFutureVariant<QList<Muc::Item>>(task);
+    QCOMPARE(items.size(), 1);
+    QCOMPARE(items[0].nick(), u"Hecate"_s);
+    QCOMPARE(items[0].role(), Muc::Role::Participant);
+}
+
+void tst_QXmppMuc::setItemsNormalized()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinedRoom(test, muc);
+
+    // affiliations only with bare JIDs, no item with both attributes (XEP-0045 §17.4)
+    Muc::Item item;
+    item.setJid(u"hecate@shakespeare.lit/broom"_s);
+    item.setNick(u"Hecate"_s);
+    item.setRole(Muc::Role::Participant);
+    item.setAffiliation(Muc::Affiliation::Member);
+    room.setAffiliations({ item });
+    test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='set'><query xmlns='http://jabber.org/protocol/muc#admin'>"
+                "<item affiliation='member' jid='hecate@shakespeare.lit' nick='Hecate'/></query></iq>"_s);
+    test.inject(u"<iq id='qx1' type='result'/>"_s);
+    room.setRoles({ item });
+    test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='set'><query xmlns='http://jabber.org/protocol/muc#admin'>"
+                "<item nick='Hecate' role='participant'/></query></iq>"_s);
+    test.inject(u"<iq id='qx1' type='result'/>"_s);
+    room.setAffiliation(u"hecate@shakespeare.lit/broom"_s, Muc::Affiliation::None);
+    test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='set'><query xmlns='http://jabber.org/protocol/muc#admin'>"
+                "<item affiliation='none' jid='hecate@shakespeare.lit'/></query></iq>"_s);
+
+    auto task = room.setAffiliations({ Muc::Item() });
+    expectFutureVariant<QXmppError>(task);
+    task = room.setRoles({ Muc::Item() });
+    expectFutureVariant<QXmppError>(task);
+    task = room.setAffiliation({}, Muc::Affiliation::None);
+    expectFutureVariant<QXmppError>(task);
+    test.expectNoPacket();
+}
+
+void tst_QXmppMuc::statusCodesWhenEntering()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+
+    auto task = muc->joinRoom(u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    test.ignore();
+    test.ignore();
+    QXmppPresence presence;
+    parsePacket(presence,
+                "<presence from='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item affiliation='none' role='participant'/><status code='100'/><status code='110'/><status code='170'/>"
+                "</x></presence>");
+    test.injectPresence(presence);
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>"_s);
+    // also without the service discovery info
+    test.inject(u"<iq id='qx1' from='coven@chat.shakespeare.lit' type='error'><error type='cancel'><feature-not-implemented xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
+    auto room = expectFutureVariant<QXmppMucRoomV2>(task);
+    QVERIFY(room.isNonAnonymous().value());
+    QVERIFY(room.isLogged().value());
+
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'><x xmlns='http://jabber.org/protocol/muc#user'><status code='171'/></x></message>"_s);
+    QVERIFY(!room.isLogged().value());
+    test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'><x xmlns='http://jabber.org/protocol/muc#user'><status code='170'/></x></message>"_s);
+    QVERIFY(room.isLogged().value());
+}
+
 void tst_QXmppMuc::selfParticipant()
 {
     TestClient test(true);
@@ -5821,7 +5911,7 @@ void tst_QXmppMuc::requestUniqueRoomId()
                 "</iq>"_s);
 
     test.inject(u"<iq id='qx1' type='result' from='chat.shakespeare.lit'>"
-                "<unique xmlns='http://jabber.org/protocol/muc#unique'>"
+                "<unique xmlns='http://jabber.org/protocol/muc#unique'>\n  "
                 "6d9423a55f4d9db8b0a2bf3acdf6fe47f48a66a4"
                 "</unique></iq>"_s);
 
@@ -6618,6 +6708,61 @@ void tst_QXmppMuc::roomConfigOfferedFields()
     newConfig.setEnableLogging(true);
     QCOMPARE(newConfig.toDataForm().constFields().size(), 3);
     QCOMPARE(newConfig.toDataForm().constFields().at(2).key(), u"muc#roomconfig_enablearchiving"_s);
+}
+
+void tst_QXmppMuc::roomConfigRequiredFields()
+{
+    QXmppDataForm form;
+    parsePacket(form, R"(
+<x xmlns='jabber:x:data' type='form'>
+<field type='hidden' var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field>
+<field type='hidden' var='revision'><value>42</value></field>
+<field type='text-single' var='muc#roomconfig_roomname'><required/><value>The Coven</value></field>
+<field type='list-single' var='muc#roomconfig_whois'><required/><value>nobody</value><option><value>nobody</value></option></field>
+<field type='text-single' var='x-required' label='Required'><required/><value>a</value></field>
+<field type='text-single' var='x-optional'><value>b</value></field>
+</x>)");
+    auto config = QXmppMucRoomConfig::fromDataForm(form);
+    QVERIFY(config);
+    QCOMPARE(config->whoCanDiscoverJids(), std::nullopt);
+    config->setName(u"New"_s);
+
+    using Field = QXmppDataForm::Field;
+    const QList<Field> expected {
+        Field(Field::HiddenField, u"FORM_TYPE"_s, u"http://jabber.org/protocol/muc#roomconfig"_s),
+        Field(Field::TextSingleField, u"muc#roomconfig_roomname"_s, u"New"_s),
+        Field(Field::HiddenField, u"revision"_s, u"42"_s),
+        Field(Field::ListSingleField, u"muc#roomconfig_whois"_s, u"nobody"_s),
+        Field(Field::TextSingleField, u"x-required"_s, u"a"_s),
+    };
+    QCOMPARE(config->toDataForm().constFields(), expected);
+}
+
+void tst_QXmppMuc::roomInfoSubjectChangeable()
+{
+    for (const auto &key : { u"muc#roominfo_subjectmod"_s, u"muc#roominfo_changesubject"_s, u"muc#roomconfig_changesubject"_s }) {
+        QXmppDataForm form;
+        parsePacket(form, (u"<x xmlns='jabber:x:data' type='result'>"
+                           "<field type='hidden' var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roominfo</value></field>"
+                           "<field type='boolean' var='"_s +
+                           key + u"'><value>1</value></field></x>"_s)
+                              .toUtf8());
+        const auto info = QXmppMucRoomInfo::fromDataForm(form);
+        QVERIFY(info);
+        QCOMPARE(info->subjectChangeable(), std::optional(true));
+    }
+}
+
+void tst_QXmppMuc::destroyPassword()
+{
+    const auto xml = u"<presence type='unavailable'><x xmlns='http://jabber.org/protocol/muc#user'>"
+                     "<destroy jid='darkcave@chat.shakespeare.lit'><password>cauldronburn</password><reason>Macbeth</reason></destroy>"
+                     "</x></presence>"_s;
+    QXmppPresence presence;
+    parsePacket(presence, xml.toUtf8());
+    QVERIFY(presence.mucDestroy());
+    QCOMPARE(presence.mucDestroy()->password(), u"cauldronburn"_s);
+    serializePacket(presence, xml.toUtf8());
 }
 
 void tst_QXmppMuc::roomConfigForm()

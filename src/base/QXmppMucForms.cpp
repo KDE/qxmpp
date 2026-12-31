@@ -83,8 +83,11 @@ bool QXmppMucRoomInfo::parseField(const QXmppDataForm::Field &field)
         d->occupants = parseUInt(value);
     } else if (key == u"muc#roominfo_subject") {
         d->subject = value.toString();
-    } else if (key == u"muc#roominfo_subjectmod") {
-        d->subjectChangeable = parseBool(value);
+    } else if (key == u"muc#roominfo_subjectmod" || key == u"muc#roominfo_changesubject" || key == u"muc#roomconfig_changesubject") {
+        // XEP-0045 uses different names (§6.4, §15.5.4), and so do services
+        if (const auto changeable = parseBool(value)) {
+            d->subjectChangeable = changeable;
+        }
     } else if (key == u"muc#roominfo_avatarhash") {
         d->avatarHashes = value.toStringList();
     } else if (key == u"{urn:xmpp:muc-activity}message-activity") {
@@ -503,23 +506,21 @@ struct QXmppMucRoomConfigPrivate : QSharedData {
     std::optional<QStringList> owners;
     std::optional<QStringList> admins;
     // fields of the form of the service, only those are serialized
-    std::optional<QSet<QString>> offeredFields;
+    std::optional<QList<QXmppDataForm::Field>> offeredFields;
 };
 
 /*!
     Tries to parse \a form into a QXmppMucRoomConfig.
 
-    The parsed configuration only serializes the fields offered by \a form.
+    The parsed configuration only serializes the fields offered by \a form. Required and hidden fields
+    of \a form are always serialized, with their original value if they are not set or unknown to
+    QXmpp.
 */
 std::optional<QXmppMucRoomConfig> QXmppMucRoomConfig::fromDataForm(const QXmppDataForm &form)
 {
     if (auto parsed = QXmppMucRoomConfig();
         QXmppDataFormBase::fromDataForm(form, parsed)) {
-        QSet<QString> fields;
-        for (const auto &field : form.constFields()) {
-            fields.insert(field.key());
-        }
-        parsed.d->offeredFields = std::move(fields);
+        parsed.d->offeredFields = form.constFields();
         return parsed;
     }
     return std::nullopt;
@@ -662,13 +663,23 @@ void QXmppMucRoomConfig::serializeForm(QXmppDataForm &f) const
 
     // Some services reject unknown fields, e.g. ejabberd, which calls archiving "mam".
     if (const auto &offered = d->offeredFields) {
+        auto contains = [](const QList<QXmppDataForm::Field> &fields, const QString &key) {
+            return std::ranges::any_of(fields, [&](const auto &field) { return field.key() == key; });
+        };
         auto fields = f.constFields();
         for (auto &field : fields) {
-            if (field.key() == u"muc#roomconfig_enablearchiving" && !offered->contains(field.key()) && offered->contains(u"mam"_s)) {
+            if (field.key() == u"muc#roomconfig_enablearchiving" && !contains(*offered, field.key()) && contains(*offered, u"mam"_s)) {
                 field.setKey(u"mam"_s);
             }
         }
-        fields.removeIf([&](const auto &field) { return !offered->contains(field.key()); });
+        fields.removeIf([&](const auto &field) { return !contains(*offered, field.key()); });
+        // Only fields that are not required may be omitted (XEP-0004 §3.2), the service then keeps
+        // their values.
+        for (const auto &field : *offered) {
+            if ((field.isRequired() || field.type() == Type::HiddenField) && !field.key().isEmpty() && !contains(fields, field.key())) {
+                fields.append(QXmppDataForm::Field(field.type(), field.key(), field.value()));
+            }
+        }
         f.setFields(fields);
     }
 }

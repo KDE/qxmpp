@@ -76,6 +76,7 @@ std::optional<Destroy> Destroy::fromDom(const QDomElement &el)
 {
     Destroy d;
     d.m_alternateRoom = el.attribute(u"jid"_s);
+    d.m_password = el.firstChildElement(u"password"_s).text();
     d.m_reason = el.firstChildElement(u"reason"_s).text();
     return d;
 }
@@ -85,6 +86,7 @@ void Destroy::toXml(QXmlStreamWriter *writer) const
     XmlWriter(writer).write(Element {
         u"destroy",
         OptionalAttribute { u"jid", m_alternateRoom },
+        OptionalTextElement { u"password", m_password },
         OptionalTextElement { u"reason", m_reason },
     });
 }
@@ -316,7 +318,7 @@ std::optional<MucUniqueQuery> MucUniqueQuery::fromDom(const QDomElement &el)
     if (elementXmlTag(el) != XmlTag) {
         return {};
     }
-    return MucUniqueQuery { el.text() };
+    return MucUniqueQuery { el.text().trimmed() };
 }
 
 void MucUniqueQuery::toXml(QXmlStreamWriter *writer) const

@@ -255,8 +255,12 @@ struct MucRoomData {
     // with the session, so that a room removing us again right away is not rejoined endlessly
     std::optional<std::chrono::steady_clock::time_point> technicalRemovalRejoin;
     // Room feature flags populated from disco#info after joining (re-fetched on status code 104).
-    // isNonAnonymous is additionally updated on status codes 172/173.
+    // isNonAnonymous is additionally updated on status codes 100/172/173.
     QProperty<bool> isNonAnonymous;
+    // whether the room announced to be non-anonymous with a status code in the current session
+    bool nonAnonymousAnnounced = false;
+    // only announced with status codes
+    QProperty<bool> isLogged;
     QProperty<bool> isPublic = QProperty<bool> { true };
     QProperty<bool> isMembersOnly;
     QProperty<bool> isModerated;
@@ -476,14 +480,22 @@ struct MucRoomData {
         updateMembers();
     }
 
-    // Status codes 172 and 173 (XEP-0045 §10.2.1)
+    // Announcements of the room about its privacy: status codes 100 and 170 when entering the room
+    // (XEP-0045 §7.2.3, §7.2.12), 170 to 173 on changes (§10.2.1)
     template<typename StatusCodes>
-    void updateAnonymity(const StatusCodes &statusCodes)
+    void updatePrivacy(const StatusCodes &statusCodes)
     {
-        if (statusCodes.contains(172)) {
+        if (statusCodes.contains(100) || statusCodes.contains(172)) {
+            nonAnonymousAnnounced = true;
             isNonAnonymous = true;
         } else if (statusCodes.contains(173)) {
+            nonAnonymousAnnounced = false;
             isNonAnonymous = false;
+        }
+        if (statusCodes.contains(170)) {
+            isLogged = true;
+        } else if (statusCodes.contains(171)) {
+            isLogged = false;
         }
     }
 
@@ -1545,7 +1557,7 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
             }
         }
         if (userQuery && fromRoom) {
-            data.updateAnonymity(userQuery->statusCodes());
+            data.updatePrivacy(userQuery->statusCodes());
         }
         // Status notifications of the room itself (XEP-0045 §10.2.1) without text are handled
         // here, like subject changes. All other messages are delivered by the client.
@@ -1798,6 +1810,10 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                     }
                 }
 
+                data.nonAnonymousAnnounced = false;
+                data.isLogged = presence.mucStatusCodes().contains(170);
+                data.updatePrivacy(presence.mucStatusCodes());
+
                 if (presence.mucStatusCodes().contains(201)) {
                     // New room was created and is locked (XEP-0045 §10.1).
                     if (data.createPromise) {
@@ -1939,9 +1955,9 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                 promise.finish(QXmppError { error.text(), std::move(error) });
             }
         }
-        // anonymity changes (XEP-0045 §10.2.1), not from other occupants
+        // privacy changes (XEP-0045 §10.2.1), not from other occupants
         if (nickname == data.nickname) {
-            data.updateAnonymity(presence.mucStatusCodes());
+            data.updatePrivacy(presence.mucStatusCodes());
         }
         break;
     }
@@ -2352,7 +2368,7 @@ void QXmppMucManagerV2Private::startRejoin(MucRoomData &data)
     // any history, e.g. because it uses the archive of the room.
     // The time of live messages is the local time, so a deviation of the clocks is tolerated.
     auto history = data.joinOptions.history;
-    if (data.lastMessageTime && !(history && history->maxStanzas() == 0)) {
+    if (data.lastMessageTime && !(history && (history->maxStanzas() == 0 || history->maxChars() == 0))) {
         history = history.value_or(Muc::HistoryOptions {});
         history->setSince(*data.lastMessageTime - MucRejoinClockTolerance);
         history->setSeconds(std::nullopt);
@@ -2460,15 +2476,16 @@ MucOccupantChanges QXmppMucManagerV2Private::finishRejoin(MucRoomData &data, Muc
         if (participant == self) {
             // the own nickname may have been changed by the service
             kept = previousSelf;
+            std::erase_if(previous, [&](const auto &entry) { return entry.second == previousSelf; });
         } else if (auto itr = previous.find(nickname);
                    itr != previous.end() && itr->second != previousSelf && isSameOccupant(*itr->second, *participant)) {
             kept = itr->second;
+            previous.erase(itr);
         }
         if (!kept) {
             changes.joined.push_back(participant);
             continue;
         }
-        std::erase_if(previous, [&](const auto &entry) { return entry.second == kept; });
         kept->occupantId = participant->occupantId;
         kept->setPresence(participant->presence.value());
         participant = kept;
@@ -2548,7 +2565,7 @@ void QXmppMucManagerV2Private::fetchRoomInfo(const QString &roomJid)
         // session must not be trusted.
         if (hasError(result) && !data.roomInfoFetched) {
             data.supportsOccupantIds = false;
-            data.isNonAnonymous = false;
+            data.isNonAnonymous = data.nonAnonymousAnnounced;
         }
         if (!hasError(result)) {
             data.features = getValue(result).features();
@@ -2578,7 +2595,8 @@ void QXmppMucManagerV2Private::fetchRoomInfo(const QString &roomJid)
             data.supportsOccupantIds = features.contains(ns_muc_occupant_id);
             data.supportsVCard = features.contains(ns_vcard);
             data.supportsModeration = features.contains(ns_message_moderate);
-            data.isNonAnonymous = features.contains(muc_feat_nonanonymous);
+            data.isNonAnonymous = features.contains(muc_feat_nonanonymous) ||
+                (data.nonAnonymousAnnounced && !features.contains(muc_feat_semianonymous));
             data.isPublic = features.contains(muc_feat_public);
             data.isMembersOnly = features.contains(muc_feat_membersonly);
             data.isModerated = features.contains(muc_feat_moderated);
@@ -3226,9 +3244,11 @@ QXmppTask<void> QXmppMucManagerV2Private::resolveRecipients(Messages::OutgoingMe
 
     const auto ownJid = ownBareJid(q->client());
     QList<Jid> recipients;
+    QSet<Jid> added;
     auto add = [&](const QString &jidString) {
         const auto jid = parseBareJid(jidString);
-        if (jid && jid != ownJid && !recipients.contains(*jid)) {
+        if (jid && jid != ownJid && !added.contains(*jid)) {
+            added.insert(*jid);
             recipients.append(*jid);
         }
     };
@@ -3609,7 +3629,7 @@ QBindable<bool> QXmppMucRoomV2::canSendMessages() const
     Returns whether the local user can change the room subject.
 
     True for Moderators, or for Participants when the room allows it
-    (\c muc#roominfo_subjectmod). Defaults to false until disco\#info arrives.
+    (\c muc#roominfo_subjectmod or \c muc#roominfo_changesubject). Defaults to false until disco\#info arrives.
 */
 QBindable<bool> QXmppMucRoomV2::canChangeSubject() const
 {
@@ -3688,8 +3708,9 @@ QBindable<bool> QXmppMucRoomV2::canModerateMessages() const
     In a semi-anonymous room (the default), only moderators can see real JIDs.
 
     Populated from the \c muc_nonanonymous disco feature on join and re-fetched
-    on status code 104. Also updated immediately on status codes 172 (now non-anonymous)
-    and 173 (now semi-anonymous), without a round-trip.
+    on status code 104. Also updated immediately on status codes 100 (non-anonymous, when
+    entering the room), 172 (now non-anonymous) and 173 (now semi-anonymous), without a
+    round-trip.
 
     Defaults to \c false (semi-anonymous) until disco\#info arrives.
 
@@ -3812,6 +3833,20 @@ QBindable<bool> QXmppMucRoomV2::hasArchive() const
 QBindable<bool> QXmppMucRoomV2::isPasswordProtected() const
 {
     return &std::as_const(m_data->isPasswordProtected);
+}
+
+/*!
+    Returns whether the discussion in the room is logged publicly (\xep{0045}{Multi-User Chat}
+    §7.2.12).
+
+    This is announced by the room when entering it (status code 170) and on changes (170 and 171).
+    Users should be warned about it. It is not about archives for the occupants, see hasArchive().
+
+    \since QXmpp 1.18
+*/
+QBindable<bool> QXmppMucRoomV2::isLogged() const
+{
+    return &std::as_const(m_data->isLogged);
 }
 
 /*!
@@ -4380,15 +4415,24 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRole(const QXmppMucParticipant &participa
     Changes the roles of multiple room participants in a single request (XEP-0045 §8.5),
     described by \a items.
 
-    Each item must have its nick and role set. Role changes are transient
-    and apply only for the current session.
+    Each item must have its nick and role set, otherwise the task fails. Other attributes than the
+    reason are not sent (§17.4). Role changes are transient and apply only for the current session.
 */
 QXmppTask<Result<>> QXmppMucRoomV2::setRoles(const QList<Muc::Item> &items) const
 {
     if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
         return makeReadyTask<Result<>>(std::move(*error));
     }
-    return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = items } });
+    auto roleItems = items;
+    for (auto &item : roleItems) {
+        if (item.nick().value_or(QString()).isEmpty() || !item.role()) {
+            return makeReadyTask<Result<>>(QXmppError { u"All items need to have a nickname and a role."_s });
+        }
+        item.setJid({});
+        item.setAffiliation({});
+        item.setActor({});
+    }
+    return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = roleItems } });
 }
 
 /*!
@@ -4409,7 +4453,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::moderateMessage(const QString &stanzaId, con
 
     Changes the \a affiliation of a user by bare \a jid for the given \a reason (XEP-0045 §9).
 
-    Affiliation changes are persistent. The \a jid must be a bare JID.
+    Affiliation changes are persistent. Only the bare JID of \a jid is used.
     The user does not need to be currently in the room.
 */
 QXmppTask<Result<>> QXmppMucRoomV2::setAffiliation(const QString &jid, QXmpp::Muc::Affiliation affiliation, const QString &reason) const
@@ -4417,8 +4461,13 @@ QXmppTask<Result<>> QXmppMucRoomV2::setAffiliation(const QString &jid, QXmpp::Mu
     if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
         return makeReadyTask<Result<>>(std::move(*error));
     }
+    const auto bareJid = jidBare(jid);
+    if (bareJid.isEmpty()) {
+        return makeReadyTask<Result<>>(QXmppError { u"Invalid JID '%1'"_s.arg(jid) });
+    }
+
     Muc::Item item;
-    item.setJid(jid);
+    item.setJid(bareJid);
     item.setAffiliation(affiliation);
     item.setReason(reason);
 
@@ -4430,15 +4479,25 @@ QXmppTask<Result<>> QXmppMucRoomV2::setAffiliation(const QString &jid, QXmpp::Mu
     Changes the affiliations of multiple users in a single request (XEP-0045 §9),
     described by \a items.
 
-    Each item must have its jid and affiliation set. Affiliation changes are
-    persistent and the users do not need to be currently in the room.
+    Each item must have its jid and affiliation set, otherwise the task fails. Only the bare JIDs
+    are used and roles are not sent (§17.4). Affiliation changes are persistent and the users do
+    not need to be currently in the room.
 */
 QXmppTask<Result<>> QXmppMucRoomV2::setAffiliations(const QList<Muc::Item> &items) const
 {
     if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
         return makeReadyTask<Result<>>(std::move(*error));
     }
-    return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = items } });
+    auto affiliationItems = items;
+    for (auto &item : affiliationItems) {
+        item.setJid(jidBare(item.jid()));
+        if (item.jid().isEmpty() || !item.affiliation()) {
+            return makeReadyTask<Result<>>(QXmppError { u"All items need to have a valid JID and an affiliation."_s });
+        }
+        item.setRole({});
+        item.setActor({});
+    }
+    return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = affiliationItems } });
 }
 
 /*!
@@ -4457,6 +4516,30 @@ QXmppTask<Result<QList<Muc::Item>>> QXmppMucRoomV2::requestAffiliationList(QXmpp
     }
     Muc::Item item;
     item.setAffiliation(affiliation);
+
+    auto result = co_await m_data->manager->client()->sendIq(Iq::Get<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = { item } } }).withContext(m_data->manager);
+    if (auto *q = std::get_if<MucAdminQuery>(&result)) {
+        co_return std::move(q->items);
+    }
+    co_return std::get<QXmppError>(std::move(result));
+}
+
+/*!
+    Requests the list of all occupants with a given \a role, e.g. the voice list
+    (\xep{0045}{Multi-User Chat} §8.5) or the moderator list (§9.8).
+
+    Only moderators can retrieve the voice list, and only admins and owners the moderator list. The
+    roles of the current occupants are also available via participants().
+
+    \since QXmpp 1.18
+*/
+QXmppTask<Result<QList<Muc::Item>>> QXmppMucRoomV2::requestRoleList(Muc::Role role) const
+{
+    if (auto error = QXmppMucManagerV2Private::managerError(*m_data)) {
+        co_return std::move(*error);
+    }
+    Muc::Item item;
+    item.setRole(role);
 
     auto result = co_await m_data->manager->client()->sendIq(Iq::Get<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = { item } } }).withContext(m_data->manager);
     if (auto *q = std::get_if<MucAdminQuery>(&result)) {

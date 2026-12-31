@@ -175,6 +175,19 @@ public:
     /*! Sets the JID of an \a alternateRoom. */
     void setAlternateRoom(const QString &alternateRoom) { m_alternateRoom = alternateRoom; }
 
+    /*!
+        Returns the password of the alternate room, or an empty string if none was provided.
+
+        \since QXmpp 1.18
+    */
+    QString password() const { return m_password; }
+    /*!
+        Sets the \a password of the alternate room.
+
+        \since QXmpp 1.18
+    */
+    void setPassword(const QString &password) { m_password = password; }
+
     /*! Returns the human-readable reason for the room destruction. */
     QString reason() const { return m_reason; }
     /*! Sets the human-readable \a reason for the room destruction. */
@@ -186,6 +199,7 @@ public:
 
 private:
     QString m_alternateRoom;
+    QString m_password;
     QString m_reason;
 };
 
@@ -390,6 +404,9 @@ struct QXMPP_EXPORT Avatar {
     QString contentType;
     /*! Raw image data. */
     QByteArray data;
+
+    /*! Returns true if both are equal. */
+    bool operator==(const Avatar &) const = default;
 };
 
 /*!

@@ -289,6 +289,7 @@ public:
     QBindable<bool> isModerated() const;
     QBindable<bool> isPersistent() const;
     QBindable<bool> isPasswordProtected() const;
+    QBindable<bool> isLogged() const;
     QBindable<bool> hasArchive() const;
     QBindable<QString> name() const;
     QBindable<QString> description() const;
@@ -319,6 +320,7 @@ public:
     QXmppTask<QXmpp::Result<>> setAffiliation(const QString &jid, QXmpp::Muc::Affiliation affiliation, const QString &reason = {}) const;
     QXmppTask<QXmpp::Result<>> setAffiliations(const QList<QXmpp::Muc::Item> &items) const;
     QXmppTask<QXmpp::Result<QList<QXmpp::Muc::Item>>> requestAffiliationList(QXmpp::Muc::Affiliation affiliation) const;
+    QXmppTask<QXmpp::Result<QList<QXmpp::Muc::Item>>> requestRoleList(QXmpp::Muc::Role role) const;
     QXmppTask<QXmpp::Result<QString>> requestReservedNickname() const;
     QXmppTask<QXmpp::Result<QXmppDataForm>> requestRegistrationForm() const;
     QXmppTask<QXmpp::Result<>> submitRegistration(const QXmppDataForm &form) const;
