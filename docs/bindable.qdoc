@@ -94,7 +94,8 @@ To bridge into classic Qt signals — for instance to feed a QML property — bi
 attach a single notifier to it:
 
 \code
-m_services.setBinding([this] { return m_mucManager->mucServices().value(); });
+// QXmppDiscoServicesWatch m_servicesWatch = m_mucManager->watchServices();
+m_services.setBinding([this] { return m_servicesWatch.services().value(); });
 m_servicesNotifier = m_services.addNotifier([this] {
     Q_EMIT servicesChanged();
 });
@@ -109,24 +110,24 @@ For MUC this means the QXmppMucRoomV2 handle must outlive every QBindable and no
 from it. The handle owns a strong reference to the room state, so keeping the handle is enough;
 keeping only the QBindable is not. The same applies to QXmppMucParticipant.
 
-QXmppMucManagerV2 must stay alive as well, because it owns the signal infrastructure the handles
-delegate to.
+The handles can outlive the QXmppMucManagerV2. They contain the last known state then.
 
 \section1 When a property is populated
 
 Bindable state is filled in from the server, so it is empty until the relevant data arrives.
 
 Service discovery in particular runs after the client has connected and authenticated, so
-QXmppMucManagerV2::mucServices() is empty before that. Use
-QXmppMucManagerV2::mucServicesLoaded() to tell "no services discovered yet" apart from "this
-server has no MUC service":
+the services of QXmppMucManagerV2::watchServices() are empty before that. Check the state of the
+watch to tell "no services discovered yet" apart from "this server has no MUC service":
 
 \code
-m_loadedNotifier = muc->mucServicesLoaded().addNotifier([muc]() {
-    if (!muc->mucServicesLoaded().value()) {
+// the services are only discovered while the watch exists
+m_servicesWatch = muc->watchServices();
+m_stateNotifier = m_servicesWatch.state().addNotifier([this]() {
+    if (m_servicesWatch.state().value() != QXmppDiscoInfoWatch::State::Loaded) {
         return;
     }
-    if (muc->mucServices().value().isEmpty()) {
+    if (m_servicesWatch.services().value().isEmpty()) {
         qDebug() << "This server offers no MUC service.";
     }
 });

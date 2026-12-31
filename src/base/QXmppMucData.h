@@ -33,10 +33,14 @@ namespace Muc {
     \inmodule QXmpp
     \inheaderfile QXmppMucData.h
 
-    \brief History options for joining a \xep{0045}{Multi-User Chat} room (§7.2.13).
+    \brief History options for joining a \xep{0045}{Multi-User Chat} room (§7.2.14).
 
     This class allows you to restrict the room history sent to the client upon joining.
     All options are optional; if none are set, the server's default history is sent.
+
+    To request no history, set the maximum number of characters to 0 (setMaxChars()) as specified by
+    \xep{0045}{Multi-User Chat}, or the maximum number of stanzas (setMaxStanzas()). No history is
+    then requested for automatic rejoins either.
 
     \since QXmpp 1.16
 */
@@ -82,6 +86,9 @@ private:
 
     The affiliation is bound to the user's bare JID and persists across visits to the room.
 
+    The values are ordered by privileges, so they can be compared, e.g.
+    \c {affiliation >= Affiliation::Admin}.
+
     \since QXmpp 1.16
 
     \value Outcast The user is banned from the room.
@@ -107,6 +114,9 @@ enum class Affiliation {
 
     In contrast to the affiliation, the role only lasts for the duration of a visit to the room.
 
+    The values are ordered by privileges, so they can be compared, e.g.
+    \c {role >= Role::Participant}.
+
     \since QXmpp 1.16
 
     \value None The user is not present in the room.
@@ -131,7 +141,7 @@ enum class Role {
 
     \value Left The participant left the room voluntarily.
     \value Kicked The participant was kicked by a moderator (§8.2, status 307).
-    \value Banned The participant was banned from the room (§8.4, status 301).
+    \value Banned The participant was banned from the room (§9.1, status 301).
     \value AffiliationChanged The participant was removed because their affiliation changed (status 321).
     \value MembersOnly The participant was removed because the room became members-only (status 322).
     \value RoomDestroyed The room was destroyed by its owner (§10.9).

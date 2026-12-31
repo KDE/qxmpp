@@ -773,6 +773,10 @@ static Result<QString> normalizeNickname(const Jid &roomJid, const QString &nick
     starts some minutes earlier and may contain messages that have been received before.
     QXmppMucRoomV2::joining() is \c true while the room waits to be rejoined.
 
+    A temporary room may have been destroyed and created again by someone else while the client was
+    disconnected. It is then joined like the old one, \xep{0045}{Multi-User Chat} provides no way to
+    detect this.
+
     joinRoom() waits for a running rejoin, it fails if another nickname is requested. If
     rejoining fails, removedFromRoom() is emitted.
     After QXmppClient::disconnectFromServer(), the rooms are not rejoined.
@@ -872,7 +876,7 @@ static Result<QString> normalizeNickname(const Jid &roomJid, const QString &nick
     and QXmppMucRoomV2::setAffiliation() to change a user's persistent affiliation (e.g. ban or
     grant membership). Use QXmppMucRoomV2::requestAffiliationList() to retrieve the full list of
     users with a given affiliation.
-    QXmppMucRoomV2::affiliationChanged() reports affiliation changes of users not in the room.
+    affiliationChanged() reports affiliation changes of users not in the room.
 
     \code
     // Kick a participant
@@ -1502,7 +1506,7 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
         return false;
     }
 
-    // The messages of the discussion history have a delay (XEP-0045 §7.2.13) and are followed by the
+    // The messages of the discussion history have a delay (XEP-0045 §7.2.14) and are followed by the
     // subject, so the service sends no subject if it already sends messages of occupants without
     // one.
     if (data.state == MucRoomState::JoiningRoomHistory && !message.stamp().isValid() && !isSubjectChange(message) &&
@@ -1517,7 +1521,7 @@ bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool
             data.subject = subjectFromMessage(message, senderJid);
             d->finishRoomHistory(bareFrom, data);
         } else {
-            // The history contains all kinds of messages (XEP-0045 §7.2.13), e.g. also
+            // The history contains all kinds of messages (XEP-0045 §7.2.14), e.g. also
             // retractions and reactions.
             if (!message.body().isEmpty()) {
                 data.lastMessageTime = sentTime(message);
@@ -3583,7 +3587,8 @@ QBindable<bool> QXmppMucRoomV2::joining() const
 
     Returns a list of all participants currently in the room.
 
-    The returned handles are lightweight and do not own any data.
+    The list is a snapshot. The handles share the state of the participants and keep it alive, so
+    they can be stored.
 */
 QList<QXmppMucParticipant> QXmppMucRoomV2::participants() const
 {
@@ -3599,12 +3604,12 @@ QList<QXmppMucParticipant> QXmppMucRoomV2::participants() const
 
     Returns a handle to the local user's own participant entry, if joined.
 
-    Returns \c std::nullopt before QXmppMucManagerV2::joinRoom() has completed or after leaving the
-    room. Use the returned handle's role() and affiliation() QBindables to reactively observe your
+    It is always set while joined() is \c true. Returns \c std::nullopt before the own presence has
+    been received while joining, while waiting to rejoin the room and after leaving it. Use the returned handle's role() and affiliation() QBindables to reactively observe your
     own permissions — they update automatically when the MUC service grants or revokes permissions.
 
-    \note The participant handle is only valid while the room is joined.
-    Do not use it after leaving the room or after a non-resumed reconnect.
+    The handle can be kept after leaving the room, it then contains the last known state. It stays
+    valid when the room is rejoined automatically.
 */
 std::optional<QXmppMucParticipant> QXmppMucRoomV2::selfParticipant() const
 {
@@ -3637,7 +3642,7 @@ QBindable<bool> QXmppMucRoomV2::canChangeSubject() const
 }
 
 /*!
-    Returns whether the local user can change other participants' roles (XEP-0045 §8.4–8.6).
+    Returns whether the local user can change other participants' roles (XEP-0045 §8.2–8.5, §9.6–9.8).
 
     True when the user's role is Moderator. This covers role changes including kicking
     (setting role to None) and granting/revoking voice.
@@ -4385,7 +4390,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::leave() const
 
 /*!
 
-    Changes the \a role of a room \a participant for the given \a reason (XEP-0045 §8.4–8.6).
+    Changes the \a role of a room \a participant for the given \a reason (XEP-0045 §8.2–8.5, §9.6–9.8).
 
     Role changes are transient and apply only for the current session.
     The \a participant must still be in the room. Roles are identified by
@@ -4502,12 +4507,13 @@ QXmppTask<Result<>> QXmppMucRoomV2::setAffiliations(const QList<Muc::Item> &item
 
 /*!
 
-    Requests the list of all users with a given \a affiliation (XEP-0045 §9.5–9.8).
+    Requests the list of all users with a given \a affiliation (XEP-0045 §9.2, §9.5, §10.5, §10.8).
 
     Returns a snapshot of the affiliation list. There are no live updates;
     call this method again after making changes if you need a fresh list.
 
-    Only admins and owners are allowed to retrieve these lists.
+    Admins and owners are allowed to retrieve these lists. Depending on the configuration of the
+    room, other occupants may retrieve the member list, too (§9.5).
 */
 QXmppTask<Result<QList<Muc::Item>>> QXmppMucRoomV2::requestAffiliationList(QXmpp::Muc::Affiliation affiliation) const
 {
