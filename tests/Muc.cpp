@@ -274,6 +274,7 @@ private:
     Q_SLOT void handleSurvivesManager_data();
     Q_SLOT void handleSurvivesManager();
     Q_SLOT void handleIdentity();
+    Q_SLOT void occupantProperties();
     Q_SLOT void participantSnapshotAfterLeave();
     Q_SLOT void findRoomNulloptForUnknown();
     Q_SLOT void findRoomRevivesInactive();
@@ -8469,6 +8470,39 @@ void tst_QXmppMuc::handleIdentity()
     QCOMPARE(room.occupants(), QList<Muc::Occupant> { self });
     QVERIFY(self != *otherRoom.self());
     QVERIFY((QSet<Muc::Occupant> { self }).contains(room.occupants().first()));
+}
+
+void tst_QXmppMuc::occupantProperties()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<MucManager>();
+    auto room = joinedRoom(test, muc);
+    const auto self = *room.self();
+    QCOMPARE(room.role().value(), self.role().value());
+    QCOMPARE(room.affiliation().value(), self.affiliation().value());
+
+    int presenceChanges = 0;
+    auto presenceNotifier = self.presence().addNotifier([&] { presenceChanges++; });
+    int roleChanges = 0;
+    auto roleNotifier = room.role().addNotifier([&] { roleChanges++; });
+
+    QXmppPresence presence;
+    parsePacket(presence,
+                "<presence from='coven@chat.shakespeare.lit/thirdwitch'><show>away</show><status>brewing</status>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'><item affiliation='owner' role='visitor'/><status code='110'/></x>"
+                "</presence>");
+    test.injectPresence(presence);
+    QCOMPARE(presenceChanges, 1);
+    QCOMPARE(roleChanges, 1);
+    QCOMPARE(self.presence().value().statusText(), u"brewing"_s);
+    QCOMPARE(room.role().value(), Muc::Role::Visitor);
+    QCOMPARE(room.affiliation().value(), Muc::Affiliation::Owner);
+
+    simulateLeave(test, room, room.jid(), u"thirdwitch"_s);
+    QCOMPARE(room.role().value(), Muc::Role::None);
+    QCOMPARE(room.affiliation().value(), Muc::Affiliation::None);
 }
 
 void tst_QXmppMuc::rejoinRevivesHandle()

@@ -325,6 +325,8 @@ struct MucRoomData {
     QProperty<QString> description;
     QProperty<QString> language;
     QProperty<QStringList> contactJids;
+    QProperty<Muc::Role> role;
+    QProperty<Muc::Affiliation> affiliation;
     // Permission properties — bindings installed once in the ctor, reactive to self changes.
     QProperty<bool> canSendMessages;
     QProperty<bool> canChangeSubject;
@@ -359,8 +361,10 @@ struct MucRoomData {
             return info ? info->avatarHashes() : QStringList {};
         });
 
-        auto selfRole = [this]() { auto sp = self.value(); return sp ? sp->role.value() : Muc::Role::None; };
-        auto selfAffil = [this]() { auto sp = self.value(); return sp ? sp->affiliation.value() : Muc::Affiliation::None; };
+        role.setBinding([this]() { auto sp = self.value(); return sp ? sp->role.value() : Muc::Role::None; });
+        affiliation.setBinding([this]() { auto sp = self.value(); return sp ? sp->affiliation.value() : Muc::Affiliation::None; });
+        auto selfRole = [this]() { return role.value(); };
+        auto selfAffil = [this]() { return affiliation.value(); };
 
         canSendMessages.setBinding([selfRole]() {
             auto r = selfRole();
@@ -3604,8 +3608,10 @@ QList<Muc::Occupant> Muc::Room::occupants() const
     Returns a handle to the local user's own occupant entry, if joined.
 
     It is always set while joined() is \c true. Returns \c std::nullopt before the own presence has
-    been received while joining, while waiting to rejoin the room and after leaving it. Use the returned handle's role() and affiliation() QBindables to reactively observe your
-    own permissions — they update automatically when the MUC service grants or revokes permissions.
+    been received while joining, while waiting to rejoin the room and after leaving it.
+
+    The own role and affiliation can be observed with role() and affiliation() of the room, also
+    before joining it.
 
     The handle can be kept after leaving the room, it then contains the last known state. It stays
     valid when the room is rejoined automatically.
@@ -3616,6 +3622,27 @@ std::optional<Muc::Occupant> Muc::Room::self() const
         return Muc::Occupant(std::move(sp));
     }
     return std::nullopt;
+}
+
+/*!
+    Returns the own role in the room, QXmpp::Muc::Role::None while not being in the room.
+
+    \since QXmpp 1.18
+*/
+QBindable<Muc::Role> Muc::Room::role() const
+{
+    return &std::as_const(m_data->role);
+}
+
+/*!
+    Returns the own affiliation with the room, QXmpp::Muc::Affiliation::None while not being in the
+    room, because it is unknown then.
+
+    \since QXmpp 1.18
+*/
+QBindable<Muc::Affiliation> Muc::Room::affiliation() const
+{
+    return &std::as_const(m_data->affiliation);
 }
 
 /*!
@@ -5067,6 +5094,11 @@ QBindable<Muc::Role> Muc::Occupant::role() const
 QBindable<Muc::Affiliation> Muc::Occupant::affiliation() const
 {
     return &std::as_const(m_data->affiliation);
+}
+
+QBindable<QXmppPresence> Muc::Occupant::presence() const
+{
+    return &std::as_const(m_data->presence);
 }
 
 QString Muc::Occupant::occupantId() const

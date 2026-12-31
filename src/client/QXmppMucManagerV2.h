@@ -10,6 +10,7 @@
 #include "QXmppMessage.h"
 #include "QXmppMucData.h"
 #include "QXmppMucForms.h"
+#include "QXmppPresence.h"
 #include "QXmppSendResult.h"
 #include "QXmppTask.h"
 
@@ -19,7 +20,6 @@
 #include <variant>
 
 class QXmppDataForm;
-class QXmppPresence;
 namespace QXmpp::Private {
 struct MucRoomData;
 struct MucOccupantData;
@@ -282,6 +282,8 @@ public:
     QBindable<bool> joined() const;
     QList<Occupant> occupants() const;
     std::optional<Occupant> self() const;
+    QBindable<Role> role() const;
+    QBindable<Affiliation> affiliation() const;
 
     QBindable<bool> canSendMessages() const;
     QBindable<bool> canChangeSubject() const;
@@ -440,6 +442,13 @@ public:
     QBindable<QXmpp::Muc::Role> role() const;
     /*! Returns the occupant's affiliation with the room. */
     QBindable<QXmpp::Muc::Affiliation> affiliation() const;
+    /*!
+        Returns the last presence of the occupant, e.g. for the availability, the status text or
+        the avatar hash.
+
+        \since QXmpp 1.18
+    */
+    QBindable<QXmppPresence> presence() const;
     /*!
         Returns the occupant's \xep{0421}{Occupant Id} if the room supports it.
 
