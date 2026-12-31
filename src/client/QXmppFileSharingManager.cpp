@@ -2528,6 +2528,23 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
     The message containing the files, empty for QXmppFileSharingManager::attachSources().
 */
 
+// The ID that messages attached to a message refer to (XEP-0367, Business Rules): the stanza ID
+// assigned by the group chat for groupchat messages, otherwise the origin ID or the stanza's ID.
+// Empty if a groupchat message has no stanza ID of the group chat.
+static QString attachToId(const QXmppMessage &message)
+{
+    if (message.type() == QXmppMessage::GroupChat) {
+        const auto chatJid = jidBare(message.to());
+        if (chatJid.isEmpty()) {
+            return {};
+        }
+        const auto stanzaIds = message.stanzaIds();
+        const auto stanzaId = std::ranges::find(stanzaIds, chatJid, &QXmppStanzaId::by);
+        return stanzaId == stanzaIds.end() ? QString() : stanzaId->id;
+    }
+    return message.originId().isEmpty() ? message.id() : message.originId();
+}
+
 /*!
     \struct QXmpp::FileSharing::AttachTarget
     \inmodule QXmpp
@@ -2537,8 +2554,9 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
     to.
 
     It is created from the sent message via fromSent(), e.g. via
-    QXmpp::FileSharing::Sending::sentMessage(). Applications store its members to continue
-    attaching the sources after a restart.
+    QXmpp::FileSharing::Sending::sentMessage(), or via fromMessage(), e.g. for a message whose
+    delivery has not been confirmed (QXmpp::FileSharing::Sending::unconfirmedMessage()).
+    Applications store its members to continue attaching the sources after a restart.
 
     \since QXmpp 1.18
 */
@@ -2591,15 +2609,29 @@ static std::optional<QString> moveToUniqueName(const QString &filePath, const QD
 */
 FileSharing::AttachTarget FileSharing::AttachTarget::fromSent(const Messages::Sent &sent)
 {
-    const auto &message = sent.message();
+    return fromMessage(sent.message(), sent.encryption(), sent.archiveId());
+}
+
+/*!
+    Returns the target for attaching the sources of the files of \a message, which has been sent
+    by this client with \a encryption, the namespace of its end-to-end encryption or empty if it
+    has not been encrypted.
+
+    In group chats, the sources are attached to \a archiveId, the stanza ID that the group chat has
+    assigned to the message, e.g. found once the message has been received from the archive
+    (\xep{0313}{Message Archive Management}). Without it, the stanza ID of the group chat in
+    \a message is used and QXmpp::FileSharing::AttachTarget::id is empty if there is none.
+
+    It can be used for a message whose delivery has not been confirmed
+    (QXmpp::FileSharing::Sending::unconfirmedMessage()) once it turns out to have been delivered.
+
+    \since QXmpp 1.18
+*/
+FileSharing::AttachTarget FileSharing::AttachTarget::fromMessage(const QXmppMessage &message, const QString &encryption, const std::optional<QXmppStanzaId> &archiveId)
+{
     const bool groupChat = message.type() == QXmppMessage::GroupChat;
-    QString id;
-    if (groupChat) {
-        id = sent.archiveId() ? sent.archiveId()->id : QString();
-    } else {
-        id = message.originId().isEmpty() ? message.id() : message.originId();
-    }
-    return { Jid::fromString(message.to()), groupChat, id, sent.encryption(), message.sharedFiles() };
+    const auto id = groupChat && archiveId ? archiveId->id : attachToId(message);
+    return { Jid::fromString(message.to()), groupChat, id, encryption, message.sharedFiles() };
 }
 
 /*!
@@ -2764,7 +2796,8 @@ QXmppTask<std::optional<Messages::Sent>> FileSharing::Sending::sentMessage() con
     uploaded files are available via SendingFile::uploaded(). Their sources are attached to the
     message, except in group chats, since the stanza ID assigned by the group chat is unknown.
     Applications can attach them via QXmppFileSharingManager::attachSources() if the message turns
-    out to have been delivered, e.g. once it is received from the archive, using its stanza ID.
+    out to have been delivered, e.g. once it is received from the archive, using its stanza ID
+    (QXmpp::FileSharing::AttachTarget::fromMessage()).
 */
 std::optional<QXmppMessage> FileSharing::Sending::unconfirmedMessage() const
 {
@@ -2823,23 +2856,6 @@ static void addFiles(QXmppMessage &message, const QList<QXmppFileShare> &fileSha
     if (message.body().isEmpty()) {
         message.addHint(QXmppMessage::Store);
     }
-}
-
-// The ID that messages attached to a message refer to (XEP-0367, Business Rules): the stanza ID
-// assigned by the group chat for groupchat messages, otherwise the origin ID or the stanza's ID.
-// Empty if a groupchat message has no stanza ID of the group chat.
-static QString attachToId(const QXmppMessage &message)
-{
-    if (message.type() == QXmppMessage::GroupChat) {
-        const auto chatJid = jidBare(message.to());
-        if (chatJid.isEmpty()) {
-            return {};
-        }
-        const auto stanzaIds = message.stanzaIds();
-        const auto stanzaId = std::ranges::find(stanzaIds, chatJid, &QXmppStanzaId::by);
-        return stanzaId == stanzaIds.end() ? QString() : stanzaId->id;
-    }
-    return message.originId().isEmpty() ? message.id() : message.originId();
 }
 
 // Creates a message attaching the sources of a file to the message containing it (XEP-0447), with

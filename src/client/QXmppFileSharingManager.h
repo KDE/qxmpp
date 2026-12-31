@@ -319,6 +319,7 @@ struct QXMPP_EXPORT AttachTarget {
     QList<QXmppFileShare> files = {};
 
     static AttachTarget fromSent(const QXmpp::Messages::Sent &sent);
+    static AttachTarget fromMessage(const QXmppMessage &message, const QString &encryption, const std::optional<QXmppStanzaId> &archiveId = {});
 };
 
 class QXMPP_EXPORT Sending

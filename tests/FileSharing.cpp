@@ -4972,6 +4972,23 @@ void tst_QXmppFileSharingManager::attachSourcesUnconfirmed()
     const auto file = sending.files().constFirst();
     QCOMPARE(file.state().value(), groupChat ? SendingFile::State::Failed : SendingFile::State::Sent);
     QCOMPARE(unwrap(file.uploaded().value()).fileShare.httpSources().size(), 1);
+
+    // the sources can be attached once the message turns out to have been delivered
+    const auto archiveId = groupChat ? std::optional(QXmppStanzaId { u"room-id"_s, ROOM_JID.toString() }) : std::nullopt;
+    const auto target = AttachTarget::fromMessage(unconfirmed, {}, archiveId);
+    QCOMPARE(target.chat->toString(), unconfirmed.to());
+    QCOMPARE(target.groupChat, groupChat);
+    QCOMPARE(target.id, groupChat ? u"room-id"_s : main.id());
+    QCOMPARE(target.encryption.value(), QString());
+    QCOMPARE(target.files, main.sharedFiles());
+    if (groupChat) {
+        QVERIFY(AttachTarget::fromMessage(unconfirmed, {}).id.isEmpty());
+        auto attaching = manager->attachSources(target, { FileToSend { .uploaded = file.uploaded().value() } });
+        QTRY_VERIFY(client->hasPacket());
+        const auto attachment = takeMessage(*client);
+        QCOMPARE(attachment.attachId(), u"room-id"_s);
+        QCOMPARE(attachment.fileSourcesAttachments().constFirst().httpSources().size(), 1);
+    }
 }
 
 void tst_QXmppFileSharingManager::attachSourcesGroupChatWithoutStanzaId()
