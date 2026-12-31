@@ -122,7 +122,8 @@ public:
         After all handlers return, the room state is cleaned up.
         The \a destroy parameter contains room destruction info if the reason is \c RoomDestroyed.
 
-        Not emitted for QXmppMucRoomV2::leave() and QXmppMucRoomV2::destroyRoom().
+        Not emitted for QXmppMucRoomV2::leave(), QXmppMucRoomV2::destroyRoom() and
+        QXmppMucRoomV2::cancelRoomCreation().
 
         Rooms are rejoined automatically when the connection is lost and the stream is not
         resumed, see \l{Rejoining rooms}. If rejoining fails, it is emitted with the reason of the

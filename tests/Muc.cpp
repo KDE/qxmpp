@@ -59,6 +59,7 @@ private:
 
     // MUC avatars
     Q_SLOT void avatarFetch();
+    Q_SLOT void avatarFetchFormerSession();
 
     // MUC service discovery
     Q_SLOT void mucServiceDiscovery();
@@ -229,6 +230,7 @@ private:
     Q_SLOT void setRoomConfigCreationDisconnected();
     Q_SLOT void setRoomConfigCreationRemoved();
     Q_SLOT void cancelRoomCreation();
+    Q_SLOT void cancelRoomCreationDestroyPresence();
     Q_SLOT void reconfigureRoom();
     Q_SLOT void destroyRoom();
     Q_SLOT void destroyRoomWithoutReason();
@@ -5925,6 +5927,33 @@ void tst_QXmppMuc::cancelRoomCreation()
     expectVariant<QXmpp::Success>(task.result());
 }
 
+void tst_QXmppMuc::cancelRoomCreationDestroyPresence()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+
+    auto room = createdRoom(test, muc);
+    QSignalSpy removedSpy(muc, &QXmppMucManagerV2::removedFromRoom);
+
+    // the room is destroyed before the result is sent (XEP-0045 §10.1.3)
+    auto task = room.cancelRoomCreation();
+    test.ignore();
+    QXmppPresence presence;
+    parsePacket(presence,
+                "<presence from='newroom@chat.shakespeare.lit/thirdwitch' type='unavailable'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item affiliation='none' role='none'/><destroy/><status code='110'/>"
+                "</x>"
+                "</presence>");
+    test.injectPresence(presence);
+    test.inject(u"<iq id='qx1' type='result'/>"_s);
+    expectFutureVariant<QXmpp::Success>(task);
+    QCOMPARE(removedSpy.count(), 0);
+    QVERIFY(!muc->d->testHasRoom(u"newroom@chat.shakespeare.lit"_s));
+}
+
 void tst_QXmppMuc::reconfigureRoom()
 {
     TestClient test(true);
@@ -8035,6 +8064,52 @@ void tst_QXmppMuc::handleSurvivesLeave()
     // Nickname and subject kept as last known values.
     QCOMPARE(nick.value(), u"thirdwitch"_s);
     QCOMPARE(subj.value().text, u"Test"_s);
+}
+
+void tst_QXmppMuc::avatarFetchFormerSession()
+{
+    TestClient test(true, false);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    const auto roomJid = u"coven@chat.shakespeare.lit"_s;
+
+    static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
+    auto join = [&]() {
+        auto task = muc->joinRoom(roomJid, u"thirdwitch"_s);
+        const auto infoId = idRegex.match(test.takePacket()).captured(1);
+        test.ignore();  // presence
+        test.injectPresence(occupantPresence(u"thirdwitch"_s, u"hag66@shakespeare.lit/pda"_s, u"participant"_s, true));
+        test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>"_s);
+        test.inject(u"<iq id='"_s + infoId + u"' from='coven@chat.shakespeare.lit' type='result'>"
+                                             u"<query xmlns='http://jabber.org/protocol/disco#info'>"
+                                             u"<identity category='conference' type='text'/>"
+                                             u"<feature var='http://jabber.org/protocol/muc'/>"
+                                             u"<feature var='vcard-temp'/>"
+                                             u"<x xmlns='jabber:x:data' type='result'>"
+                                             u"<field var='FORM_TYPE' type='hidden'><value>http://jabber.org/protocol/muc#roominfo</value></field>"
+                                             u"<field var='muc#roominfo_avatarhash' type='text-multi'><value>a9993e364706816aba3e25717850c26c9cd0d89d</value></field>"
+                                             u"</x></query></iq>"_s);
+        return expectFutureVariant<QXmppMucRoomV2>(task);
+    };
+    auto injectVCard = [&](const QString &id) {
+        test.inject(u"<iq id='"_s + id + u"' from='coven@chat.shakespeare.lit' type='result'>"
+                                         u"<vCard xmlns='vcard-temp'><PHOTO><TYPE>image/png</TYPE><BINVAL>YWJj</BINVAL></PHOTO></vCard></iq>"_s);
+    };
+
+    auto room = join();
+    room.setWatchAvatar(true);
+    const auto formerId = idRegex.match(test.takePacket()).captured(1);
+    simulateLeave(test, room, roomJid, u"thirdwitch"_s);
+
+    // the result of the former session is ignored, the avatar is requested again
+    join();
+    const auto id = idRegex.match(test.takePacket()).captured(1);
+    QVERIFY(id != formerId);
+    injectVCard(formerId);
+    QVERIFY(!room.avatar().value());
+    injectVCard(id);
+    QVERIFY(room.avatar().value());
 }
 
 void tst_QXmppMuc::rejoinRevivesHandle()

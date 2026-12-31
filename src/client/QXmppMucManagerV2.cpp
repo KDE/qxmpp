@@ -458,6 +458,11 @@ struct MucRoomData {
         // runs; clearing here just resets the (already-empty) vector and fetch flag.
         roomConfigWaiters.clear();
         fetchingRoomConfig = false;
+        if (fetchingAvatar) {
+            // the result is ignored
+            fetchingAvatar = false;
+            avatarOutdated = true;
+        }
         selfPingInFlight = false;
         selfPingRetryCount = 0;
         lastActivity = {};
@@ -2637,9 +2642,9 @@ void QXmppMucManagerV2Private::fetchAvatar(const QString &roomJid)
     }
 
     data.fetchingAvatar = true;
-    q->client()->sendIq(QXmppVCardIq(roomJid)).then(q, [this, roomJid, hashes](auto &&result) mutable {
+    q->client()->sendIq(QXmppVCardIq(roomJid)).then(q, [this, roomJid, hashes, sessionId = data.sessionId](auto &&result) mutable {
         auto itr = activeRooms.find(roomJid);
-        if (itr == activeRooms.end()) {
+        if (itr == activeRooms.end() || itr->second->sessionId != sessionId) {
             return;
         }
         auto &data = *itr->second;
@@ -2670,9 +2675,13 @@ QXmppTask<Result<MucOwnerQuery>> QXmppMucManagerV2Private::sendOwnerFormRequest(
 
 void QXmppMucManagerV2Private::fetchConfigForm(const QString &roomJid)
 {
-    sendOwnerFormRequest(roomJid).then(q, [this, roomJid](Result<MucOwnerQuery> &&result) {
+    auto roomItr = activeRooms.find(roomJid);
+    if (roomItr == activeRooms.end()) {
+        return;
+    }
+    sendOwnerFormRequest(roomJid).then(q, [this, roomJid, sessionId = roomItr->second->sessionId](Result<MucOwnerQuery> &&result) {
         auto itr = activeRooms.find(roomJid);
-        if (itr == activeRooms.end() || itr->second->state != MucRoomState::Creating) {
+        if (itr == activeRooms.end() || itr->second->sessionId != sessionId || itr->second->state != MucRoomState::Creating) {
             return;
         }
         auto &data = *itr->second;
@@ -2708,9 +2717,9 @@ void QXmppMucManagerV2Private::fetchRoomConfigSubscribed(const QString &roomJid)
     }
     itr->second->fetchingRoomConfig = true;
 
-    sendOwnerFormRequest(roomJid).then(q, [this, roomJid](Result<MucOwnerQuery> &&result) {
+    sendOwnerFormRequest(roomJid).then(q, [this, roomJid, sessionId = itr->second->sessionId](Result<MucOwnerQuery> &&result) {
         auto itr = activeRooms.find(roomJid);
-        if (itr == activeRooms.end()) {
+        if (itr == activeRooms.end() || itr->second->sessionId != sessionId) {
             return;
         }
         auto &data = *itr->second;
@@ -4740,6 +4749,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &conf
     // config may be gone when the coroutine resumes
     auto submittedConfig = config;
     const bool wasCreating = (data->state == Creating);
+    const auto sessionId = data->sessionId;
 
     // configurations not received from the service get its offered fields
     if (!submittedConfig.hasOfferedFields()) {
@@ -4748,7 +4758,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &conf
             if (auto *error = std::get_if<QXmppError>(&formResult)) {
                 co_return std::move(*error);
             }
-            if (data->state != (wasCreating ? Creating : Joined)) {
+            if (data->sessionId != sessionId) {
                 co_return QXmppError { u"The room has been left"_s, SendError::Disconnected };
             }
             if (const auto &form = std::get<MucOwnerQuery>(formResult).form) {
@@ -4769,7 +4779,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &conf
     }
     // Re-check the state: a disconnect during the await may have deactivated the room
     // (state reset to NotJoined), in which case we must not stomp it back to Joined.
-    if (std::holds_alternative<Success>(result) && wasCreating && data->state == Creating) {
+    if (std::holds_alternative<Success>(result) && wasCreating && data->state == Creating && data->sessionId == sessionId) {
         // The room is unlocked. Like with joinRoom(), it is joined once the disco#info result
         // tells whether the occupant IDs received so far are valid.
         QXmppPromise<Result<QXmppMucRoomV2>> promise;
@@ -4795,6 +4805,8 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &conf
     but before setRoomConfig() has been called). Sending the cancel form
     instructs the server to destroy the still-locked room.
 
+    QXmppMucManagerV2::removedFromRoom() is not emitted for the room.
+
     \since QXmpp 1.16
 */
 QXmppTask<Result<>> QXmppMucRoomV2::cancelRoomCreation()
@@ -4808,10 +4820,16 @@ QXmppTask<Result<>> QXmppMucRoomV2::cancelRoomCreation()
     QXmppDataForm cancelForm;
     cancelForm.setType(QXmppDataForm::Cancel);
 
+    // the service may send the destroy presence before the result
+    data->destroying = true;
+    const auto sessionId = data->sessionId;
     auto result = co_await data->manager->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = data->jid, .payload = MucOwnerQuery { .form = std::move(cancelForm) } }).withContext(data->manager);
+    if (data->sessionId == sessionId) {
+        data->destroying = false;
+    }
     // Only tear down if still the creating session — a disconnect during the await may
     // have already deactivated (and a subsequent rejoin revived) the room.
-    if (std::holds_alternative<Success>(result) && data->state == MucRoomState::Creating) {
+    if (std::holds_alternative<Success>(result) && data->state == MucRoomState::Creating && data->sessionId == sessionId) {
         data->manager->d->deactivateRoom(data->roomJid);
         data->manager->d->rescheduleSelfPing();
         DiscoInfoTracking::invalidate(data->manager->client(), data->roomJid);
