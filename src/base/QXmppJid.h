@@ -79,7 +79,16 @@ private:
 
 QXMPP_EXPORT QDebug operator<<(QDebug debug, const Jid &jid);
 
+namespace Private {
+inline QString jidToString(const std::optional<Jid> &jid) { return jid ? jid->toString() : QString(); }
+}  // namespace Private
+
 }  // namespace QXmpp
+
+template<>
+struct std::hash<QXmpp::Jid> {
+    size_t operator()(const QXmpp::Jid &jid) const noexcept { return qHash(jid); }
+};
 
 // Allows concatenating a Jid with strings, also with QStringBuilder.
 template<>

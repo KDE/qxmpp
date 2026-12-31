@@ -175,6 +175,8 @@ Breaking changes:
  - MucManager: `QXmppMucManagerV2::sendDirectInvitation()` and `QXmppMucRoomV2::inviteUser()` have been removed, use `QXmpp::Muc::Room::sendDirectInvitation()` and `sendMediatedInvitation()` (@lnj, !876)
  - MucManager: `handleMessage()` is private now, messages are handled via the `QXmpp::Messages::Received` hook (@lnj, !876)
  - MUC: All fields of `QXmpp::Muc::RoomConfig` are `std::optional` now, `std::nullopt` marks fields not offered by the service; empty values are submitted and clear the field, which was not possible before (@lnj, !883)
+ - MUC: `QXmpp::Muc::Item`, `Destroy`, `DirectInvitation`, `Invite`, `Decline`, `RoomInfo`, `RoomConfig` and `VoiceRequest` use `QXmpp::Jid` instead of `QString`, as `std::optional` if the JID may be missing or invalid (@lnj, !909)
+ - MucManager: Use `QXmpp::Jid` instead of `QString` for all JIDs; `createRoom()` still takes the localpart of the room as `QString` (@lnj, !909)
  - MUC: `QXmpp::Muc::Item::nick()` is a `std::optional<QString>` now, an empty nickname unsets the reserved nickname of a member (@lnj, !876)
  - MucManager: `invitationReceived()` is emitted for direct and mediated invitations with a `QXmpp::Muc::Invitation`, `directInvitationReceived()` has been removed; `declineInvitation()` takes the invitation (@lnj, !909)
  - MucManager: `invitationReceived()`, `invitationDeclined()` and `messageRetracted()` have the message as additional parameter, e.g. for checking the sender of a retraction (@lnj, !876)

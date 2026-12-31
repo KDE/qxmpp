@@ -206,10 +206,10 @@ enum class LeaveReason {
 class QXMPP_EXPORT Destroy
 {
 public:
-    /*! Returns the JID of an alternate room, or an empty string if none was provided. */
-    QString alternateRoom() const { return m_alternateRoom; }
+    /*! Returns the JID of an alternate room, or \c std::nullopt if none was provided or it is invalid. */
+    std::optional<QXmpp::Jid> alternateRoom() const { return m_alternateRoom; }
     /*! Sets the JID of an \a alternateRoom. */
-    void setAlternateRoom(const QString &alternateRoom) { m_alternateRoom = alternateRoom; }
+    void setAlternateRoom(std::optional<QXmpp::Jid> alternateRoom) { m_alternateRoom = std::move(alternateRoom); }
 
     /*!
         Returns the password of the alternate room, or an empty string if none was provided.
@@ -234,7 +234,7 @@ public:
     void toXml(QXmlStreamWriter *writer) const;
 
 private:
-    QString m_alternateRoom;
+    std::optional<QXmpp::Jid> m_alternateRoom;
     QString m_password;
     QString m_reason;
 };
@@ -256,10 +256,10 @@ private:
 class QXMPP_EXPORT Item
 {
 public:
-    /*! Returns the (bare) JID of the user, or an empty string if not set. */
-    QString jid() const { return m_jid; }
+    /*! Returns the (bare) JID of the user, or \c std::nullopt if it is not set or invalid. */
+    std::optional<QXmpp::Jid> jid() const { return m_jid; }
     /*! Sets the (bare) \a jid of the user. */
-    void setJid(const QString &jid) { m_jid = jid; }
+    void setJid(std::optional<QXmpp::Jid> jid) { m_jid = std::move(jid); }
 
     /*!
         Returns the nickname of the occupant or the reserved nickname of a member, or
@@ -287,10 +287,10 @@ public:
     /*! Sets the human-readable \a reason. */
     void setReason(const QString &reason) { m_reason = reason; }
 
-    /*! Returns the JID of the actor who performed the action, or an empty string if not set. */
-    QString actor() const { return m_actor; }
+    /*! Returns the JID of the actor who performed the action, or \c std::nullopt if it is not set or invalid. */
+    std::optional<QXmpp::Jid> actor() const { return m_actor; }
     /*! Sets the JID of the \a actor. */
-    void setActor(const QString &actor) { m_actor = actor; }
+    void setActor(std::optional<QXmpp::Jid> actor) { m_actor = std::move(actor); }
 
     /*!
         Returns the nickname of the actor who performed the action, or an empty string if not set.
@@ -307,12 +307,12 @@ public:
     void toXml(QXmlStreamWriter *writer) const;
 
 private:
-    QString m_jid;
+    std::optional<QXmpp::Jid> m_jid;
     std::optional<QString> m_nick;
     std::optional<Affiliation> m_affiliation;
     std::optional<Role> m_role;
     QString m_reason;
-    QString m_actor;
+    std::optional<QXmpp::Jid> m_actor;
     QString m_actorNick;
 };
 
@@ -334,7 +334,7 @@ struct Removal {
     /*! Nickname of the user who removed the occupant, if known. */
     QString actorNick = {};
     /*! JID of the user who removed the occupant, if known. */
-    QString actorJid = {};
+    std::optional<QXmpp::Jid> actorJid = {};
     /*! Details if the room has been destroyed, e.g. an alternate room. */
     std::optional<Destroy> destroy = {};
     /*! The error if the room could not be rejoined. */
@@ -542,13 +542,13 @@ class QXMPP_EXPORT DirectInvitation
 {
 public:
     DirectInvitation() = default;
-    explicit DirectInvitation(QString jid, QString password = {}, QString reason = {},
+    explicit DirectInvitation(std::optional<QXmpp::Jid> jid, QString password = {}, QString reason = {},
                               bool isContinue = false, QString thread = {});
 
-    /*! Returns the JID of the MUC room to join (required). */
-    QString jid() const { return m_jid; }
+    /*! Returns the JID of the MUC room to join (required), \c std::nullopt if it is not set or invalid. */
+    std::optional<QXmpp::Jid> jid() const { return m_jid; }
     /*! Sets the \a jid of the MUC room. */
-    void setJid(const QString &jid) { m_jid = jid; }
+    void setJid(std::optional<QXmpp::Jid> jid) { m_jid = std::move(jid); }
 
     /*! Returns the optional room password. */
     QString password() const { return m_password; }
@@ -575,7 +575,7 @@ public:
     void toXml(QXmlStreamWriter *writer) const;
 
 private:
-    QString m_jid;
+    std::optional<QXmpp::Jid> m_jid;
     QString m_password;
     QString m_reason;
     bool m_continue = false;
@@ -598,14 +598,14 @@ class QXMPP_EXPORT Invite
 {
 public:
     /*! Returns the invitee's JID this invitation is addressed to (set when sending). */
-    QString to() const { return m_to; }
+    std::optional<QXmpp::Jid> to() const { return m_to; }
     /*! Sets the invitee's \a jid. */
-    void setTo(const QString &jid) { m_to = jid; }
+    void setTo(std::optional<QXmpp::Jid> jid) { m_to = std::move(jid); }
 
     /*! Returns the inviter's JID (set by the room when forwarding to the invitee). */
-    QString from() const { return m_from; }
+    std::optional<QXmpp::Jid> from() const { return m_from; }
     /*! Sets the from \a jid. */
-    void setFrom(const QString &jid) { m_from = jid; }
+    void setFrom(std::optional<QXmpp::Jid> jid) { m_from = std::move(jid); }
 
     /*! Returns the optional human-readable reason. */
     QString reason() const { return m_reason; }
@@ -643,8 +643,8 @@ public:
     void toXml(QXmlStreamWriter *writer) const;
 
 private:
-    QString m_to;
-    QString m_from;
+    std::optional<QXmpp::Jid> m_to;
+    std::optional<QXmpp::Jid> m_from;
     QString m_reason;
     QString m_thread;
     bool m_continue = false;
@@ -666,14 +666,14 @@ class QXMPP_EXPORT Decline
 {
 public:
     /*! Returns the JID of the inviter this decline is addressed to (set when sending). */
-    QString to() const { return m_to; }
+    std::optional<QXmpp::Jid> to() const { return m_to; }
     /*! Sets the \a jid to send the decline to. */
-    void setTo(const QString &jid) { m_to = jid; }
+    void setTo(std::optional<QXmpp::Jid> jid) { m_to = std::move(jid); }
 
     /*! Returns the JID of the invitee who declined (set by the room when forwarding). */
-    QString from() const { return m_from; }
+    std::optional<QXmpp::Jid> from() const { return m_from; }
     /*! Sets the from \a jid. */
-    void setFrom(const QString &jid) { m_from = jid; }
+    void setFrom(std::optional<QXmpp::Jid> jid) { m_from = std::move(jid); }
 
     /*! Returns the optional human-readable reason. */
     QString reason() const { return m_reason; }
@@ -685,8 +685,8 @@ public:
     void toXml(QXmlStreamWriter *writer) const;
 
 private:
-    QString m_to;
-    QString m_from;
+    std::optional<QXmpp::Jid> m_to;
+    std::optional<QXmpp::Jid> m_from;
     QString m_reason;
 };
 
@@ -715,14 +715,14 @@ struct Invitation {
 
     /*! How the invitation was sent. */
     Kind kind = Kind::Direct;
-    /*! JID of the room. */
-    QString roomJid = {};
+    /*! Bare JID of the room. */
+    QXmpp::Jid roomJid;
     /*!
-        JID of the inviting user, may be a full JID. For mediated invitations, it is only claimed by
+        JID of the inviting user if known, may be a full JID. For mediated invitations, it is only claimed by
         the room, which could fake it. It should not be used to decide whether the invitation is
         trusted then, e.g. via the roster.
     */
-    QString inviterJid = {};
+    std::optional<QXmpp::Jid> inviterJid = {};
     /*! Password of the room, if any. */
     QString password = {};
     /*! Human-readable reason, if any. */

@@ -6,6 +6,7 @@
 #define QXMPPMUCFORMS_H
 
 #include "QXmppDataFormBase.h"
+#include "QXmppJid.h"
 
 namespace QXmpp::Private {
 struct MucRoomConfigPrivate;
@@ -44,8 +45,8 @@ public:
     QString description() const;
     void setDescription(const QString &newDescription);
 
-    QStringList contactJids() const;
-    void setContactJids(const QStringList &newContactJids);
+    QList<QXmpp::Jid> contactJids() const;
+    void setContactJids(const QList<QXmpp::Jid> &newContactJids);
 
     std::optional<quint32> maxHistoryFetch() const;
     void setMaxHistoryFetch(std::optional<quint32> newMaxHistoryFetch);
@@ -80,8 +81,8 @@ public:
     VoiceRequest();
     QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(VoiceRequest)
 
-    QString jid() const;
-    void setJid(const QString &jid);
+    std::optional<QXmpp::Jid> jid() const;
+    void setJid(const std::optional<QXmpp::Jid> &jid);
 
     QString nick() const;
     void setNick(const QString &nick);
@@ -189,11 +190,11 @@ public:
     std::optional<int> maxUsers() const;
     void setMaxUsers(std::optional<int> value);
 
-    std::optional<QStringList> owners() const;
-    void setOwners(const std::optional<QStringList> &owners);
+    std::optional<QList<QXmpp::Jid>> owners() const;
+    void setOwners(const std::optional<QList<QXmpp::Jid>> &owners);
 
-    std::optional<QStringList> admins() const;
-    void setAdmins(const std::optional<QStringList> &admins);
+    std::optional<QList<QXmpp::Jid>> admins() const;
+    void setAdmins(const std::optional<QList<QXmpp::Jid>> &admins);
 
 protected:
     QString formType() const override;

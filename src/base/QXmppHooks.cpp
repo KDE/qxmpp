@@ -131,7 +131,7 @@ QXmppTask<bool> runHandlers(std::shared_ptr<const HookRegistry::EntryList> entri
     \code
     struct AffiliationChanged {
         static constexpr QStringView Name = u"org.qxmpp.muc.affiliation-changed";
-        using Signature = void(const QString &roomJid, const QXmpp::Muc::Item &item);
+        using Signature = void(const QXmpp::Jid &roomJid, const QXmpp::Muc::Item &item);
     };
     \endcode
 

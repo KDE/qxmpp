@@ -5,6 +5,7 @@
 #ifndef XMLWRITER_H
 #define XMLWRITER_H
 
+#include "QXmppJid.h"
 #include "QXmppUtils_p.h"
 
 #include "Enums.h"
@@ -93,6 +94,11 @@ template<>
 struct StringSerializer<QUrl> {
     static auto serialize(const QUrl &url) { return url.toString(QUrl::FullyEncoded); }
     static bool hasValue(const QUrl &url) { return !url.isEmpty(); }
+};
+
+template<>
+struct StringSerializer<QXmpp::Jid> {
+    static auto serialize(const QXmpp::Jid &jid) { return jid.toString(); }
 };
 
 template<>

@@ -30,7 +30,7 @@ class MucBot : public QObject
 public:
     MucBot(const QString &jid,
            const QString &password,
-           const QString &roomJid,
+           const Jid &roomJid,
            const QString &nick,
            QObject *parent = nullptr)
         : QObject(parent), m_roomJid(roomJid), m_nick(nick)
@@ -45,7 +45,7 @@ public:
         connect(m_muc, &MucManager::occupantJoined, this, &MucBot::onOccupantJoined);
         connect(m_muc, &MucManager::occupantLeft, this, &MucBot::onOccupantLeft);
         connect(m_muc, &MucManager::removedFromRoom,
-                this, [](const QString &roomJid, const Muc::Removal &removal) {
+                this, [](const Jid &roomJid, const Muc::Removal &removal) {
                     qWarning() << "Removed from room" << roomJid << "reason:" << int(removal.reason) << removal.reasonText;
                 });
 
@@ -57,14 +57,8 @@ private:
     {
         qDebug() << "Connected. Joining room" << m_roomJid;
 
-        const auto handle = m_muc->room(m_roomJid);
-        if (!handle) {
-            qWarning() << "Invalid room JID:" << m_roomJid;
-            m_client.disconnectFromServer();
-            return;
-        }
-
-        handle->join(m_nick).then(this, [this, room = *handle](Result<> result) {
+        const auto room = m_muc->room(m_roomJid);
+        room.join(m_nick).then(this, [this, room](Result<> result) {
             if (const auto *error = std::get_if<QXmppError>(&result)) {
                 qWarning() << "Failed to join room:" << error->description;
                 return;
@@ -124,21 +118,21 @@ private:
     void onMessage(const QXmppMessage &message)
     {
         // the messages of joined rooms are delivered by the client, together with all others
-        const auto roomJid = message.from().section(u'/', 0, 0);
-        if (message.type() != QXmppMessage::GroupChat || roomJid != m_roomJid || message.body().isEmpty()) {
+        const auto from = Jid::fromString(message.from());
+        if (message.type() != QXmppMessage::GroupChat || !from || from->bare() != m_roomJid || message.body().isEmpty()) {
             return;
         }
-        const auto senderNick = message.from().section(u'/', 1);
+        const auto senderNick = from->resource();
 
         // Ignore own messages
         if (senderNick == m_nick) {
             return;
         }
 
-        qDebug() << "[" << roomJid << "]" << senderNick << ":" << message.body();
+        qDebug() << "[" << m_roomJid << "]" << senderNick << ":" << message.body();
 
         // Echo the message back to the room
-        QXmppMessage reply({}, roomJid, QStringLiteral("Echo: ") + message.body());
+        QXmppMessage reply({}, m_roomJid, QStringLiteral("Echo: ") + message.body());
         reply.setType(QXmppMessage::GroupChat);
         m_client.sendMessage(std::move(reply)).then(this, [](Result<Messages::Sent> &&result) {
             if (const auto *error = std::get_if<QXmppError>(&result)) {
@@ -147,12 +141,12 @@ private:
         });
     }
 
-    void onOccupantJoined(const QString &roomJid, const Muc::Occupant &participant)
+    void onOccupantJoined(const Jid &roomJid, const Muc::Occupant &participant)
     {
         qDebug() << participant.nickname().value() << "joined" << roomJid;
     }
 
-    void onOccupantLeft(const QString &roomJid, const Muc::Occupant &participant, const Muc::Removal &removal)
+    void onOccupantLeft(const Jid &roomJid, const Muc::Occupant &participant, const Muc::Removal &removal)
     {
         Q_UNUSED(removal)
         qDebug() << participant.nickname().value() << "left" << roomJid;
@@ -161,7 +155,7 @@ private:
 private:
     QXmppClient m_client;
     MucManager *m_muc;
-    QString m_roomJid;
+    Jid m_roomJid;
     QString m_nick;
     QPropertyNotifier m_subjectNotifier;
     QPropertyNotifier m_joinedNotifier;
@@ -178,7 +172,13 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    MucBot bot(argv[1], argv[2], argv[3], argv[4]);
+    const auto roomJid = Jid::fromString(QString::fromLocal8Bit(argv[3]));
+    if (!roomJid) {
+        qWarning() << "Invalid room JID:" << argv[3];
+        return 1;
+    }
+
+    MucBot bot(argv[1], argv[2], *roomJid, argv[4]);
 
     return app.exec();
 }

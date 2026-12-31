@@ -323,12 +323,12 @@ void QXmppPresence::setMujiContents(const QList<QXmppJingleIq::Content> &mujiCon
 static Muc::Item fromLegacyItem(const QXmppMucItem &legacy)
 {
     Muc::Item item;
-    item.setJid(legacy.jid());
+    item.setJid(Jid::fromString(legacy.jid()));
     if (const auto nick = legacy.nick(); !nick.isEmpty()) {
         item.setNick(nick);
     }
     item.setReason(legacy.reason());
-    item.setActor(legacy.actor());
+    item.setActor(Jid::fromString(legacy.actor()));
     using A = QXmppMucItem::Affiliation;
     switch (legacy.affiliation()) {
     case A::UnspecifiedAffiliation:
@@ -372,10 +372,10 @@ static Muc::Item fromLegacyItem(const QXmppMucItem &legacy)
 static QXmppMucItem toLegacyItem(const Muc::Item &item)
 {
     QXmppMucItem legacy;
-    legacy.setJid(item.jid());
+    legacy.setJid(jidToString(item.jid()));
     legacy.setNick(item.nick().value_or(QString()));
     legacy.setReason(item.reason());
-    legacy.setActor(item.actor());
+    legacy.setActor(jidToString(item.actor()));
     if (auto a = item.affiliation()) {
         using A = QXmppMucItem::Affiliation;
         switch (*a) {

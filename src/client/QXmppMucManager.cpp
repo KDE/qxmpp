@@ -141,8 +141,8 @@ void QXmppMucManager::_q_messageReceived(const QXmppMessage &msg)
     }
 
     // process room invitations
-    if (const auto inv = msg.mucDirectInvitation(); inv && !inv->jid().isEmpty()) {
-        const auto &roomJid = inv->jid();
+    if (const auto inv = msg.mucDirectInvitation(); inv && inv->jid()) {
+        const auto roomJid = inv->jid()->toString();
         if (!d->rooms.contains(roomJid) || !d->rooms.value(roomJid)->isJoined()) {
             Q_EMIT invitationReceived(roomJid, msg.from(), inv->reason());
         }
@@ -312,7 +312,7 @@ bool QXmppMucRoom::sendInvitation(const QString &jid, const QString &reason)
     QXmppMessage message;
     message.setTo(jid);
     message.setType(QXmppMessage::Normal);
-    message.setMucDirectInvitation(QXmpp::Muc::DirectInvitation(d->jid, {}, reason));
+    message.setMucDirectInvitation(QXmpp::Muc::DirectInvitation(Jid::fromString(d->jid), {}, reason));
     return d->client->sendLegacy(message);
 }
 
@@ -365,7 +365,7 @@ void QXmppMucRoom::setNickName(const QString &nickName)
 QString QXmppMucRoom::participantFullJid(const QString &jid) const
 {
     if (d->participants.contains(jid)) {
-        return d->participants.value(jid).mucParticipantItem().jid();
+        return jidToString(d->participants.value(jid).mucParticipantItem().jid());
     } else {
         return QString();
     }
@@ -664,7 +664,7 @@ void QXmppMucRoom::_q_presenceReceived(const QXmppPresence &presence)
 
                 // check whether we were kicked
                 if (presence.mucStatusCodes().contains(307)) {
-                    const QString actor = presence.mucParticipantItem().actor();
+                    const QString actor = jidToString(presence.mucParticipantItem().actor());
                     const QString reason = presence.mucParticipantItem().reason();
                     Q_EMIT kicked(actor, reason);
                 }

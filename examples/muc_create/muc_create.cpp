@@ -31,7 +31,7 @@ class MucCreator : public QObject
 {
     Q_OBJECT
 public:
-    MucCreator(const QString &jid, const QString &password, const QString &probeJid, QObject *parent = nullptr)
+    MucCreator(const QString &jid, const QString &password, const std::optional<Jid> &probeJid, QObject *parent = nullptr)
         : QObject(parent), m_probeJid(probeJid)
     {
         m_client.logger()->setLoggingType(QXmppLogger::StdoutLogging);
@@ -73,36 +73,36 @@ private:
                      << "supports unique room names:" << service.supportsUniqueRoomNames;
         }
 
-        m_serviceJid = services.first().jid;
+        const auto serviceJid = services.first().jid;
 
-        if (!m_probeJid.isEmpty()) {
-            probeJid();
+        if (m_probeJid) {
+            probeJid(serviceJid);
         } else {
-            createRoom();
+            createRoom(serviceJid);
         }
     }
 
     // false covers everything that is not a MUC room: a MIX channel, a MUC service, an
     // ordinary account, or a room that does not exist.
-    void probeJid()
+    void probeJid(const Jid &serviceJid)
     {
-        m_muc->isMucRoom(m_probeJid).then(this, [this](Result<bool> result) {
+        m_muc->isMucRoom(*m_probeJid).then(this, [this, serviceJid](Result<bool> result) {
             if (const auto *error = std::get_if<QXmppError>(&result)) {
-                qWarning() << "Could not probe" << m_probeJid << ":" << error->description;
+                qWarning() << "Could not probe" << *m_probeJid << ":" << error->description;
             } else {
-                qDebug() << m_probeJid << (std::get<bool>(result) ? "is a MUC room." : "is not a MUC room.");
+                qDebug() << *m_probeJid << (std::get<bool>(result) ? "is a MUC room." : "is not a MUC room.");
             }
-            createRoom();
+            createRoom(serviceJid);
         });
     }
 
-    void createRoom()
+    void createRoom(const Jid &serviceJid)
     {
-        qDebug() << "Creating a room on" << m_serviceJid;
+        qDebug() << "Creating a room on" << serviceJid;
 
         // Without a room name, createRoom() asks the service for a unique localpart
         // (XEP-0307) and falls back to a generated UUID if that is unsupported.
-        m_muc->createRoom(m_serviceJid, QStringLiteral("owner")).then(this, [this](Result<Muc::Room> result) {
+        m_muc->createRoom(serviceJid, QStringLiteral("owner")).then(this, [this](Result<Muc::Room> result) {
             if (const auto *error = std::get_if<QXmppError>(&result)) {
                 qWarning() << "Failed to create room:" << error->description;
                 m_client.disconnectFromServer();
@@ -176,8 +176,7 @@ private:
 private:
     QXmppClient m_client;
     MucManager *m_muc;
-    QString m_probeJid;
-    QString m_serviceJid;
+    std::optional<Jid> m_probeJid;
 
     // Muc::Room has no default constructor, so the handle is held in an optional.
     std::optional<Muc::Room> m_room;
@@ -195,7 +194,7 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    MucCreator creator(argv[1], argv[2], argc > 3 ? argv[3] : QString());
+    MucCreator creator(argv[1], argv[2], argc > 3 ? Jid::fromString(QString::fromLocal8Bit(argv[3])) : std::nullopt);
 
     return app.exec();
 }

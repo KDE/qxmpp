@@ -43,8 +43,8 @@ constexpr auto MucTechnicalRemovalRejoinInterval = std::chrono::minutes(1);
 
 struct MucManagerPrivate {
     QXmpp::MucManager *q = nullptr;
-    std::unordered_map<QString, std::shared_ptr<QXmpp::Private::MucRoomData>> activeRooms;
-    std::unordered_map<QString, std::weak_ptr<QXmpp::Private::MucRoomData>> inactiveRooms;
+    std::unordered_map<QXmpp::Jid, std::shared_ptr<QXmpp::Private::MucRoomData>> activeRooms;
+    std::unordered_map<QXmpp::Jid, std::weak_ptr<QXmpp::Private::MucRoomData>> inactiveRooms;
     std::chrono::milliseconds timeout { QXmpp::Private::MucJoinTimeout };
     std::chrono::milliseconds historyIdleTimeout { QXmpp::Private::MucHistoryIdleTimeout };
 
@@ -63,16 +63,16 @@ struct MucManagerPrivate {
 
     MucManagerPrivate(QXmpp::MucManager *manager);
 
-    void handleInvitation(const QXmppMessage &message);
+    void handleInvitation(const QXmpp::Jid &roomJid, const QXmppMessage &message);
     QXmppDiscoveryManager *disco();
     static std::optional<QXmppError> managerError(const QXmpp::Private::MucRoomData &data);
 
     // Room lifetime — see the big header comment on activeRooms/inactiveRooms above.
-    std::shared_ptr<QXmpp::Private::MucRoomData> lookupRoom(const QString &jid);
-    std::shared_ptr<QXmpp::Private::MucRoomData> createOrReviveRoom(const QXmpp::Jid &roomJid);
-    std::shared_ptr<QXmpp::Private::MucRoomData> findOrAddRoom(const QXmpp::Jid &roomJid);
-    std::shared_ptr<QXmpp::Private::MucRoomData> newRoom(const QXmpp::Jid &roomJid);
-    void deactivateRoom(const QString &jid);
+    std::shared_ptr<QXmpp::Private::MucRoomData> lookupRoom(const QXmpp::Jid &jid);
+    std::shared_ptr<QXmpp::Private::MucRoomData> createOrReviveRoom(const QXmpp::Jid &jid);
+    std::shared_ptr<QXmpp::Private::MucRoomData> findOrAddRoom(const QXmpp::Jid &jid);
+    std::shared_ptr<QXmpp::Private::MucRoomData> newRoom(const QXmpp::Jid &jid);
+    void deactivateRoom(const QXmpp::Jid &jid);
     void handleConnectionLost();
     void suspendRoom(QXmpp::Private::MucRoomData &data);
     void suspendAllRooms();
@@ -84,40 +84,41 @@ struct MucManagerPrivate {
     void pruneInactiveRooms();
 
     // MUC Core
-    void fetchRoomInfo(const QString &roomJid);
+    void fetchRoomInfo(const QXmpp::Jid &roomJid);
     void updateRoomInfo(QXmpp::Private::MucRoomData &data, const QXmppDiscoInfo &info);
-    void finishJoin(const QString &roomJid, QXmpp::Private::MucRoomData &data);
-    void fetchAvatar(const QString &roomJid);
-    QXmppTask<QXmpp::Result<QXmpp::Private::MucOwnerQuery>> sendOwnerFormRequest(const QString &roomJid);
-    void fetchConfigForm(const QString &roomJid);
-    void fetchRoomConfigSubscribed(const QString &roomJid);
+    void finishJoin(const QXmpp::Jid &roomJid, QXmpp::Private::MucRoomData &data);
+    void fetchAvatar(const QXmpp::Jid &roomJid);
+    QXmppTask<QXmpp::Result<QXmpp::Private::MucOwnerQuery>> sendOwnerFormRequest(const QXmpp::Jid &roomJid);
+    void fetchConfigForm(const QXmpp::Jid &roomJid);
+    void fetchRoomConfigSubscribed(const QXmpp::Jid &roomJid);
     void handlePresence(const QXmppPresence &);
-    void handleRoomPresence(const QString &roomJid, QXmpp::Private::MucRoomData &data, QXmppPresence);
-    void handleSelfUnavailable(const QString &roomJid, QXmpp::Private::MucRoomData &data, const QXmppPresence &presence);
-    void sendLeavePresence(const QString &roomJid, const QString &nickname);
-    void throwRoomError(const QString &roomJid, QXmppError &&error, std::optional<QXmpp::Muc::LeaveReason> rejoinReason = {});
+    void handleRoomPresence(const QXmpp::Jid &roomJid, QXmpp::Private::MucRoomData &data, QXmppPresence);
+    void handleSelfUnavailable(const QXmpp::Jid &roomJid, QXmpp::Private::MucRoomData &data, const QXmppPresence &presence);
+    void sendLeavePresence(const QXmpp::Jid &roomJid, const QString &nickname);
+    void throwRoomError(const QXmpp::Jid &roomJid, QXmppError &&error, std::optional<QXmpp::Muc::LeaveReason> rejoinReason = {});
     void sendJoinPresence(QXmpp::Private::MucRoomData &data);
     void startJoinTimer(QXmpp::Private::MucRoomData &data);
-    void handleJoinTimeout(const QString &roomJid);
-    void handleHistoryIdleTimeout(const QString &roomJid);
-    void finishRoomHistory(const QString &roomJid, QXmpp::Private::MucRoomData &data);
+    void handleJoinTimeout(const QXmpp::Jid &roomJid);
+    void handleHistoryIdleTimeout(const QXmpp::Jid &roomJid);
+    void finishRoomHistory(const QXmpp::Jid &roomJid, QXmpp::Private::MucRoomData &data);
     void finishSubjectChange(QXmpp::Private::MucRoomData &data, QXmpp::Result<> &&result);
-    void handleLeaveTimeout(const QString &roomJid);
-    void handleNickChangeTimeout(const QString &roomJid);
-    void handleMessageTimeout(const QString &roomJid, const QString &originId);
+    void handleLeaveTimeout(const QXmpp::Jid &roomJid);
+    void handleNickChangeTimeout(const QXmpp::Jid &roomJid);
+    void handleMessageTimeout(const QXmpp::Jid &roomJid, const QString &originId);
     QXmppTask<QXmpp::HookResult> resolveSender(QXmpp::Messages::Context &context);
     void resolvePrivateMessage(QXmpp::Messages::Context &context);
+    std::shared_ptr<QXmpp::Private::MucRoomData> activeRoom(const QString &address);
     QXmpp::Private::MucRoomData *sendingRoom(const QXmppMessage &message);
     QXmpp::Private::MucRoomData *privateMessageRoom(const QXmppMessage &message);
     QXmpp::HookResult prepareMessage(QXmpp::Messages::OutgoingMessage &message);
     QXmppTask<void> resolveRecipients(QXmpp::Messages::OutgoingMessage &message);
     QXmppTask<QXmpp::Result<>> requestAffiliations(QXmpp::Private::MucRoomData &data);
-    QXmppTask<void> fetchAffiliations(QString roomJid, uint64_t sessionId);
+    QXmppTask<void> fetchAffiliations(QXmpp::Jid roomJid, uint64_t sessionId);
     bool isJoined(const QXmpp::Private::MucRoomData &data) const;
-    QXmppTask<QXmpp::Result<>> grantMembership(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString inviteeJid, bool allowUnban);
-    QXmppTask<QXmpp::Result<>> admitInvitee(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString inviteeJid, bool allowUnban);
-    QXmppTask<QXmpp::Result<bool>> isBanned(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString jid);
-    QXmppTask<QXmpp::Result<QXmppMessage>> sendDirectInvitation(const QXmpp::Private::MucRoomData &data, const QString &to, QXmpp::Muc::DirectInvitation invitation, QXmppMessage message);
+    QXmppTask<QXmpp::Result<>> grantMembership(std::shared_ptr<QXmpp::Private::MucRoomData> data, QXmpp::Jid inviteeJid, bool allowUnban);
+    QXmppTask<QXmpp::Result<>> admitInvitee(std::shared_ptr<QXmpp::Private::MucRoomData> data, QXmpp::Jid inviteeJid, bool allowUnban);
+    QXmppTask<QXmpp::Result<bool>> isBanned(std::shared_ptr<QXmpp::Private::MucRoomData> data, QXmpp::Jid jid);
+    QXmppTask<QXmpp::Result<QXmppMessage>> sendDirectInvitation(const QXmpp::Private::MucRoomData &data, const QXmpp::Jid &to, QXmpp::Muc::DirectInvitation invitation, QXmppMessage message);
     QXmppTask<QXmpp::Result<QXmppMessage>> sendMediatedInvitation(const QXmpp::Private::MucRoomData &data, QXmpp::Muc::Invite invite, QXmppMessage message);
     QXmppTask<QXmpp::Result<QXmppMessage>> sendInvitation(QXmppMessage message);
     QXmppTask<void> confirmDelivery(const QXmpp::Messages::OutgoingMessage &message, std::optional<QXmpp::Result<QXmpp::Messages::Confirmation>> &confirmation);
@@ -125,16 +126,16 @@ struct MucManagerPrivate {
     // XEP-0410: MUC Self-Ping
     void rescheduleSelfPing();
     void onSelfPingTick();
-    void runSelfPing(const QString &roomJid);
+    void runSelfPing(const QXmpp::Jid &roomJid);
 
     // XEP-0410 test accessors — MucRoomData is defined in the .cpp, so tests can't
     // reach it directly. These helpers let tst_QXmppMuc inspect/manipulate per-room
     // self-ping state without exposing the full struct.
-    bool testSelfPingInFlight(const QString &roomJid) const;
-    int testSelfPingRetryCount(const QString &roomJid) const;
-    bool testHasRoom(const QString &roomJid) const;
-    void testForceDueForSelfPing(const QString &roomJid);
-    std::chrono::steady_clock::time_point testLastActivity(const QString &roomJid) const;
+    bool testSelfPingInFlight(const QXmpp::Jid &roomJid) const;
+    int testSelfPingRetryCount(const QXmpp::Jid &roomJid) const;
+    bool testHasRoom(const QXmpp::Jid &roomJid) const;
+    void testForceDueForSelfPing(const QXmpp::Jid &roomJid);
+    std::chrono::steady_clock::time_point testLastActivity(const QXmpp::Jid &roomJid) const;
 };
 
 }  // namespace QXmpp::Private

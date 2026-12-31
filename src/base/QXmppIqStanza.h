@@ -65,8 +65,6 @@ QXMPP_EXPORT void writeIqStart(QXmlStreamWriter *writer, Iq::Type type, const QS
 QXMPP_EXPORT void writeIqEnd(QXmlStreamWriter *writer);
 QXMPP_EXPORT bool isIq(const QDomElement &element, Iq::Type type);
 
-inline QString jidToString(const std::optional<Jid> &jid) { return jid ? jid->toString() : QString(); }
-
 struct StanzaAddresses {
     std::optional<Jid> from;
     std::optional<Jid> to;

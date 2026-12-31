@@ -1772,8 +1772,8 @@ void QXmppDiscoveryManagerPrivate::discoverServices()
                 if (generation != discoveryGeneration) {
                     return;
                 }
-                // services responding with an error are skipped
-                if (hasValue(infoResult)) {
+                // services responding with an error or without a JID are skipped
+                if (hasValue(infoResult) && !jid.isEmpty()) {
                     processServiceInfo(generation, jid, getValue(infoResult));
                 }
                 if (--(*remaining) == 0) {

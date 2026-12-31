@@ -37,14 +37,21 @@ using namespace QXmpp;
 using namespace QXmpp::Private;
 
 // Joins a room, the handle is returned with the result.
-static QXmppTask<Result<Muc::Room>> startJoin(MucManager *muc, QString roomJid, QString nickname, Muc::JoinOptions options = {})
+static QXmppTask<Result<Muc::Room>> startJoin(MucManager *muc, Jid roomJid, QString nickname, Muc::JoinOptions options = {})
 {
-    auto room = muc->room(roomJid).value();
+    auto room = muc->room(roomJid);
     auto result = co_await room.join(nickname, options);
     if (auto *error = std::get_if<QXmppError>(&result)) {
         co_return std::move(*error);
     }
     co_return room;
+}
+
+// QVariant::value() requires a default constructor
+template<typename T>
+static T firstArgument(const QSignalSpy &spy)
+{
+    return *static_cast<const T *>(spy.at(0).at(0).constData());
 }
 
 static QList<QXmppMessage> historyMessages(const Muc::History &history)
@@ -318,6 +325,7 @@ private:
     Q_SLOT void roomConfigForm();
     Q_SLOT void roomConfigOfferedFields();
     Q_SLOT void roomConfigRequiredFields();
+    Q_SLOT void roomConfigInvalidJids();
     Q_SLOT void roomInfoSubjectChangeable();
     Q_SLOT void destroyPassword();
 };
@@ -820,7 +828,7 @@ void tst_QXmppMuc::avatarFetch()
     auto *muc = test.addNewExtension<MucManager>();
 
     // Join manually so we can inject the disco#info result before enabling avatar watch.
-    auto joinTask = startJoin(muc, u"garden@chat.shakespeare.example.org"_s, u"juliet"_s);
+    auto joinTask = startJoin(muc, u"garden@chat.shakespeare.example.org"_jid, u"juliet"_s);
     test.ignore();  // disco#info IQ
     test.ignore();  // presence
 
@@ -836,7 +844,7 @@ void tst_QXmppMuc::avatarFetch()
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='garden@chat.shakespeare.example.org' type='groupchat'><subject>The Garden</subject></message>");
     tst_QXmppMuc::handleMessage(muc, subjectMsg);
-    auto room = *muc->room(u"garden@chat.shakespeare.example.org"_s);
+    auto room = muc->room(u"garden@chat.shakespeare.example.org"_jid);
 
     // Inject disco#info result (qx1) with avatar hash + vcard-temp support.
     // Since watchAvatar is still false, this only populates roomInfo — no fetch yet.
@@ -926,7 +934,7 @@ void tst_QXmppMuc::mucServiceDiscovery()
     QVERIFY(servicesChanged > 0);
     QVERIFY(stateChanged > 0);
 
-    const QList<Muc::Service> services { { u"chat.shakespeare.lit"_s, u"Chatrooms"_s, true } };
+    const QList<Muc::Service> services { { u"chat.shakespeare.lit"_jid, u"Chatrooms"_s, true } };
     QCOMPARE(watch.services().value(), services);
 }
 
@@ -980,7 +988,7 @@ void tst_QXmppMuc::isMucRoomTrue()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = muc->isMucRoom(u"coven@chat.shakespeare.lit"_s);
+    auto task = muc->isMucRoom(u"coven@chat.shakespeare.lit"_jid);
     test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
     test.inject(u"<iq id='qx1' from='coven@chat.shakespeare.lit' type='result'>"
                 "<query xmlns='http://jabber.org/protocol/disco#info'>"
@@ -1003,7 +1011,7 @@ void tst_QXmppMuc::isMucRoomWithoutRoomInfoForm()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = muc->isMucRoom(u"coven@chat.shakespeare.lit"_s);
+    auto task = muc->isMucRoom(u"coven@chat.shakespeare.lit"_jid);
     test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
     test.inject(u"<iq id='qx1' from='coven@chat.shakespeare.lit' type='result'>"
                 "<query xmlns='http://jabber.org/protocol/disco#info'>"
@@ -1021,7 +1029,7 @@ void tst_QXmppMuc::isMucRoomNotFound()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = muc->isMucRoom(u"nonexistent@chat.shakespeare.lit"_s);
+    auto task = muc->isMucRoom(u"nonexistent@chat.shakespeare.lit"_jid);
     test.expect(u"<iq id='qx1' to='nonexistent@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
     test.inject(u"<iq id='qx1' from='nonexistent@chat.shakespeare.lit' type='error'>"
                 "<error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
@@ -1037,7 +1045,7 @@ void tst_QXmppMuc::isMucRoomMixChannel()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = muc->isMucRoom(u"coven@mix.shakespeare.lit"_s);
+    auto task = muc->isMucRoom(u"coven@mix.shakespeare.lit"_jid);
     test.expect(u"<iq id='qx1' to='coven@mix.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
     test.inject(u"<iq id='qx1' from='coven@mix.shakespeare.lit' type='result'>"
                 "<query xmlns='http://jabber.org/protocol/disco#info'>"
@@ -1056,7 +1064,7 @@ void tst_QXmppMuc::isMucRoomService()
     auto *muc = test.addNewExtension<MucManager>();
 
     // A MUC service has no localpart, so this is answered without querying the server.
-    auto task = muc->isMucRoom(u"chat.shakespeare.lit"_s);
+    auto task = muc->isMucRoom(u"chat.shakespeare.lit"_jid);
     test.expectNoPacket();
     QVERIFY(!expectFutureVariant<bool>(task));
 }
@@ -1068,15 +1076,13 @@ void tst_QXmppMuc::joinRoom()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    QVERIFY(!muc->room(u"coven@"_s));
-    QVERIFY(!muc->room({}));
-    QCOMPARE(muc->room(u"coven@chat.shakespeare.lit/thirdwitch"_s)->jid(), u"coven@chat.shakespeare.lit"_s);
-    auto withoutNickname = muc->room(u"coven@chat.shakespeare.lit"_s)->join({});
+    QCOMPARE(muc->room(u"coven@chat.shakespeare.lit/thirdwitch"_jid).jid(), u"coven@chat.shakespeare.lit"_jid);
+    auto withoutNickname = muc->room(u"coven@chat.shakespeare.lit"_jid).join({});
     expectFutureVariant<QXmppError>(withoutNickname);
     test.expectNoPacket();
 
     // the room JID is used in its canonical form
-    auto task = startJoin(muc, u"Coven@Chat.Shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"Coven@Chat.Shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
@@ -1099,7 +1105,7 @@ void tst_QXmppMuc::joinRoom()
     injectRoomInfo(test);
     auto room = expectFutureVariant<Muc::Room>(task);
     QCOMPARE(room.subject().value().text, u"Cauldron"_s);
-    QCOMPARE(muc->room(u"COVEN@chat.shakespeare.lit"_s), std::optional(room));
+    QCOMPARE(muc->room(u"COVEN@chat.shakespeare.lit"_jid), room);
 }
 
 void tst_QXmppMuc::joinRoomWithHistory()
@@ -1113,7 +1119,7 @@ void tst_QXmppMuc::joinRoomWithHistory()
     historyOpts.setMaxStanzas(20);
     historyOpts.setSeconds(std::chrono::minutes(3));
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { .history = historyOpts });
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { .history = historyOpts });
     test.ignore();  // disco#info IQ
     expectPresence(
         test,
@@ -1147,7 +1153,7 @@ void tst_QXmppMuc::joinRoomWithPassword()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { .password = u"cauldronburn"_s });
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { .password = u"cauldronburn"_s });
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'><password>cauldronburn</password></x></presence>"_s);
 
@@ -1181,7 +1187,7 @@ void tst_QXmppMuc::joinRoomTimeout()
     // Set a short timeout for testing (100ms)
     muc->d->timeout = std::chrono::milliseconds(100);
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
@@ -1205,7 +1211,7 @@ void tst_QXmppMuc::joinRoomTimerStopped()
     // Set a short timeout for testing (1 second)
     muc->d->timeout = std::chrono::milliseconds(1000);
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
@@ -1244,15 +1250,15 @@ void tst_QXmppMuc::joinRoomAlreadyInProgress()
     auto *muc = test.addNewExtension<MucManager>();
 
     // First join — not yet completed
-    auto task1 = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task1 = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
     QVERIFY(!task1.isFinished());
 
     // a second join fails, waiting is possible
-    auto task2 = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task2 = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     QCOMPARE(expectFutureVariant<QXmppError>(task2).value<Muc::Error>(), Muc::Error::JoinInProgress);
-    auto waitTask = muc->room(u"coven@chat.shakespeare.lit"_s)->waitForJoined();
+    auto waitTask = muc->room(u"coven@chat.shakespeare.lit"_jid).waitForJoined();
     QVERIFY(!waitTask.isFinished());
     test.expectNoPacket();
 
@@ -1276,7 +1282,7 @@ void tst_QXmppMuc::joinRoomAlreadyInProgress()
     expectFutureVariant<Success>(waitTask);
 
     // already joined
-    auto task3 = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task3 = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     QCOMPARE(expectFutureVariant<QXmppError>(task3).value<Muc::Error>(), Muc::Error::AlreadyJoined);
     waitTask = room.waitForJoined();
     expectFutureVariant<Success>(waitTask);
@@ -1290,11 +1296,11 @@ void tst_QXmppMuc::joinRoomWithHistoryMessages()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
-    QString historyRoomJid;
+    std::optional<Jid> historyRoomJid;
     QStringList historyBodies;
     QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const Muc::History &history) {
         historyRoomJid = history.roomJid;
@@ -1341,7 +1347,7 @@ void tst_QXmppMuc::joinRoomWithHistoryMessages()
     injectRoomInfo(test);
     auto room = expectFutureVariant<Muc::Room>(task);
     QCOMPARE(room.subject().value().text, u"Cauldron"_s);
-    QCOMPARE(historyRoomJid, u"coven@chat.shakespeare.lit"_s);
+    QCOMPARE(historyRoomJid, u"coven@chat.shakespeare.lit"_jid);
     QCOMPARE(historyBodies, QStringList({ u"Thrice the brinded cat hath mew'd."_s, u"Thrice and once the hedge-pig whined."_s, QString() }));
     // History and subject are not delivered via QXmppClient::messageReceived().
     QCOMPARE(liveMessages, 0);
@@ -1363,7 +1369,7 @@ void tst_QXmppMuc::joinRoomWithoutSubject()
         history = messages;
     });
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
     injectRoomInfo(test);
@@ -1405,7 +1411,7 @@ void tst_QXmppMuc::joinRoomWithoutSubjectLiveMessage()
         return QXmpp::HookResult::Continue;
     });
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     test.ignore();  // presence
     injectRoomInfo(test);
@@ -1434,7 +1440,7 @@ void tst_QXmppMuc::joinRoomWithoutSubjectWaitsForRoomInfo()
     muc->d->timeout = std::chrono::milliseconds(1000);
     muc->d->historyIdleTimeout = std::chrono::milliseconds(50);
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
     test.injectPresence(occupantPresence(u"thirdwitch"_s, u"hag66@shakespeare.lit/pda"_s, u"participant"_s, true));
@@ -1454,7 +1460,7 @@ void tst_QXmppMuc::joinRoomPresenceError()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     auto presenceId = expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
@@ -1478,7 +1484,7 @@ void tst_QXmppMuc::joinRoomPresenceError()
     auto stanzaError = error.value<QXmppStanza::Error>();
     QVERIFY(stanzaError.has_value());
     QCOMPARE(stanzaError->condition(), QXmppStanza::Error::NotAuthorized);
-    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
+    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_jid));
 }
 
 void tst_QXmppMuc::joinRoomUnrelatedPresenceError()
@@ -1488,7 +1494,7 @@ void tst_QXmppMuc::joinRoomUnrelatedPresenceError()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     auto joinId = expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
@@ -1550,7 +1556,7 @@ void tst_QXmppMuc::joinRoomOccupantChanges()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
@@ -1570,10 +1576,9 @@ void tst_QXmppMuc::joinRoomOccupantChanges()
     injectOccupantPresence(u"fifthwitch"_s, u"participant"_s);
     QVERIFY(!task.isFinished());
 
-    auto room = muc->room(u"coven@chat.shakespeare.lit"_s);
-    QVERIFY(room);
+    auto room = muc->room(u"coven@chat.shakespeare.lit"_jid);
     QStringList nicknames;
-    for (const auto &participant : room->occupants()) {
+    for (const auto &participant : room.occupants()) {
         nicknames << participant.nickname().value();
         if (participant.nickname().value() == u"firstwitch"_s) {
             QCOMPARE(participant.role().value(), Muc::Role::Moderator);
@@ -1591,7 +1596,7 @@ void tst_QXmppMuc::joinRoomSharedOccupantId()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
@@ -1654,7 +1659,7 @@ void tst_QXmppMuc::joinRoomNicknameModifiedByService()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
@@ -1689,7 +1694,7 @@ void tst_QXmppMuc::joinRoomNicknameModifiedWithoutStatus210()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
@@ -1707,11 +1712,11 @@ void tst_QXmppMuc::joinRoomNicknameModifiedWithoutStatus210()
     QVERIFY(task.isFinished());
     auto error = expectVariant<QXmppError>(task.result());
     QCOMPARE(error.description, u"MUC modified nickname without sending status 210."_s);
-    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
+    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_jid));
 }
 
 static Muc::Room joinedRoom(TestClient &test, MucManager *muc,
-                            const QString &roomJid = u"coven@chat.shakespeare.lit"_s,
+                            const Jid &roomJid = u"coven@chat.shakespeare.lit"_jid,
                             const QString &nick = u"thirdwitch"_s,
                             const QStringList &features = {})
 {
@@ -1750,11 +1755,11 @@ static Muc::Room joinedRoom(TestClient &test, MucManager *muc,
 // Completes muc->createRoom() up to the Creating state with config form fetched.
 // Returns the room handle in Creating state.
 static Muc::Room createdRoom(TestClient &test, MucManager *muc,
-                             const QString &roomJid = u"newroom@chat.shakespeare.lit"_s,
+                             const Jid &roomJid = u"newroom@chat.shakespeare.lit"_jid,
                              const QString &nick = u"thirdwitch"_s,
                              const QString &configForm = roomConfigResultXml())
 {
-    auto createTask = muc->createRoom(jidDomain(roomJid), nick, jidLocalpart(roomJid));
+    auto createTask = muc->createRoom(roomJid.domainJid(), nick, roomJid.localpart().toString());
     test.ignore();  // presence
     QXmppPresence selfPresence;
     parsePacket(selfPresence,
@@ -1797,7 +1802,7 @@ void tst_QXmppMuc::receiveMessage()
 
     // subject changes and status notifications of the room are handled by the manager
     test.injectMessage(u"<message from='coven@chat.shakespeare.lit/firstwitch' type='groupchat'><subject>Fire</subject></message>"_s);
-    QCOMPARE(muc->room(u"coven@chat.shakespeare.lit"_s)->subject().value().text, u"Fire"_s);
+    QCOMPARE(muc->room(u"coven@chat.shakespeare.lit"_jid).subject().value().text, u"Fire"_s);
     test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'>"
                        "<x xmlns='http://jabber.org/protocol/muc#user'><status code='170'/></x>"
                        "</message>"_s);
@@ -1865,7 +1870,7 @@ void tst_QXmppMuc::resolveSenderOccupantId()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
-    joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"urn:xmpp:occupant-id:0"_s });
+    joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { u"urn:xmpp:occupant-id:0"_s });
 
     // the nickname has been changed since the messages below were sent
     QXmppPresence participant;
@@ -1936,7 +1941,7 @@ void tst_QXmppMuc::resolveSenderArchive()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
     auto *mam = test.addNewExtension<QXmppMamManager>();
-    joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s,
+    joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s,
                nonAnonymous ? QStringList { u"muc_nonanonymous"_s } : QStringList());
 
     // the occupant has left the room
@@ -1965,7 +1970,7 @@ void tst_QXmppMuc::resolveSenderForeignArchive()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
     auto *mam = test.addNewExtension<QXmppMamManager>();
-    joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s,
+    joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s,
                { u"muc_nonanonymous"_s, u"urn:xmpp:occupant-id:0"_s });
     QXmppPresence presence;
     parsePacket(presence,
@@ -2151,7 +2156,7 @@ void tst_QXmppMuc::sendMessageEncrypted()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
     auto *e2ee = test.addNewExtension<MucTestE2eeManager>();
-    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"muc_nonanonymous"_s });
+    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { u"muc_nonanonymous"_s });
 
     for (const auto &[nick, jid] : { std::pair { u"firstwitch"_s, u"crone1@shakespeare.lit/desktop"_s }, std::pair { u"secondwitch"_s, u"crone2@shakespeare.lit/laptop"_s } }) {
         QXmppPresence presence;
@@ -2207,7 +2212,7 @@ void tst_QXmppMuc::sendMessageEncryptedMembersOnly()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
     auto *e2ee = test.addNewExtension<MucTestE2eeManager>();
-    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"muc_nonanonymous"_s, u"muc_membersonly"_s });
+    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { u"muc_nonanonymous"_s, u"muc_membersonly"_s });
     injectOccupant(test, u"firstwitch"_s, u"crone1@shakespeare.lit/desktop"_s);
 
     QObject owner;
@@ -2252,7 +2257,7 @@ void tst_QXmppMuc::sendMessageEncryptedMembersError()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
     auto *e2ee = test.addNewExtension<MucTestE2eeManager>();
-    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"muc_nonanonymous"_s, u"muc_membersonly"_s });
+    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { u"muc_nonanonymous"_s, u"muc_membersonly"_s });
 
     QObject owner;
     test.hooks(&owner).add<QXmpp::Messages::SelectEncryption>([](QXmpp::Messages::EncryptionSelection &selection) {
@@ -2284,7 +2289,7 @@ void tst_QXmppMuc::sendMessageEncryptedOpenRoomError()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
     auto *e2ee = test.addNewExtension<MucTestE2eeManager>();
-    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"muc_nonanonymous"_s });
+    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { u"muc_nonanonymous"_s });
     injectOccupant(test, u"firstwitch"_s, u"crone1@shakespeare.lit/desktop"_s);
 
     QObject owner;
@@ -2317,7 +2322,7 @@ void tst_QXmppMuc::joinRoomNicknameNormalization()
     auto *muc = test.addNewExtension<MucManager>();
 
     // decomposed
-    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"Zoe\u0308"_s);
+    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"Zoe\u0308"_s);
     QCOMPARE(room.nickname().value(), u"Zo\u00eb"_s);
 
     auto emptyTask = room.setNickname({});
@@ -2334,7 +2339,7 @@ void tst_QXmppMuc::members()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
-    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"muc_nonanonymous"_s, u"muc_membersonly"_s });
+    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { u"muc_nonanonymous"_s, u"muc_membersonly"_s });
 
     // not retrieved without need
     test.expectNoPacket();
@@ -2380,7 +2385,7 @@ void tst_QXmppMuc::membersRejoin()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
     const QStringList features { u"muc_nonanonymous"_s, u"muc_membersonly"_s };
-    const auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    const auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     connectWithoutServices(test);
 
@@ -2410,7 +2415,7 @@ void tst_QXmppMuc::membersRejoin()
                               "<item affiliation='admin' role='moderator'/><status code='110'/></x></presence>");
         test.injectPresence(presence);
         test.injectMessage(u"<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>"_s);
-        QVERIFY(muc->room(roomJid)->joined().value());
+        QVERIFY(muc->room(roomJid).joined().value());
     };
 
     auto room = joinedRoom(test, muc, roomJid, u"thirdwitch"_s, features);
@@ -2447,7 +2452,7 @@ void tst_QXmppMuc::membersUnavailable()
     QCOMPARE(openWatch.members().value().size(), 1);
 
     // members-only room
-    auto closedRoom = joinedRoom(test, muc, u"closed@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"muc_membersonly"_s });
+    auto closedRoom = joinedRoom(test, muc, u"closed@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { u"muc_membersonly"_s });
     auto closedWatch = closedRoom.watchMembers();
     answerAffiliationLists(test, {}, u"admin"_s, u"forbidden"_s, closedRoom.jid());
     QCOMPARE(closedWatch.state().value(), State::Error);
@@ -2509,7 +2514,7 @@ void tst_QXmppMuc::joinRoomRequirements()
     auto *muc = test.addNewExtension<MucManager>();
     muc->d->roomInfoRetryInterval = std::chrono::milliseconds(10);
 
-    const auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    const auto roomJid = u"coven@chat.shakespeare.lit"_jid;
     const auto occupantIds = u"urn:xmpp:occupant-id:0"_s;
     const auto semiAnonymous = u"muc_semianonymous"_s;
     const QStringList features { semiAnonymous, occupantIds };
@@ -2548,7 +2553,7 @@ void tst_QXmppMuc::joinRoomRequirements()
     // left while waiting
     task = startJoin(muc, roomJid, u"thirdwitch"_s, options);
     infoId = takeInfoRequest();
-    auto leaveTask = muc->room(roomJid)->leave();
+    auto leaveTask = muc->room(roomJid).leave();
     expectFutureVariant<Success>(leaveTask);
     expectFutureVariant<QXmppError>(task);
     test.inject(roomInfoResult(infoId, features));
@@ -2581,7 +2586,7 @@ void tst_QXmppMuc::rejoinRequirementsError()
     auto *muc = test.addNewExtension<MucManager>();
     muc->d->roomInfoRetryInterval = std::chrono::milliseconds(10);
     connectWithoutServices(test);
-    const auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    const auto roomJid = u"coven@chat.shakespeare.lit"_jid;
     const QStringList features { u"muc_semianonymous"_s };
 
     auto enter = [&]() {
@@ -2639,7 +2644,7 @@ void tst_QXmppMuc::sendMessageEncryptedAnonymous()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
     test.addNewExtension<MucTestE2eeManager>();
-    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"muc_semianonymous"_s, u"muc_membersonly"_s });
+    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { u"muc_semianonymous"_s, u"muc_membersonly"_s });
 
     QObject owner;
     test.hooks(&owner).add<QXmpp::Messages::SelectEncryption>([](QXmpp::Messages::EncryptionSelection &selection) {
@@ -2743,8 +2748,8 @@ void tst_QXmppMuc::moderationSpoofedInArchive()
     auto *mam = test.addNewExtension<QXmppMamManager>();
     joinedRoom(test, muc);
 
-    const auto roomJid = u"coven@chat.shakespeare.lit"_s;
-    auto task = mam->retrieve({ .to = QXmpp::Jid::fromString(roomJid).value() });
+    const auto roomJid = u"coven@chat.shakespeare.lit"_jid;
+    auto task = mam->retrieve({ .to = roomJid });
     const auto request = test.takePacket();
     const auto id = xmlToDom(request).attribute(u"id"_s);
     const auto queryId = xmlToDom(request).firstChildElement().attribute(u"queryid"_s);
@@ -2777,7 +2782,7 @@ void tst_QXmppMuc::canModerateMessages()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     test.ignore();  // presence
 
@@ -2794,7 +2799,7 @@ void tst_QXmppMuc::canModerateMessages()
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
     tst_QXmppMuc::handleMessage(muc, subjectMsg);
-    auto room = *muc->room(u"coven@chat.shakespeare.lit"_s);
+    auto room = muc->room(u"coven@chat.shakespeare.lit"_jid);
 
     // Before disco#info advertises moderation support: false even though we are a moderator
     QVERIFY(!room.canModerateMessages().value());
@@ -3142,7 +3147,7 @@ void tst_QXmppMuc::subjectAuthor()
     auto *muc = test.addNewExtension<MucManager>();
 
     // the subject announced while joining, with the time it was set
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
     injectRoomInfo(test, u"coven@chat.shakespeare.lit"_s, u"<feature var='muc_nonanonymous'/><feature var='urn:xmpp:occupant-id:0'/>"_s);
@@ -3244,7 +3249,7 @@ void tst_QXmppMuc::changeNicknamePresenceError()
     auto *muc = test.addNewExtension<MucManager>();
 
     auto room = joinedRoom(test, muc);
-    auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     auto nickTask = room.setNickname(u"oldhag"_s);
     auto presenceId = expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/oldhag'/>"_s);
@@ -3287,7 +3292,7 @@ void tst_QXmppMuc::participantNicknameChange()
     auto *muc = test.addNewExtension<MucManager>();
 
     // Join room with firstwitch already present
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
@@ -3411,7 +3416,7 @@ void tst_QXmppMuc::participantJoinLeave()
     std::optional<Muc::Occupant> joinedParticipant;
     bool joinSignalReceived = false;
     QObject::connect(muc, &MucManager::occupantJoined, muc,
-                     [&](const QString &roomJid, const Muc::Occupant &p) {
+                     [&](const Jid &roomJid, const Muc::Occupant &p) {
                          joinSignalReceived = true;
                          joinedParticipant = p;
                      });
@@ -3435,7 +3440,7 @@ void tst_QXmppMuc::participantJoinLeave()
     bool leftSignalReceived = false;
     Muc::LeaveReason leftReason = Muc::LeaveReason::Left;
     QObject::connect(muc, &MucManager::occupantLeft, muc,
-                     [&](const QString &roomJid, const Muc::Occupant &p, const Muc::Removal &removal) {
+                     [&](const Jid &roomJid, const Muc::Occupant &p, const Muc::Removal &removal) {
                          leftSignalReceived = true;
                          leftParticipant = p;
                          leftReason = removal.reason;
@@ -3515,7 +3520,7 @@ void tst_QXmppMuc::roomPresenceIgnored()
                 "<c xmlns='http://jabber.org/protocol/caps' hash='sha-1' node='https://www.process-one.net/ejabberd/' ver='p9eVARsd5yD6Oc1R9XBG3qJ1VvY='/>"
                 "</presence>");
 
-    auto createTask = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s, u"newroom"_s);
+    auto createTask = muc->createRoom(u"chat.shakespeare.lit"_jid, u"thirdwitch"_s, u"newroom"_s);
     test.ignore();  // presence
     test.injectPresence(roomPresence);
     QVERIFY(!createTask.isFinished());
@@ -3547,7 +3552,7 @@ void tst_QXmppMuc::joinRoomSelfKicked()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info request
     test.ignore();  // presence
 
@@ -3583,14 +3588,13 @@ void tst_QXmppMuc::leaveRoomWhileJoining()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info request
     test.ignore();  // presence
 
     // leave before the own presence has been received
-    auto room = muc->room(u"coven@chat.shakespeare.lit"_s);
-    QVERIFY(room);
-    auto leaveTask = room->leave();
+    auto room = muc->room(u"coven@chat.shakespeare.lit"_jid);
+    auto leaveTask = room.leave();
     test.ignore();  // unavailable presence
 
     QXmppPresence leavePresence;
@@ -3614,7 +3618,7 @@ void tst_QXmppMuc::removeExtensionWhileJoining()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info request
     test.ignore();  // presence
 
@@ -3734,7 +3738,7 @@ void tst_QXmppMuc::selfBannedWithoutHandle()
     test.injectPresence(banPresence);
 
     QCOMPARE(removedReason, Muc::LeaveReason::Banned);
-    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
+    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_jid));
 }
 
 void tst_QXmppMuc::selfKickedWithoutStatus110()
@@ -3810,7 +3814,7 @@ void tst_QXmppMuc::leaveWithTemporaryHandle()
 
     joinedRoom(test, muc);
 
-    auto task = muc->room(u"coven@chat.shakespeare.lit"_s)->leave();
+    auto task = muc->room(u"coven@chat.shakespeare.lit"_jid).leave();
     test.ignore();
 
     QXmppPresence leavePresence;
@@ -3824,7 +3828,7 @@ void tst_QXmppMuc::leaveWithTemporaryHandle()
     test.injectPresence(leavePresence);
 
     expectFutureVariant<Success>(task);
-    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
+    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_jid));
 }
 
 void tst_QXmppMuc::roomDestroyed()
@@ -3864,7 +3868,7 @@ void tst_QXmppMuc::roomDestroyed()
     QVERIFY(removedSignalReceived);
     QCOMPARE(removedReason, Muc::LeaveReason::RoomDestroyed);
     QVERIFY(destroyInfo.has_value());
-    QCOMPARE(destroyInfo->alternateRoom(), u"darkcave@chat.shakespeare.lit"_s);
+    QCOMPARE(destroyInfo->alternateRoom(), u"darkcave@chat.shakespeare.lit"_jid);
     QCOMPARE(destroyInfo->reason(), u"Moved to a new room"_s);
 }
 
@@ -4171,7 +4175,7 @@ void tst_QXmppMuc::leaveRoomPresenceError()
     auto *muc = test.addNewExtension<MucManager>();
 
     auto room = joinedRoom(test, muc);
-    auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     auto leaveTask = room.leave();
     auto presenceId = expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
@@ -4227,7 +4231,7 @@ void tst_QXmppMuc::roomInfoForm()
 
     auto roomInfo = Muc::RoomInfo::fromDataForm(form);
     QCOMPARE(roomInfo->description(), u"The place for all good witches!");
-    QCOMPARE(roomInfo->contactJids(), QStringList { u"crone1@shakespeare.lit"_s });
+    QCOMPARE(roomInfo->contactJids(), QList { u"crone1@shakespeare.lit"_jid });
     QCOMPARE(roomInfo->subject(), u"Spells");
     QVERIFY(roomInfo->subjectChangeable().has_value());
     QCOMPARE(roomInfo->subjectChangeable(), std::optional { true });
@@ -4262,9 +4266,9 @@ void tst_QXmppMuc::roomInfoForm()
 static auto watchRemovedFromRoom(MucManager *muc, QList<std::pair<QString, bool>> &removed)
 {
     return QObject::connect(muc, &MucManager::removedFromRoom, muc,
-                            [muc, &removed](const QString &roomJid, const Muc::Removal &removal) {
+                            [muc, &removed](const Jid &roomJid, const Muc::Removal &removal) {
                                 QCOMPARE(removal.reason, Muc::LeaveReason::ConnectionLost);
-                                removed.append({ roomJid, muc->room(roomJid)->joined().value() });
+                                removed.append({ roomJid, muc->room(roomJid).joined().value() });
                             });
 }
 
@@ -4280,7 +4284,7 @@ void tst_QXmppMuc::disconnectNoStreamManagement()
     QVERIFY(room.joined().value());
 
     // a room still being joined is not reported, its task fails
-    auto joinTask = startJoin(muc, u"other@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"other@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info request
     test.ignore();  // presence
 
@@ -4294,9 +4298,9 @@ void tst_QXmppMuc::disconnectNoStreamManagement()
     // the joined room waits for the connection to be rejoined
     QVERIFY(!room.joined().value());
     QVERIFY(removed.isEmpty());
-    QVERIFY(muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
+    QVERIFY(muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_jid));
     expectFutureVariant<QXmppError>(joinTask);
-    QVERIFY(!muc->d->testHasRoom(u"other@chat.shakespeare.lit"_s));
+    QVERIFY(!muc->d->testHasRoom(u"other@chat.shakespeare.lit"_jid));
 
     // rejoined on the next connect
     test.simulateConnected();
@@ -4322,7 +4326,7 @@ void tst_QXmppMuc::disconnectFromServer()
     test.simulateDisconnected();
     QVERIFY(!room.joined().value());
     QCOMPARE(removed, (QList<std::pair<QString, bool>> { { u"coven@chat.shakespeare.lit"_s, true } }));
-    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
+    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_jid));
 }
 
 void tst_QXmppMuc::disconnectResumedStream()
@@ -4392,7 +4396,7 @@ void tst_QXmppMuc::rejoinAfterConnectionLoss()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
-    const auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    const auto roomJid = u"coven@chat.shakespeare.lit"_jid;
     connectWithoutServices(test);
 
     auto room = joinedRoom(test, muc);
@@ -4494,20 +4498,20 @@ void tst_QXmppMuc::rejoinFails()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
-    const auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    const auto roomJid = u"coven@chat.shakespeare.lit"_jid;
     connectWithoutServices(test);
 
     auto room = joinedRoom(test, muc);
 
     std::optional<Muc::LeaveReason> reason;
-    QObject::connect(muc, &MucManager::removedFromRoom, muc, [&](const QString &jid, const Muc::Removal &removal) {
+    QObject::connect(muc, &MucManager::removedFromRoom, muc, [&](const Jid &jid, const Muc::Removal &removal) {
         QCOMPARE(jid, roomJid);
         reason = removal.reason;
     });
 
     test.setStreamManagementState(QXmppClient::NoStreamManagement);
     test.simulateDisconnected();
-    auto joinTask = muc->room(roomJid)->waitForJoined();
+    auto joinTask = muc->room(roomJid).waitForJoined();
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
@@ -4614,7 +4618,7 @@ void tst_QXmppMuc::sendMessageEncryptedWhileRejoining()
     auto *muc = test.addNewExtension<MucManager>();
     auto *e2ee = test.addNewExtension<MucTestE2eeManager>();
     connectWithoutServices(test);
-    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { u"muc_nonanonymous"_s });
+    auto room = joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { u"muc_nonanonymous"_s });
 
     QObject owner;
     test.hooks(&owner).add<QXmpp::Messages::SelectEncryption>([](QXmpp::Messages::EncryptionSelection &selection) {
@@ -4659,13 +4663,13 @@ void tst_QXmppMuc::rejoinLeaveWhileDisconnected()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
-    const auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    const auto roomJid = u"coven@chat.shakespeare.lit"_jid;
     connectWithoutServices(test);
 
     auto room = joinedRoom(test, muc);
     test.setStreamManagementState(QXmppClient::NoStreamManagement);
     test.simulateDisconnected();
-    auto joinTask = muc->room(roomJid)->waitForJoined();
+    auto joinTask = muc->room(roomJid).waitForJoined();
 
     // not in the room: left immediately, without a rejoin
     auto leaveTask = room.leave();
@@ -4799,7 +4803,7 @@ void tst_QXmppMuc::setAffiliation()
     auto *muc = test.addNewExtension<MucManager>();
     auto room = joinedRoom(test, muc);
 
-    auto task = room.setAffiliation(u"macbeth@shakespeare.lit"_s, QXmpp::Muc::Affiliation::Outcast, u"Treason"_s);
+    auto task = room.setAffiliation(u"macbeth@shakespeare.lit"_jid, QXmpp::Muc::Affiliation::Outcast, u"Treason"_s);
     QVERIFY(!task.isFinished());
     test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='set'>"
                 "<query xmlns='http://jabber.org/protocol/muc#admin'>"
@@ -4822,14 +4826,14 @@ void tst_QXmppMuc::setAffiliations()
     auto room = joinedRoom(test, muc);
 
     Muc::Item item1;
-    item1.setJid(u"macbeth@shakespeare.lit"_s);
+    item1.setJid(u"macbeth@shakespeare.lit"_jid);
     item1.setAffiliation(Muc::Affiliation::Outcast);
     Muc::Item item2;
-    item2.setJid(u"lady_macbeth@shakespeare.lit"_s);
+    item2.setJid(u"lady_macbeth@shakespeare.lit"_jid);
     item2.setAffiliation(Muc::Affiliation::Member);
     // an empty nickname unsets the reserved nickname
     Muc::Item item3;
-    item3.setJid(u"hecate@shakespeare.lit"_s);
+    item3.setJid(u"hecate@shakespeare.lit"_jid);
     item3.setAffiliation(Muc::Affiliation::Member);
     item3.setNick(QString());
 
@@ -4871,11 +4875,11 @@ void tst_QXmppMuc::requestAffiliationList()
     QVERIFY(task.isFinished());
     auto items = expectVariant<QList<QXmpp::Muc::Item>>(task.result());
     QCOMPARE(items.size(), 2);
-    QCOMPARE(items[0].jid(), u"macbeth@shakespeare.lit"_s);
+    QCOMPARE(items[0].jid(), u"macbeth@shakespeare.lit"_jid);
     QCOMPARE(items[0].affiliation(), QXmpp::Muc::Affiliation::Outcast);
     QCOMPARE(items[0].reason(), u"Treason"_s);
     QCOMPARE(items[0].nick(), std::nullopt);
-    QCOMPARE(items[1].jid(), u"iago@shakespeare.lit"_s);
+    QCOMPARE(items[1].jid(), u"iago@shakespeare.lit"_jid);
     QCOMPARE(items[1].nick(), u"Iago"_s);
 }
 
@@ -4909,7 +4913,7 @@ void tst_QXmppMuc::setItemsNormalized()
 
     // affiliations only with bare JIDs, no item with both attributes (XEP-0045 §17.4)
     Muc::Item item;
-    item.setJid(u"hecate@shakespeare.lit/broom"_s);
+    item.setJid(u"hecate@shakespeare.lit/broom"_jid);
     item.setNick(u"Hecate"_s);
     item.setRole(Muc::Role::Participant);
     item.setAffiliation(Muc::Affiliation::Member);
@@ -4921,15 +4925,13 @@ void tst_QXmppMuc::setItemsNormalized()
     test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='set'><query xmlns='http://jabber.org/protocol/muc#admin'>"
                 "<item nick='Hecate' role='participant'/></query></iq>"_s);
     test.inject(u"<iq id='qx1' type='result'/>"_s);
-    room.setAffiliation(u"hecate@shakespeare.lit/broom"_s, Muc::Affiliation::None);
+    room.setAffiliation(u"hecate@shakespeare.lit/broom"_jid, Muc::Affiliation::None);
     test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='set'><query xmlns='http://jabber.org/protocol/muc#admin'>"
                 "<item affiliation='none' jid='hecate@shakespeare.lit'/></query></iq>"_s);
 
     auto task = room.setAffiliations({ Muc::Item() });
     expectFutureVariant<QXmppError>(task);
     task = room.setRoles({ Muc::Item() });
-    expectFutureVariant<QXmppError>(task);
-    task = room.setAffiliation({}, Muc::Affiliation::None);
     expectFutureVariant<QXmppError>(task);
     test.expectNoPacket();
 }
@@ -4941,7 +4943,7 @@ void tst_QXmppMuc::statusCodesWhenEntering()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();
     test.ignore();
     QXmppPresence presence;
@@ -4987,7 +4989,7 @@ void tst_QXmppMuc::permissions()
     auto *muc = test.addNewExtension<MucManager>();
 
     // not joined
-    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
+    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_jid));
 
     // Joined as moderator + admin (from joinedRoom() fixture)
     auto room2 = joinedRoom(test, muc);
@@ -5022,7 +5024,7 @@ void tst_QXmppMuc::permissionsSubjectChangeable()
     auto *muc = test.addNewExtension<MucManager>();
 
     // Join as participant (not moderator)
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     // First: presence sent; second: disco#info request fired by joinRoom
     test.ignore();  // presence
     test.ignore();  // disco#info
@@ -5039,7 +5041,7 @@ void tst_QXmppMuc::permissionsSubjectChangeable()
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
     tst_QXmppMuc::handleMessage(muc, subjectMsg);
-    auto room = *muc->room(u"coven@chat.shakespeare.lit"_s);
+    auto room = muc->room(u"coven@chat.shakespeare.lit"_jid);
 
     // participant: canChangeSubject is false until disco#info arrives
     QVERIFY(room.canSendMessages().value());
@@ -5083,7 +5085,7 @@ void tst_QXmppMuc::roomInfoProperties()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     test.ignore();  // presence
 
@@ -5099,7 +5101,7 @@ void tst_QXmppMuc::roomInfoProperties()
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
     tst_QXmppMuc::handleMessage(muc, subjectMsg);
-    auto room = *muc->room(u"coven@chat.shakespeare.lit"_s);
+    auto room = muc->room(u"coven@chat.shakespeare.lit"_jid);
 
     // Before disco#info arrives: empty
     QVERIFY(room.description().value().isEmpty());
@@ -5111,7 +5113,7 @@ void tst_QXmppMuc::roomInfoProperties()
 
     QCOMPARE(room.description().value(), u"A Witch Coven"_s);
     QCOMPARE(room.language().value(), u"en"_s);
-    QCOMPARE(room.contactJids().value(), (QStringList { u"hag66@shakespeare.lit"_s, u"wiccarocks@shakespeare.lit"_s }));
+    QCOMPARE(room.contactJids().value(), (QList<Jid> { u"hag66@shakespeare.lit"_jid, u"wiccarocks@shakespeare.lit"_jid }));
 }
 
 void tst_QXmppMuc::roomInfoStatus104()
@@ -5121,7 +5123,7 @@ void tst_QXmppMuc::roomInfoStatus104()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     test.ignore();  // presence
 
@@ -5137,7 +5139,7 @@ void tst_QXmppMuc::roomInfoStatus104()
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
     tst_QXmppMuc::handleMessage(muc, subjectMsg);
-    auto room = *muc->room(u"coven@chat.shakespeare.lit"_s);
+    auto room = muc->room(u"coven@chat.shakespeare.lit"_jid);
 
     // Answer the initial disco#info with an empty result
     test.inject(u"<iq id='qx1' type='result' from='coven@chat.shakespeare.lit'>"
@@ -5455,7 +5457,7 @@ void tst_QXmppMuc::roomInfoBindable()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     test.ignore();  // presence
 
@@ -5471,7 +5473,7 @@ void tst_QXmppMuc::roomInfoBindable()
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
     tst_QXmppMuc::handleMessage(muc, subjectMsg);
-    auto room = *muc->room(u"coven@chat.shakespeare.lit"_s);
+    auto room = muc->room(u"coven@chat.shakespeare.lit"_jid);
 
     // Before disco#info: roomInfo is nullopt
     QVERIFY(!room.roomInfo().value().has_value());
@@ -5485,7 +5487,7 @@ void tst_QXmppMuc::roomInfoBindable()
     QVERIFY(info.has_value());
     QCOMPARE(info->description(), u"A Witch Coven"_s);
     QCOMPARE(info->language(), u"en"_s);
-    QCOMPARE(info->contactJids(), (QStringList { u"hag66@shakespeare.lit"_s, u"wiccarocks@shakespeare.lit"_s }));
+    QCOMPARE(info->contactJids(), (QList { u"hag66@shakespeare.lit"_jid, u"wiccarocks@shakespeare.lit"_jid }));
 
     // Convenience bindings are also populated from the same source
     QCOMPARE(room.description().value(), u"A Witch Coven"_s);
@@ -5493,7 +5495,7 @@ void tst_QXmppMuc::roomInfoBindable()
 }
 
 // Helper: join a room and return the Muc::Room
-static Muc::Room joinTestRoom(TestClient &test, MucManager *muc, const QString &roomJid, const QString &nick)
+static Muc::Room joinTestRoom(TestClient &test, MucManager *muc, const Jid &roomJid, const QString &nick)
 {
     auto joinTask = startJoin(muc, roomJid, nick);
     test.ignore();  // disco#info IQ
@@ -5524,7 +5526,7 @@ void tst_QXmppMuc::requestVoice()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto room = joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto room = joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
 
     auto task = room.requestVoice();
     test.expect(u"<message to='coven@chat.shakespeare.lit' type='normal'>"
@@ -5547,7 +5549,7 @@ void tst_QXmppMuc::voiceRequestReceived()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"firstwitch"_s);
+    joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"firstwitch"_s);
 
     QSignalSpy spy(muc, &MucManager::voiceRequestReceived);
 
@@ -5576,9 +5578,9 @@ void tst_QXmppMuc::voiceRequestReceived()
     tst_QXmppMuc::handleMessage(muc, voiceReqMsg);
 
     QCOMPARE(spy.count(), 1);
-    QCOMPARE(spy.at(0).at(0).toString(), u"coven@chat.shakespeare.lit");
+    QCOMPARE(firstArgument<Jid>(spy), u"coven@chat.shakespeare.lit"_jid);
     auto req = spy.at(0).at(1).value<Muc::VoiceRequest>();
-    QCOMPARE(req.jid(), u"hag66@shakespeare.lit/pda");
+    QCOMPARE(req.jid(), u"hag66@shakespeare.lit/pda"_jid);
     QCOMPARE(req.nick(), u"thirdwitch");
     QVERIFY(req.requestAllow().has_value());
     QCOMPARE(*req.requestAllow(), false);
@@ -5596,11 +5598,11 @@ void tst_QXmppMuc::answerVoiceRequest()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto room = joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"firstwitch"_s);
+    auto room = joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"firstwitch"_s);
 
     // Construct an incoming voice request
     Muc::VoiceRequest req;
-    req.setJid(u"hag66@shakespeare.lit/pda"_s);
+    req.setJid(u"hag66@shakespeare.lit/pda"_jid);
     req.setNick(u"thirdwitch"_s);
     req.setRequestAllow(false);
 
@@ -5640,7 +5642,7 @@ void tst_QXmppMuc::roomFeatureProperties()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     test.ignore();  // presence
 
@@ -5656,7 +5658,7 @@ void tst_QXmppMuc::roomFeatureProperties()
     QXmppMessage subjectMsg;
     parsePacket(subjectMsg, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
     tst_QXmppMuc::handleMessage(muc, subjectMsg);
-    auto room = *muc->room(u"coven@chat.shakespeare.lit"_s);
+    auto room = muc->room(u"coven@chat.shakespeare.lit"_jid);
 
     // Before disco#info: defaults
     QVERIFY(!room.isNonAnonymous().value());
@@ -5698,7 +5700,7 @@ void tst_QXmppMuc::roomFeatureStatus172_173()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ
     test.ignore();  // presence
 
@@ -5779,10 +5781,10 @@ void tst_QXmppMuc::joinRoomNotFound()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = startJoin(muc, u"newroom@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = startJoin(muc, u"newroom@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info IQ (id: qx1)
     test.ignore();  // presence sent
-    auto attachedTask = muc->room(u"newroom@chat.shakespeare.lit"_s)->waitForJoined();
+    auto attachedTask = muc->room(u"newroom@chat.shakespeare.lit"_jid).waitForJoined();
     // Inject disco#info error response to clear in-flight IQ
     test.inject(u"<iq id='qx1' from='newroom@chat.shakespeare.lit' type='error'><error type='cancel'><item-not-found xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
 
@@ -5817,11 +5819,11 @@ void tst_QXmppMuc::createRoom()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s, u"newroom"_s);
+    auto task = muc->createRoom(u"chat.shakespeare.lit"_jid, u"thirdwitch"_s, u"newroom"_s);
     expectPresence(test, u"<presence to='newroom@chat.shakespeare.lit/thirdwitch'>"
                          "<x xmlns='http://jabber.org/protocol/muc'/>"
                          "</presence>"_s);
-    QCOMPARE(muc->room(u"newroom@chat.shakespeare.lit"_s)->state().value(), Muc::RoomState::Joining);
+    QCOMPARE(muc->room(u"newroom@chat.shakespeare.lit"_jid).state().value(), Muc::RoomState::Joining);
 
     // Server creates locked room, sends status 201 + 110
     QXmppPresence selfPresence;
@@ -5869,7 +5871,7 @@ void tst_QXmppMuc::createRoom()
 // Creates a room with a configuration until the form of the service has been received.
 static QXmppTask<Result<Muc::Room>> createConfiguredRoom(TestClient &test, MucManager *muc, const Muc::RoomConfig &config)
 {
-    auto task = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s, u"newroom"_s, config);
+    auto task = muc->createRoom(u"chat.shakespeare.lit"_jid, u"thirdwitch"_s, u"newroom"_s, config);
     test.ignore();  // presence
     QXmppPresence selfPresence;
     parsePacket(selfPresence, "<presence from='newroom@chat.shakespeare.lit/thirdwitch'>"
@@ -5936,7 +5938,7 @@ void tst_QXmppMuc::createRoomConfigFailed()
     auto error = expectFutureVariant<QXmppError>(task);
     QCOMPARE(error.value<Muc::Error>(), Muc::Error::UnsupportedConfig);
     QVERIFY(error.description.contains(u"muc#roomconfig_membersonly"_s));
-    QVERIFY(!muc->d->testHasRoom(u"newroom@chat.shakespeare.lit"_s));
+    QVERIFY(!muc->d->testHasRoom(u"newroom@chat.shakespeare.lit"_jid));
     test.expectNoPacket();
 
     // rejected by the service, which can not cancel either
@@ -5947,7 +5949,7 @@ void tst_QXmppMuc::createRoomConfigFailed()
     test.inject(QString(QString(errorResponse).replace(u"qx1"_s, u"qx2"_s)));
     expectPresence(test, u"<presence to='newroom@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
     QVERIFY(expectFutureVariant<QXmppError>(task).value<QXmppStanza::Error>());
-    QVERIFY(!muc->d->testHasRoom(u"newroom@chat.shakespeare.lit"_s));
+    QVERIFY(!muc->d->testHasRoom(u"newroom@chat.shakespeare.lit"_jid));
     test.expectNoPacket();
 }
 
@@ -5959,7 +5961,7 @@ void tst_QXmppMuc::createRoomAlreadyExists()
     auto *muc = test.addNewExtension<MucManager>();
     connectWithoutServices(test);
 
-    auto task = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s, u"existing"_s);
+    auto task = muc->createRoom(u"chat.shakespeare.lit"_jid, u"thirdwitch"_s, u"existing"_s);
     test.ignore();  // presence
 
     // Server grants entry without status 201: room already existed
@@ -5987,7 +5989,7 @@ void tst_QXmppMuc::createRoomNotAllowed()
     auto *muc = test.addNewExtension<MucManager>();
 
     auto createRoom = [&](const QString &errorText) {
-        auto task = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s, u"coven"_s);
+        auto task = muc->createRoom(u"chat.shakespeare.lit"_jid, u"thirdwitch"_s, u"coven"_s);
         auto presenceId = expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
         QXmppPresence errorPresence;
@@ -6008,7 +6010,7 @@ void tst_QXmppMuc::createRoomNotAllowed()
     auto error = createRoom(u"<text xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'>Room creation is restricted</text>"_s);
     QCOMPARE(error.description, u"Cannot create MUC: Room creation is restricted"_s);
     QCOMPARE(error.value<QXmppStanza::Error>()->condition(), QXmppStanza::Error::NotAllowed);
-    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
+    QVERIFY(!muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_jid));
 
     // without text, the condition is used
     error = createRoom({});
@@ -6022,7 +6024,7 @@ void tst_QXmppMuc::requestUniqueRoomId()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = muc->requestUniqueRoomId(u"chat.shakespeare.lit"_s);
+    auto task = muc->requestUniqueRoomId(u"chat.shakespeare.lit"_jid);
     QVERIFY(!task.isFinished());
     test.expect(u"<iq id='qx1' to='chat.shakespeare.lit' type='get'>"
                 "<unique xmlns='http://jabber.org/protocol/muc#unique'/>"
@@ -6034,8 +6036,8 @@ void tst_QXmppMuc::requestUniqueRoomId()
                 "</unique></iq>"_s);
 
     QVERIFY(task.isFinished());
-    QCOMPARE(expectFutureVariant<QString>(task),
-             u"6d9423a55f4d9db8b0a2bf3acdf6fe47f48a66a4@chat.shakespeare.lit"_s);
+    QCOMPARE(expectFutureVariant<Jid>(task),
+             u"6d9423a55f4d9db8b0a2bf3acdf6fe47f48a66a4@chat.shakespeare.lit"_jid);
 }
 
 void tst_QXmppMuc::requestUniqueRoomIdEmpty()
@@ -6045,7 +6047,7 @@ void tst_QXmppMuc::requestUniqueRoomIdEmpty()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto task = muc->requestUniqueRoomId(u"chat.shakespeare.lit"_s);
+    auto task = muc->requestUniqueRoomId(u"chat.shakespeare.lit"_jid);
     test.expect(u"<iq id='qx1' to='chat.shakespeare.lit' type='get'>"
                 "<unique xmlns='http://jabber.org/protocol/muc#unique'/>"
                 "</iq>"_s);
@@ -6066,7 +6068,7 @@ void tst_QXmppMuc::createRoomUnique()
     auto *muc = test.addNewExtension<MucManager>();
 
     // No roomName provided → muc#unique query first.
-    auto task = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto task = muc->createRoom(u"chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.expect(u"<iq id='qx1' to='chat.shakespeare.lit' type='get'>"
                 "<unique xmlns='http://jabber.org/protocol/muc#unique'/>"
                 "</iq>"_s);
@@ -6114,7 +6116,7 @@ void tst_QXmppMuc::setRoomConfigCreation()
     auto *muc = test.addNewExtension<MucManager>();
 
     // like ejabberd
-    auto room = createdRoom(test, muc, u"newroom@chat.shakespeare.lit"_s, u"thirdwitch"_s,
+    auto room = createdRoom(test, muc, u"newroom@chat.shakespeare.lit"_jid, u"thirdwitch"_s,
                             u"<iq id='qx1' type='result'>"
                             "<query xmlns='http://jabber.org/protocol/muc#owner'>"
                             "<x xmlns='jabber:x:data' type='form'>"
@@ -6257,7 +6259,7 @@ void tst_QXmppMuc::cancelRoomCreationDestroyPresence()
     test.inject(u"<iq id='qx1' type='result'/>"_s);
     expectFutureVariant<QXmpp::Success>(task);
     QCOMPARE(removedSpy.count(), 0);
-    QVERIFY(!muc->d->testHasRoom(u"newroom@chat.shakespeare.lit"_s));
+    QVERIFY(!muc->d->testHasRoom(u"newroom@chat.shakespeare.lit"_jid));
 }
 
 void tst_QXmppMuc::reconfigureRoom()
@@ -6361,7 +6363,7 @@ void tst_QXmppMuc::destroyRoom()
 
     Muc::Destroy destroy;
     destroy.setReason(u"Meeting adjourned"_s);
-    destroy.setAlternateRoom(u"coven2@chat.shakespeare.lit"_s);
+    destroy.setAlternateRoom(u"coven2@chat.shakespeare.lit"_jid);
     destroy.setPassword(u"cauldronburn"_s);
     auto task = room.destroyRoom(destroy);
     test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='set'>"
@@ -6414,7 +6416,7 @@ void tst_QXmppMuc::destroyRoomWithoutReason()
     QVERIFY(!room.joined().value());
 
     // the room can be created again
-    auto createTask = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s, u"coven"_s);
+    auto createTask = muc->createRoom(u"chat.shakespeare.lit"_jid, u"thirdwitch"_s, u"coven"_s);
     QVERIFY(!createTask.isFinished());
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 }
@@ -6427,7 +6429,7 @@ void tst_QXmppMuc::destroyRoomFromTemporaryHandle()
     auto *muc = test.addNewExtension<MucManager>();
     auto room = joinedRoom(test, muc);
 
-    // the handle is gone before the result arrives, like with muc->room(jid)->destroyRoom()
+    // the handle is gone before the result arrives, like with muc->room(jid).destroyRoom()
     auto handle = std::make_unique<Muc::Room>(room);
     auto task = handle->destroyRoom();
     handle.reset();
@@ -6467,7 +6469,7 @@ void tst_QXmppMuc::ownerQueryDestroy()
     query = MucOwnerQuery::fromDom(xmlToDom(emptyXml));
     QVERIFY(query);
     QVERIFY(query->destroy);
-    QVERIFY(query->destroy->alternateJid.isEmpty());
+    QVERIFY(!query->destroy->alternateJid);
     QVERIFY(query->destroy->password.isEmpty());
     QVERIFY(query->destroy->reason.isEmpty());
     serializePacket(*query, emptyXml);
@@ -6485,7 +6487,7 @@ void tst_QXmppMuc::selfPingJoined()
     auto *muc = test.addNewExtension<MucManager>();
 
     auto room = joinedRoom(test, muc);
-    auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     muc->d->testForceDueForSelfPing(roomJid);
     muc->d->onSelfPingTick();
@@ -6509,7 +6511,7 @@ void tst_QXmppMuc::selfPingStillJoinedServiceUnavailable()
     auto *muc = test.addNewExtension<MucManager>();
 
     auto room = joinedRoom(test, muc);
-    auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     muc->d->testForceDueForSelfPing(roomJid);
     muc->d->onSelfPingTick();
@@ -6533,7 +6535,7 @@ void tst_QXmppMuc::selfPingStillJoinedItemNotFound()
     auto *muc = test.addNewExtension<MucManager>();
 
     auto room = joinedRoom(test, muc);
-    auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     muc->d->testForceDueForSelfPing(roomJid);
     muc->d->onSelfPingTick();
@@ -6556,12 +6558,12 @@ void tst_QXmppMuc::selfPingGhosted()
     auto *muc = test.addNewExtension<MucManager>();
 
     auto room = joinedRoom(test, muc);
-    auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     Muc::LeaveReason seenReason = Muc::LeaveReason::Left;
-    QString seenRoomJid;
+    std::optional<Jid> seenRoomJid;
     QObject::connect(muc, &MucManager::removedFromRoom, muc,
-                     [&](const QString &jid, const Muc::Removal &removal) {
+                     [&](const Jid &jid, const Muc::Removal &removal) {
                          seenRoomJid = jid;
                          seenReason = removal.reason;
                      });
@@ -6577,7 +6579,7 @@ void tst_QXmppMuc::selfPingGhosted()
                 "</iq>"_s);
 
     // Ghost detected: the room is rejoined
-    QVERIFY(seenRoomJid.isEmpty());
+    QVERIFY(!seenRoomJid);
     QVERIFY(muc->d->testHasRoom(roomJid));
     QVERIFY(!room.joined().value());
     test.expectPacketRandomOrder(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
@@ -6591,7 +6593,7 @@ void tst_QXmppMuc::selfPingInconclusiveRetry()
     auto *muc = test.addNewExtension<MucManager>();
 
     auto room = joinedRoom(test, muc);
-    auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     muc->d->testForceDueForSelfPing(roomJid);
     muc->d->onSelfPingTick();
@@ -6623,7 +6625,7 @@ void tst_QXmppMuc::selfPingTimeout()
     muc->d->selfPingTimeout = std::chrono::milliseconds(50);
 
     auto room = joinedRoom(test, muc);
-    auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     muc->d->testForceDueForSelfPing(roomJid);
     muc->d->onSelfPingTick();
@@ -6663,7 +6665,7 @@ void tst_QXmppMuc::selfPingInconclusiveRetriesExhausted()
     auto *muc = test.addNewExtension<MucManager>();
 
     auto room = joinedRoom(test, muc);
-    auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     for (int attempt = 1; attempt <= MucSelfPingMaxRetries; ++attempt) {
         muc->d->testForceDueForSelfPing(roomJid);
@@ -6695,12 +6697,12 @@ void tst_QXmppMuc::selfPingUnknownErrorCondition()
     auto *muc = test.addNewExtension<MucManager>();
 
     auto room = joinedRoom(test, muc);
-    auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     Muc::LeaveReason seenReason = Muc::LeaveReason::Left;
-    QString seenRoomJid;
+    std::optional<Jid> seenRoomJid;
     QObject::connect(muc, &MucManager::removedFromRoom, muc,
-                     [&](const QString &jid, const Muc::Removal &removal) {
+                     [&](const Jid &jid, const Muc::Removal &removal) {
                          seenRoomJid = jid;
                          seenReason = removal.reason;
                      });
@@ -6717,7 +6719,7 @@ void tst_QXmppMuc::selfPingUnknownErrorCondition()
                 "<error type='auth'><forbidden xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"
                 "</iq>"_s);
 
-    QVERIFY(seenRoomJid.isEmpty());
+    QVERIFY(!seenRoomJid);
     QVERIFY(muc->d->testHasRoom(roomJid));
     test.expectPacketRandomOrder(u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 }
@@ -6730,7 +6732,7 @@ void tst_QXmppMuc::selfPingSkippedDuringNickChange()
     auto *muc = test.addNewExtension<MucManager>();
 
     auto room = joinedRoom(test, muc);
-    auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     // Begin a nickname change — this sets nickChangePromise on the room.
     auto nickTask = room.setNickname(u"newnick"_s);
@@ -6802,27 +6804,27 @@ void tst_QXmppMuc::selfPingMultipleRoomsSingleTimer()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
-    joinedRoom(test, muc, u"forest@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    joinedRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
+    joinedRoom(test, muc, u"forest@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
 
-    QVERIFY(muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_s));
-    QVERIFY(muc->d->testHasRoom(u"forest@chat.shakespeare.lit"_s));
+    QVERIFY(muc->d->testHasRoom(u"coven@chat.shakespeare.lit"_jid));
+    QVERIFY(muc->d->testHasRoom(u"forest@chat.shakespeare.lit"_jid));
 
     // A single manager-wide timer serves multiple rooms. Trigger ping for each
     // room individually (avoids depending on unordered_map iteration order when
     // matching outgoing stanzas) — what matters is that both can be pinged
     // through the same scheduler.
-    muc->d->testForceDueForSelfPing(u"coven@chat.shakespeare.lit"_s);
+    muc->d->testForceDueForSelfPing(u"coven@chat.shakespeare.lit"_jid);
     muc->d->onSelfPingTick();
-    QVERIFY(muc->d->testSelfPingInFlight(u"coven@chat.shakespeare.lit"_s));
-    QVERIFY(!muc->d->testSelfPingInFlight(u"forest@chat.shakespeare.lit"_s));
+    QVERIFY(muc->d->testSelfPingInFlight(u"coven@chat.shakespeare.lit"_jid));
+    QVERIFY(!muc->d->testSelfPingInFlight(u"forest@chat.shakespeare.lit"_jid));
     test.ignore();  // coven ping IQ
 
-    muc->d->testForceDueForSelfPing(u"forest@chat.shakespeare.lit"_s);
+    muc->d->testForceDueForSelfPing(u"forest@chat.shakespeare.lit"_jid);
     muc->d->onSelfPingTick();
     // coven's ping is still in flight (no response injected yet); forest's is now too.
-    QVERIFY(muc->d->testSelfPingInFlight(u"coven@chat.shakespeare.lit"_s));
-    QVERIFY(muc->d->testSelfPingInFlight(u"forest@chat.shakespeare.lit"_s));
+    QVERIFY(muc->d->testSelfPingInFlight(u"coven@chat.shakespeare.lit"_jid));
+    QVERIFY(muc->d->testSelfPingInFlight(u"forest@chat.shakespeare.lit"_jid));
     test.ignore();  // forest ping IQ
 }
 
@@ -6899,6 +6901,31 @@ void tst_QXmppMuc::roomConfigRequiredFields()
     QCOMPARE(config->toDataForm().constFields(), expected);
 }
 
+void tst_QXmppMuc::roomConfigInvalidJids()
+{
+    QXmppDataForm form;
+    parsePacket(form, R"(
+<x xmlns='jabber:x:data' type='form'>
+<field type='hidden' var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field>
+<field type='jid-multi' var='muc#roomconfig_roomowners'><required/><value>crone1@shakespeare.lit</value><value>@invalid</value></field>
+<field type='jid-multi' var='muc#roomconfig_roomadmins'><value>@invalid</value></field>
+</x>)");
+    auto config = Muc::RoomConfig::fromDataForm(form);
+    QVERIFY(config);
+    QVERIFY(!config->owners());
+    QVERIFY(!config->admins());
+
+    // no owner or admin is removed by submitting the form
+    using Field = QXmppDataForm::Field;
+    const Field formType(Field::HiddenField, u"FORM_TYPE"_s, u"http://jabber.org/protocol/muc#roomconfig"_s);
+    QCOMPARE(config->toDataForm().constFields(),
+             (QList<Field> { formType, Field(Field::JidMultiField, u"muc#roomconfig_roomowners"_s, QStringList { u"crone1@shakespeare.lit"_s, u"@invalid"_s }) }));
+
+    config->setOwners(QList { u"crone2@shakespeare.lit"_jid });
+    QCOMPARE(config->toDataForm().constFields(),
+             (QList<Field> { formType, Field(Field::JidMultiField, u"muc#roomconfig_roomowners"_s, QStringList { u"crone2@shakespeare.lit"_s }) }));
+}
+
 void tst_QXmppMuc::roomInfoSubjectChangeable()
 {
     for (const auto &key : { u"muc#roominfo_subjectmod"_s, u"muc#roominfo_changesubject"_s, u"muc#roomconfig_changesubject"_s }) {
@@ -6970,8 +6997,8 @@ void tst_QXmppMuc::roomConfigForm()
     QCOMPARE(config->enableLogging(), std::optional<bool>(false));
     QCOMPARE(config->enableArchiving(), std::optional<bool>(true));
     QCOMPARE(config->maxUsers(), std::optional<int>(50));
-    QCOMPARE(config->owners(), QStringList { u"crone1@shakespeare.lit"_s });
-    QCOMPARE(config->admins(), QStringList { u"wiccarocks@shakespeare.lit"_s });
+    QCOMPARE(config->owners(), QList { u"crone1@shakespeare.lit"_jid });
+    QCOMPARE(config->admins(), QList { u"wiccarocks@shakespeare.lit"_jid });
 
     // Round-trip: serialize and check
     auto form2 = config->toDataForm();
@@ -7102,7 +7129,7 @@ void tst_QXmppMuc::watchConfigFetch()
     test.expectNoPacket();
 
     // changes while not being in the room are not announced
-    joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.expect(roomConfigRequestXml());
     test.inject(roomConfigResultXml(u"New Name"_s));
     QCOMPARE(copy.config().value()->name(), u"New Name"_s);
@@ -7114,7 +7141,7 @@ void tst_QXmppMuc::createRoomFormerConfig()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
-    const auto roomJid = u"newroom@chat.shakespeare.lit"_s;
+    const auto roomJid = u"newroom@chat.shakespeare.lit"_jid;
 
     auto room = joinedRoom(test, muc, roomJid);
     auto requestTask = room.requestRoomConfig();
@@ -7258,10 +7285,10 @@ void tst_QXmppMuc::sendMediatedInvitation()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto room = joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"firstwitch"_s);
+    auto room = joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"firstwitch"_s);
 
     QXmpp::Muc::Invite invite;
-    invite.setTo(u"hecate@shakespeare.lit"_s);
+    invite.setTo(u"hecate@shakespeare.lit"_jid);
     invite.setReason(u"Hey Hecate!"_s);
 
     auto task = room.sendMediatedInvitation(invite);
@@ -7299,7 +7326,7 @@ void tst_QXmppMuc::invitationReceived()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
 
     QSignalSpy spy(muc, &MucManager::invitationReceived);
 
@@ -7333,14 +7360,14 @@ void tst_QXmppMuc::invitationReceived()
     QCOMPARE(spy.count(), 1);
     const Muc::Invitation expected {
         .kind = Muc::Invitation::Kind::Mediated,
-        .roomJid = u"darkcave@chat.shakespeare.lit"_s,
-        .inviterJid = u"crone1@shakespeare.lit/desktop"_s,
+        .roomJid = u"darkcave@chat.shakespeare.lit"_jid,
+        .inviterJid = u"crone1@shakespeare.lit/desktop"_jid,
         .password = u"cauldronburn"_s,
         .reason = u"Hey Hecate!"_s,
         .isContinuation = true,
         .thread = u"e0ffe42b28561960c6b12b944a092794b9683a38"_s,
     };
-    QCOMPARE(spy.at(0).at(0).value<Muc::Invitation>(), expected);
+    QCOMPARE(firstArgument<Muc::Invitation>(spy), expected);
 
     // occupants can not fake invitations of the room
     msg = {};
@@ -7381,9 +7408,9 @@ void tst_QXmppMuc::invitationReceivedUnknownRoom()
     injectRoomInfo(test, u"coven@chat.shakespeare.lit"_s, u"<feature var='http://jabber.org/protocol/muc'/>"_s);
 
     QCOMPARE(spy.count(), 1);
-    const auto invitation = spy.at(0).at(0).value<Muc::Invitation>();
-    QCOMPARE(invitation.roomJid, u"coven@chat.shakespeare.lit"_s);
-    QCOMPARE(invitation.inviterJid, u"crone1@shakespeare.lit/desktop"_s);
+    const auto invitation = firstArgument<Muc::Invitation>(spy);
+    QCOMPARE(invitation.roomJid, u"coven@chat.shakespeare.lit"_jid);
+    QCOMPARE(invitation.inviterJid, u"crone1@shakespeare.lit/desktop"_jid);
     QCOMPARE(invitation.reason, u"Join us!"_s);
     QVERIFY(invitation.password.isEmpty());
     QCOMPARE(spy.at(0).at(1).value<QXmppMessage>().from(), u"coven@chat.shakespeare.lit");
@@ -7430,8 +7457,8 @@ void tst_QXmppMuc::declineInvitation()
 
     Muc::Invitation invitation {
         .kind = Muc::Invitation::Kind::Mediated,
-        .roomJid = u"coven@chat.shakespeare.lit"_s,
-        .inviterJid = u"crone1@shakespeare.lit/desktop"_s,
+        .roomJid = u"coven@chat.shakespeare.lit"_jid,
+        .inviterJid = u"crone1@shakespeare.lit/desktop"_jid,
     };
     auto task = muc->declineInvitation(invitation, u"Too busy."_s);
     test.expect(u"<message to='coven@chat.shakespeare.lit' type='normal'>"
@@ -7456,7 +7483,7 @@ void tst_QXmppMuc::invitationDeclined()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"firstwitch"_s);
+    joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"firstwitch"_s);
 
     QSignalSpy spy(muc, &MucManager::invitationDeclined);
 
@@ -7472,9 +7499,9 @@ void tst_QXmppMuc::invitationDeclined()
     tst_QXmppMuc::handleMessage(muc, msg);
 
     QCOMPARE(spy.count(), 1);
-    QCOMPARE(spy.at(0).at(0).toString(), u"coven@chat.shakespeare.lit");
+    QCOMPARE(firstArgument<Jid>(spy), u"coven@chat.shakespeare.lit"_jid);
     auto decline = spy.at(0).at(1).value<QXmpp::Muc::Decline>();
-    QCOMPARE(decline.from(), u"hecate@shakespeare.lit");
+    QCOMPARE(decline.from(), u"hecate@shakespeare.lit"_jid);
     QCOMPARE(decline.reason(), u"Too busy.");
     QCOMPARE(spy.at(0).at(2).value<QXmppMessage>().from(), u"coven@chat.shakespeare.lit");
 
@@ -7514,14 +7541,14 @@ void tst_QXmppMuc::directInvitationReceived()
     QCOMPARE(spy.count(), 1);
     const Muc::Invitation expected {
         .kind = Muc::Invitation::Kind::Direct,
-        .roomJid = u"darkcave@macbeth.shakespeare.lit"_s,
-        .inviterJid = u"crone1@shakespeare.lit/desktop"_s,
+        .roomJid = u"darkcave@macbeth.shakespeare.lit"_jid,
+        .inviterJid = u"crone1@shakespeare.lit/desktop"_jid,
         .password = u"cauldronburn"_s,
         .reason = u"Hey Hecate, this is the place for all good witches!"_s,
         .isContinuation = true,
         .thread = u"e0ffe42b28561960c6b12b944a092794b9683a38"_s,
     };
-    QCOMPARE(spy.at(0).at(0).value<Muc::Invitation>(), expected);
+    QCOMPARE(firstArgument<Muc::Invitation>(spy), expected);
 
     // any type except groupchat and error (XEP-0249 does not define one)
     auto direct = [&](const QString &from, const QString &type, const QString &roomJid = u"darkcave@macbeth.shakespeare.lit"_s) {
@@ -7545,7 +7572,7 @@ void tst_QXmppMuc::directInvitationReceived()
     QCOMPARE(spy.count(), 2);
 
     // XEP-0249 §5: invitations to joined rooms are discarded
-    joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     direct(u"crone1@shakespeare.lit/desktop"_s, u"normal"_s, u"coven@chat.shakespeare.lit"_s);
     QCOMPARE(spy.count(), 2);
 }
@@ -7554,7 +7581,7 @@ void tst_QXmppMuc::directInvitationReceived()
 static Muc::Room joinRoomAs(TestClient &test, MucManager *muc, const QString &affiliation,
                             const QString &discoInfo = {}, const QString &password = {})
 {
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { .password = password });
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { .password = password });
     test.ignore();  // presence
     test.ignore();  // disco#info
 
@@ -7624,8 +7651,8 @@ void tst_QXmppMuc::sendDirectInvitation()
     auto room = joinRoomAs(test, muc, u"none"_s, u"<feature var='muc_passwordprotected'/>"_s, u"cauldronburn"_s);
 
     // the room JID and the password used for joining are filled in
-    Muc::DirectInvitation inv(u"darkcave@macbeth.shakespeare.lit"_s, {}, u"Hey Hecate!"_s, true, u"thread123"_s);
-    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s, inv);
+    Muc::DirectInvitation inv(u"darkcave@macbeth.shakespeare.lit"_jid, {}, u"Hey Hecate!"_s, true, u"thread123"_s);
+    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid, inv);
     expectInvitation(test, u"<message to='hecate@shakespeare.lit' type='normal'>"
                            u"<x xmlns='jabber:x:conference'"
                            u" jid='coven@chat.shakespeare.lit'"
@@ -7643,7 +7670,7 @@ void tst_QXmppMuc::sendDirectInvitation()
     // IDs set by the caller are kept
     QXmppMessage message;
     message.setId(u"invitation1"_s);
-    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s, {}, message);
+    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid, {}, message);
     sent = expectInvitation(test, u"<message to='hecate@shakespeare.lit' type='normal'>"
                                   u"<x xmlns='jabber:x:conference' jid='coven@chat.shakespeare.lit' password='cauldronburn'/>"
                                   u"</message>"_s);
@@ -7651,14 +7678,14 @@ void tst_QXmppMuc::sendDirectInvitation()
 
     // a password set in the invitation is kept
     inv.setPassword(u"other"_s);
-    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s, inv);
+    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid, inv);
     QVERIFY(test.takePacket().contains(u"password=\"other\""_s));
 
     // not possible without being in the room
     room.leave();
     test.ignore();
     injectLeavePresence(test);
-    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid);
     expectFutureVariant<QXmppError>(task);
     test.expectNoPacket();
 }
@@ -7672,7 +7699,7 @@ void tst_QXmppMuc::sendDirectInvitationUnprotectedRoom()
     auto room = joinRoomAs(test, muc, u"none"_s, {}, u"cauldronburn"_s);
 
     // the password was not needed and is not disclosed
-    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid);
     expectInvitation(test, u"<message to='hecate@shakespeare.lit' type='normal'>"
                            u"<x xmlns='jabber:x:conference' jid='coven@chat.shakespeare.lit'/>"
                            u"</message>"_s);
@@ -7685,7 +7712,7 @@ void tst_QXmppMuc::sendDirectInvitationFeaturesUnknown()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { .password = u"cauldronburn"_s });
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s, { .password = u"cauldronburn"_s });
     test.ignore();  // presence
     test.ignore();  // disco#info
     QXmppPresence selfPresence;
@@ -7701,7 +7728,7 @@ void tst_QXmppMuc::sendDirectInvitationFeaturesUnknown()
                 "<error type='cancel'><internal-server-error xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
     auto room = expectFutureVariant<Muc::Room>(joinTask);
 
-    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid);
     QVERIFY(test.takePacket().contains(u"password=\"cauldronburn\""_s));
 }
 
@@ -7714,7 +7741,7 @@ void tst_QXmppMuc::sendDirectInvitationMembersOnly()
     auto room = joinRoomAs(test, muc, u"admin"_s, membersOnlyInfo);
 
     // the invitee is granted membership first
-    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit/broom"_s);
+    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit/broom"_jid);
     answerAffiliationLists(test, { { u"member"_s, { u"crone1@shakespeare.lit"_s } }, { u"owner"_s, { u"crone2@shakespeare.lit"_s } } });
     QVERIFY(!task.isFinished());
     answerOutcasts(test, {});
@@ -7724,7 +7751,7 @@ void tst_QXmppMuc::sendDirectInvitationMembersOnly()
                            u"</message>"_s);
 
     // members, also the new one, and owners are invited directly
-    for (const auto &jid : { u"crone1@shakespeare.lit"_s, u"crone2@shakespeare.lit"_s, u"hecate@shakespeare.lit"_s }) {
+    for (const auto &jid : { u"crone1@shakespeare.lit"_jid, u"crone2@shakespeare.lit"_jid, u"hecate@shakespeare.lit"_jid }) {
         task = room.sendDirectInvitation(jid);
         QVERIFY(test.takePacket().contains(u"jabber:x:conference"_s));
     }
@@ -7736,16 +7763,16 @@ void tst_QXmppMuc::sendDirectInvitationMembersOnly()
                 "<x xmlns='http://jabber.org/protocol/muc#user'><item affiliation='outcast' jid='crone1@shakespeare.lit'/></x>"
                 "</message>");
     QVERIFY(handleMessage(muc, banMessage));
-    task = room.sendDirectInvitation(u"crone1@shakespeare.lit"_s);
+    task = room.sendDirectInvitation(u"crone1@shakespeare.lit"_jid);
     answerOutcasts(test, { u"crone1@shakespeare.lit"_s });
     QCOMPARE(expectFutureVariant<QXmppError>(task).value<Muc::Error>(), Muc::Error::InviteeBanned);
     test.expectNoPacket();
-    task = room.invite(u"crone1@shakespeare.lit"_s, { .allowUnban = true });
+    task = room.invite(u"crone1@shakespeare.lit"_jid, { .allowUnban = true });
     answerIq(test, u"<item affiliation=\"member\" jid=\"crone1@shakespeare.lit\"/>"_s);
     QVERIFY(test.takePacket().contains(u"jabber:x:conference"_s));
 
     // the membership could not be granted
-    task = room.sendDirectInvitation(u"crone3@shakespeare.lit"_s);
+    task = room.sendDirectInvitation(u"crone3@shakespeare.lit"_jid);
     answerOutcasts(test, {});
     const auto packet = test.takePacket();
     QVERIFY(packet.contains(u"crone3@shakespeare.lit"_s));
@@ -7765,7 +7792,7 @@ void tst_QXmppMuc::sendDirectInvitationListsForbidden()
     auto room = joinRoomAs(test, muc, u"admin"_s, u"<feature var='muc_semianonymous'/><feature var='muc_membersonly'/>"_s);
 
     // admins may not retrieve the owners, membership is granted anyway
-    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid);
     answerAffiliationLists(test, {}, u"owner"_s);
     answerOutcasts(test, {});
     answerIq(test, grantHecateMembership);
@@ -7782,13 +7809,13 @@ void tst_QXmppMuc::sendDirectInvitationNotAllowed()
     auto room = joinRoomAs(test, muc, u"member"_s, membersOnlyInfo);
 
     // members can not grant membership
-    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid);
     answerAffiliationLists(test, { { u"member"_s, { u"crone1@shakespeare.lit"_s } } });
     expectFutureVariant<QXmppError>(task);
     test.expectNoPacket();
 
     // but invite members
-    task = room.sendDirectInvitation(u"crone1@shakespeare.lit"_s);
+    task = room.sendDirectInvitation(u"crone1@shakespeare.lit"_jid);
     QVERIFY(test.takePacket().contains(u"jabber:x:conference"_s));
     test.expectNoPacket();
 }
@@ -7810,25 +7837,23 @@ void tst_QXmppMuc::invite()
     auto room = joinRoomAs(test, muc, u"none"_s);
 
     // open rooms: direct invitation only
-    auto task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s });
+    auto task = room.invite(u"hecate@shakespeare.lit"_jid, { .reason = u"Hi"_s });
     expectInvitation(test, directInvitation);
     test.expectNoPacket();
 
     // e.g. with an ID for storing the invitation before sending it
     QXmppMessage message;
     message.setId(u"invitation1"_s);
-    task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s }, message);
+    task = room.invite(u"hecate@shakespeare.lit"_jid, { .reason = u"Hi"_s }, message);
     QCOMPARE(expectInvitation(test, directInvitation).id(), u"invitation1"_s);
     acknowledgeSent(test);
     auto sent = expectFutureVariant<QXmppMessage>(task);
     QCOMPARE(sent.id(), u"invitation1"_s);
     QCOMPARE(sent.originId(), u"invitation1"_s);
     QCOMPARE(sent.to(), u"hecate@shakespeare.lit"_s);
-    QCOMPARE(sent.mucDirectInvitation()->jid(), u"coven@chat.shakespeare.lit"_s);
+    QCOMPARE(sent.mucDirectInvitation()->jid(), u"coven@chat.shakespeare.lit"_jid);
     QCOMPARE(sent.mucDirectInvitation()->reason(), u"Hi"_s);
 
-    task = room.invite(u"invalid@"_s);
-    expectFutureVariant<QXmppError>(task);
     test.expectNoPacket();
 }
 
@@ -7841,7 +7866,7 @@ void tst_QXmppMuc::inviteMembersOnly()
     auto room = joinRoomAs(test, muc, u"admin"_s, membersOnlyInfo);
 
     // admins grant membership and send a direct invitation, the arguments are gone meanwhile
-    auto task = room.invite(QString::fromUtf8("hecate@shakespeare.lit"), { .reason = QString::fromUtf8("Hi") });
+    auto task = room.invite(u"hecate@shakespeare.lit"_jid, { .reason = QString::fromUtf8("Hi") });
     answerAffiliationLists(test, {});
     answerOutcasts(test, {});
     answerIq(test, grantHecateMembership);
@@ -7864,7 +7889,7 @@ void tst_QXmppMuc::inviteAsMember()
     // the room grants membership for the mediated invitation, the direct one reaches all clients
     QXmppMessage message;
     message.setId(u"invitation1"_s);
-    auto task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s }, message);
+    auto task = room.invite(u"hecate@shakespeare.lit"_jid, { .reason = u"Hi"_s }, message);
     QVERIFY(expectInvitation(test, mediatedInvitation).id() != u"invitation1"_s);
     QCOMPARE(expectInvitation(test, directInvitation).id(), u"invitation1"_s);
     test.expectNoPacket();
@@ -7877,7 +7902,7 @@ void tst_QXmppMuc::inviteAsMember()
     test2.addNewExtension<QXmppDiscoveryManager>();
     auto *muc2 = test2.addNewExtension<MucManager>();
     auto room2 = joinRoomAs(test2, muc2, u"member"_s, membersOnlyInfo);
-    task = room2.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s });
+    task = room2.invite(u"hecate@shakespeare.lit"_jid, { .reason = u"Hi"_s });
     expectFutureVariant<QXmppError>(task);
     test2.expectNoPacket();
 }
@@ -7894,7 +7919,7 @@ void tst_QXmppMuc::invitePasswordUnknown()
     QXmppMessage message;
     message.setId(u"invitation1"_s);
     message.setBody(u"Join us!"_s);
-    auto task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s }, message);
+    auto task = room.invite(u"hecate@shakespeare.lit"_jid, { .reason = u"Hi"_s }, message);
     answerOutcasts(test);
     QCOMPARE(expectInvitation(test, mediatedInvitation).id(), u"invitation1"_s);
     test.expectNoPacket();
@@ -7934,7 +7959,7 @@ void tst_QXmppMuc::invitePasswordFromRoomConfig()
     answerIq(test, u"muc#roomconfig_roomsecret"_s);
     expectFutureVariant<QXmpp::Success>(configTask);
 
-    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid);
     answerOutcasts(test);
     QVERIFY(test.takePacket().contains(u"password=\"cauldronburn\""_s));
 
@@ -7942,7 +7967,7 @@ void tst_QXmppMuc::invitePasswordFromRoomConfig()
     auto requestTask = room.requestRoomConfig();
     injectForm(u"newsecret"_s);
     expectFutureVariant<Muc::RoomConfig>(requestTask);
-    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid);
     answerOutcasts(test);
     QVERIFY(test.takePacket().contains(u"password=\"newsecret\""_s));
 
@@ -7953,7 +7978,7 @@ void tst_QXmppMuc::invitePasswordFromRoomConfig()
     injectForm(u"newsecret"_s);
     answerIq(test, u"muc#roomconfig_passwordprotectedroom"_s);
     expectFutureVariant<QXmpp::Success>(configTask);
-    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid);
     answerOutcasts(test);
     QVERIFY(!test.takePacket().contains(u"password"_s));
     test.expectNoPacket();
@@ -7968,12 +7993,12 @@ void tst_QXmppMuc::inviteBanned()
     auto room = joinRoomAs(test, muc, u"admin"_s);
 
     // bans are only removed on request
-    auto task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s });
+    auto task = room.invite(u"hecate@shakespeare.lit"_jid, { .reason = u"Hi"_s });
     answerOutcasts(test, { u"crone1@shakespeare.lit"_s, u"hecate@shakespeare.lit"_s });
     QCOMPARE(expectFutureVariant<QXmppError>(task).value<Muc::Error>(), Muc::Error::InviteeBanned);
     test.expectNoPacket();
 
-    task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s, .allowUnban = true });
+    task = room.invite(u"hecate@shakespeare.lit"_jid, { .reason = u"Hi"_s, .allowUnban = true });
     answerOutcasts(test, { u"crone1@shakespeare.lit"_s, u"hecate@shakespeare.lit"_s });
     QVERIFY(!task.isFinished());
     answerIq(test, u"<query xmlns=\"http://jabber.org/protocol/muc#admin\"><item affiliation=\"none\" jid=\"hecate@shakespeare.lit\"/></query>"_s);
@@ -7981,13 +8006,13 @@ void tst_QXmppMuc::inviteBanned()
     test.expectNoPacket();
 
     // not banned
-    task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s });
+    task = room.invite(u"hecate@shakespeare.lit"_jid, { .reason = u"Hi"_s });
     answerOutcasts(test, { u"crone1@shakespeare.lit"_s });
     expectInvitation(test, directInvitation);
     test.expectNoPacket();
 
     // the ban could not be removed
-    task = room.invite(u"crone1@shakespeare.lit"_s, { .allowUnban = true });
+    task = room.invite(u"crone1@shakespeare.lit"_jid, { .allowUnban = true });
     answerOutcasts(test, { u"crone1@shakespeare.lit"_s });
     static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
     const auto packet = test.takePacket();
@@ -8003,7 +8028,7 @@ void tst_QXmppMuc::inviteBanned()
     test2.addNewExtension<QXmppDiscoveryManager>();
     auto *muc2 = test2.addNewExtension<MucManager>();
     auto room2 = joinRoomAs(test2, muc2, u"member"_s);
-    task = room2.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s });
+    task = room2.invite(u"hecate@shakespeare.lit"_jid, { .reason = u"Hi"_s });
     expectInvitation(test2, directInvitation);
     test2.expectNoPacket();
 }
@@ -8024,14 +8049,14 @@ void tst_QXmppMuc::inviteBansUnknown()
     };
 
     // granting membership could remove a ban
-    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid);
     answerAffiliationLists(test, {});
     failOutcasts(u"<error type='wait'><resource-constraint xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"_s);
     expectFutureVariant<QXmppError>(task);
     test.expectNoPacket();
 
     // not allowed to see bans
-    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_jid);
     failOutcasts(u"<error type='auth'><forbidden xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"_s);
     answerIq(test, grantHecateMembership);
     QVERIFY(test.takePacket().contains(u"jabber:x:conference"_s));
@@ -8057,10 +8082,18 @@ void tst_QXmppMuc::affiliationChanged()
                 "</message>");
     QVERIFY(handleMessage(muc, message));
     QCOMPARE(spy.size(), 1);
-    QCOMPARE(spy.at(0).at(0).toString(), u"coven@chat.shakespeare.lit"_s);
+    QCOMPARE(firstArgument<Jid>(spy), u"coven@chat.shakespeare.lit"_jid);
     auto item = spy.at(0).at(1).value<Muc::Item>();
-    QCOMPARE(item.jid(), u"hecate@shakespeare.lit"_s);
+    QCOMPARE(item.jid(), u"hecate@shakespeare.lit"_jid);
     QCOMPARE(item.affiliation(), std::optional(Muc::Affiliation::None));
+
+    // items with invalid JIDs are ignored
+    parsePacket(message,
+                "<message from='coven@chat.shakespeare.lit'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'><item jid='@invalid' affiliation='none'/></x>"
+                "</message>");
+    QVERIFY(handleMessage(muc, message));
+    QCOMPARE(spy.size(), 1);
 
     // only from the room itself
     parsePacket(message,
@@ -8257,7 +8290,7 @@ void tst_QXmppMuc::occupantIdSupported()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // presence
     test.ignore();  // disco#info
 
@@ -8319,7 +8352,7 @@ void tst_QXmppMuc::occupantIdStrippedPresence()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // presence
     test.ignore();  // disco#info
 
@@ -8378,7 +8411,7 @@ void tst_QXmppMuc::occupantIdStrippedMessage()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // presence
     test.ignore();  // disco#info
 
@@ -8436,7 +8469,7 @@ void tst_QXmppMuc::occupantIdAccessor()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // presence
     test.ignore();  // disco#info
 
@@ -8490,7 +8523,7 @@ void tst_QXmppMuc::occupantIdMessageBeforeRoomInfo()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info
     test.ignore();  // presence
 
@@ -8566,7 +8599,7 @@ void tst_QXmppMuc::messagesContinueAfterFailedJoin()
     auto *muc = test.addNewExtension<MucManager>();
     connectWithoutServices(test);
 
-    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_jid, u"thirdwitch"_s);
     test.ignore();  // disco#info
     test.ignore();  // presence
 
@@ -8652,7 +8685,7 @@ void tst_QXmppMuc::avatarFetchFormerSession()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
-    const auto roomJid = u"coven@chat.shakespeare.lit"_s;
+    const auto roomJid = u"coven@chat.shakespeare.lit"_jid;
 
     static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
     auto join = [&]() {
@@ -8728,7 +8761,7 @@ void tst_QXmppMuc::handleSurvivesManager()
     check(room.moderateMessage(u"1"_s), ManagerUnavailable);
     check(room.setRole(self, Muc::Role::None), ManagerUnavailable);
     check(room.setRoles({}), ManagerUnavailable);
-    check(room.setAffiliation(u"a@shakespeare.lit"_s, Muc::Affiliation::None), ManagerUnavailable);
+    check(room.setAffiliation(u"a@shakespeare.lit"_jid, Muc::Affiliation::None), ManagerUnavailable);
     check(room.setAffiliations({}), ManagerUnavailable);
     check(room.requestAffiliationList(Muc::Affiliation::Member), ManagerUnavailable);
     check(room.join(u"a"_s), ManagerUnavailable);
@@ -8744,8 +8777,8 @@ void tst_QXmppMuc::handleSurvivesManager()
     check(room.leave(), NotJoined);
     check(room.requestVoice(), NotJoined);
     check(room.approveVoiceRequest({}), NotJoined);
-    check(room.invite(u"a@shakespeare.lit"_s), NotJoined);
-    check(room.sendDirectInvitation(u"a@shakespeare.lit"_s), NotJoined);
+    check(room.invite(u"a@shakespeare.lit"_jid), NotJoined);
+    check(room.sendDirectInvitation(u"a@shakespeare.lit"_jid), NotJoined);
     check(room.sendMediatedInvitation({}), NotJoined);
     check(room.requestRoomConfig(), NotJoined);
     check(room.setRoomConfig({}), NotJoined);
@@ -8766,10 +8799,10 @@ void tst_QXmppMuc::handleIdentity()
     auto *muc = test.addNewExtension<MucManager>();
 
     const auto room = joinedRoom(test, muc);
-    const auto otherRoom = joinedRoom(test, muc, u"darkcave@chat.shakespeare.lit"_s);
-    QCOMPARE(muc->room(room.jid()), std::optional(room));
+    const auto otherRoom = joinedRoom(test, muc, u"darkcave@chat.shakespeare.lit"_jid);
+    QCOMPARE(muc->room(room.jid()), room);
     QVERIFY(room != otherRoom);
-    QCOMPARE((QSet<Muc::Room> { room, *muc->room(room.jid()), otherRoom }).size(), 2);
+    QCOMPARE((QSet<Muc::Room> { room, muc->room(room.jid()), otherRoom }).size(), 2);
 
     const auto self = *room.self();
     QCOMPARE(room.occupants(), QList<Muc::Occupant> { self });
@@ -8850,7 +8883,7 @@ void tst_QXmppMuc::joinInStateObserver()
     std::optional<QXmppTask<Result<>>> joinTask;
     auto notifier = room.state().addNotifier([&]() {
         if (!joinTask && room.state().value() == Muc::RoomState::NotJoined) {
-            joinTask = muc->room(room.jid())->join(u"thirdwitch"_s);
+            joinTask = muc->room(room.jid()).join(u"thirdwitch"_s);
         }
     });
 
@@ -8945,13 +8978,13 @@ void tst_QXmppMuc::roomNotJoined()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    const auto roomJid = u"unknown@chat.shakespeare.lit"_s;
-    auto room = muc->room(roomJid).value();
+    const auto roomJid = u"unknown@chat.shakespeare.lit"_jid;
+    auto room = muc->room(roomJid);
     QCOMPARE(room.state().value(), Muc::RoomState::NotJoined);
     QVERIFY(!room.joined().value());
     QVERIFY(room.occupants().isEmpty());
     QVERIFY(!room.self());
-    QCOMPARE(muc->room(roomJid), std::optional(room));
+    QCOMPARE(muc->room(roomJid), room);
     auto waitTask = room.waitForJoined();
     QCOMPARE(expectFutureVariant<QXmppError>(waitTask).value<Muc::Error>(), Muc::Error::NotJoined);
     auto leaveTask = room.leave();
@@ -8960,7 +8993,7 @@ void tst_QXmppMuc::roomNotJoined()
 
     // handles created without joining do not accumulate
     for (int i = 0; i < 40; i++) {
-        muc->room(u"room%1@chat.shakespeare.lit"_s.arg(i));
+        muc->room(Jid::fromString(u"room%1@chat.shakespeare.lit"_s.arg(i)).value());
     }
     QVERIFY(muc->d->inactiveRooms.size() <= 33);
 }
@@ -8971,7 +9004,7 @@ void tst_QXmppMuc::roomPreview()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
-    auto room = muc->room(u"coven@chat.shakespeare.lit"_s).value();
+    auto room = muc->room(u"coven@chat.shakespeare.lit"_jid);
     auto avatarWatch = room.watchAvatar();
 
     auto task = room.requestRoomInfo();
@@ -9021,10 +9054,9 @@ void tst_QXmppMuc::roomRevivesInactive()
     simulateLeave(test, room, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
 
     // While the handle is still alive, room() returns a handle to the same data.
-    auto found = muc->room(u"coven@chat.shakespeare.lit"_s);
-    QVERIFY(found.has_value());
-    QCOMPARE(found->jid(), u"coven@chat.shakespeare.lit"_s);
-    QCOMPARE(found->nickname().value(), u"thirdwitch"_s);  // cached last known nick
+    auto found = muc->room(u"coven@chat.shakespeare.lit"_jid);
+    QCOMPARE(found.jid(), u"coven@chat.shakespeare.lit"_jid);
+    QCOMPARE(found.nickname().value(), u"thirdwitch"_s);  // cached last known nick
 }
 
 void tst_QXmppMuc::inactiveRoomsPruned()
@@ -9036,7 +9068,7 @@ void tst_QXmppMuc::inactiveRoomsPruned()
 
     // Join and leave 40 rooms without holding any handles.
     for (int i = 0; i < 40; ++i) {
-        auto jid = u"room%1@chat.shakespeare.lit"_s.arg(i);
+        auto jid = Jid::fromString(u"room%1@chat.shakespeare.lit"_s.arg(i)).value();
         auto room = joinedRoom(test, muc, jid, u"nick"_s);
         simulateLeave(test, room, jid, u"nick"_s);
     }
@@ -9064,7 +9096,7 @@ void tst_QXmppMuc::createRoomOccupantId()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    auto createTask = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s, u"newroom"_s);
+    auto createTask = muc->createRoom(u"chat.shakespeare.lit"_jid, u"thirdwitch"_s, u"newroom"_s);
     test.ignore();  // presence
     QXmppPresence selfPresence;
     parsePacket(selfPresence,

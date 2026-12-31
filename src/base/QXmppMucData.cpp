@@ -77,7 +77,7 @@ void HistoryOptions::toXml(QXmlStreamWriter *writer) const
 std::optional<Destroy> Destroy::fromDom(const QDomElement &el)
 {
     Destroy d;
-    d.m_alternateRoom = el.attribute(u"jid"_s);
+    d.m_alternateRoom = Jid::fromString(el.attribute(u"jid"_s));
     d.m_password = el.firstChildElement(u"password"_s).text();
     d.m_reason = el.firstChildElement(u"reason"_s).text();
     return d;
@@ -96,7 +96,7 @@ void Destroy::toXml(QXmlStreamWriter *writer) const
 std::optional<Item> Item::fromDom(const QDomElement &el)
 {
     Item item;
-    item.m_jid = el.attribute(u"jid"_s);
+    item.m_jid = Jid::fromString(el.attribute(u"jid"_s));
     if (el.hasAttribute(u"nick"_s)) {
         item.m_nick = el.attribute(u"nick"_s);
     }
@@ -104,7 +104,7 @@ std::optional<Item> Item::fromDom(const QDomElement &el)
     item.m_role = Enums::fromString<Role>(el.attribute(u"role"_s));
     item.m_reason = el.firstChildElement(u"reason"_s).text();
     const auto actorElement = el.firstChildElement(u"actor"_s);
-    item.m_actor = actorElement.attribute(u"jid"_s);
+    item.m_actor = Jid::fromString(actorElement.attribute(u"jid"_s));
     item.m_actorNick = actorElement.attribute(u"nick"_s);
     return item;
 }
@@ -119,7 +119,7 @@ void Item::toXml(QXmlStreamWriter *writer) const
         OptionalAttribute { u"nick", m_nick },
         OptionalAttribute { u"role", m_role },
         OptionalContent {
-            !m_actor.isEmpty() || !m_actorNick.isEmpty(),
+            m_actor || !m_actorNick.isEmpty(),
             Element { u"actor", OptionalAttribute { u"jid", m_actor }, OptionalAttribute { u"nick", m_actorNick } },
         },
         OptionalTextElement { u"reason", m_reason },
@@ -129,8 +129,8 @@ void Item::toXml(QXmlStreamWriter *writer) const
 std::optional<Invite> Invite::fromDom(const QDomElement &el)
 {
     Invite invite;
-    invite.m_from = el.attribute(u"from"_s);
-    invite.m_to = el.attribute(u"to"_s);
+    invite.m_from = Jid::fromString(el.attribute(u"from"_s));
+    invite.m_to = Jid::fromString(el.attribute(u"to"_s));
     invite.m_reason = el.firstChildElement(u"reason"_s).text();
     if (const auto continueElement = el.firstChildElement(u"continue"_s); !continueElement.isNull()) {
         invite.m_continue = true;
@@ -153,8 +153,8 @@ void Invite::toXml(QXmlStreamWriter *writer) const
 std::optional<Decline> Decline::fromDom(const QDomElement &el)
 {
     Decline decline;
-    decline.m_from = el.attribute(u"from"_s);
-    decline.m_to = el.attribute(u"to"_s);
+    decline.m_from = Jid::fromString(el.attribute(u"from"_s));
+    decline.m_to = Jid::fromString(el.attribute(u"to"_s));
     decline.m_reason = el.firstChildElement(u"reason"_s).text();
     return decline;
 }
@@ -209,7 +209,7 @@ void UserQuery::toXml(QXmlStreamWriter *writer) const
     Constructs a direct invitation for the room at \a jid with the \a password, \a reason,
     \a isContinue flag and \a thread.
 */
-DirectInvitation::DirectInvitation(QString jid, QString password, QString reason, bool isContinue, QString thread)
+DirectInvitation::DirectInvitation(std::optional<Jid> jid, QString password, QString reason, bool isContinue, QString thread)
     : m_jid(std::move(jid)),
       m_password(std::move(password)),
       m_reason(std::move(reason)),
@@ -224,7 +224,7 @@ std::optional<DirectInvitation> DirectInvitation::fromDom(const QDomElement &el)
         return {};
     }
     DirectInvitation inv;
-    inv.m_jid = el.attribute(u"jid"_s);
+    inv.m_jid = Jid::fromString(el.attribute(u"jid"_s));
     inv.m_password = el.attribute(u"password"_s);
     inv.m_reason = el.attribute(u"reason"_s);
     inv.m_continue = parseBoolean(el.attribute(u"continue"_s)).value_or(false);
@@ -267,7 +267,7 @@ std::optional<MucOwnerDestroy> MucOwnerDestroy::fromDom(const QDomElement &el)
         return {};
     }
     return MucOwnerDestroy {
-        .alternateJid = el.attribute(u"jid"_s),
+        .alternateJid = Jid::fromString(el.attribute(u"jid"_s)),
         .password = el.firstChildElement(u"password"_s).text(),
         .reason = el.firstChildElement(u"reason"_s).text(),
     };

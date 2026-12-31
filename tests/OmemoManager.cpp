@@ -513,7 +513,7 @@ void tst_QXmppOmemoManager::testMucMessage()
     QTRY_VERIFY_WITH_TIMEOUT(!awaitTask(m_bob.manager->devices({ configAlice.jidBare() })).isEmpty(), 20'000);
 
     // non-anonymous and members-only room, as recommended for OMEMO
-    auto created = awaitTask(m_alice1.mucManager->createRoom(mucService, u"alice"_s, QXmppUtils::generateStanzaUuid().toLower()));
+    auto created = awaitTask(m_alice1.mucManager->createRoom(Jid::fromString(mucService).value(), u"alice"_s, QXmppUtils::generateStanzaUuid().toLower()));
     auto room = expectVariant<Muc::Room>(std::move(created));
     QTRY_VERIFY_WITH_TIMEOUT(room.roomConfig().value().has_value(), 20'000);
     auto config = *room.roomConfig().value();
@@ -522,11 +522,11 @@ void tst_QXmppOmemoManager::testMucMessage()
     expectVariant<QXmpp::Success>(awaitTask(room.setRoomConfig(config)));
     auto cleanup = qScopeGuard([&] { awaitTask(room.destroyRoom()); });
     QXmpp::Muc::Item member;
-    member.setJid(configBob.jidBare());
+    member.setJid(Jid::fromString(configBob.jidBare()));
     member.setAffiliation(QXmpp::Muc::Affiliation::Member);
     expectVariant<QXmpp::Success>(awaitTask(room.setAffiliations({ member })));
 
-    auto bobRoom = m_bob.mucManager->room(room.jid()).value();
+    auto bobRoom = m_bob.mucManager->room(room.jid());
     expectVariant<QXmpp::Success>(awaitTask(bobRoom.join(u"bob"_s)));
     QTRY_VERIFY_WITH_TIMEOUT(room.occupants().size() >= 2, 20'000);
 

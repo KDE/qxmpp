@@ -450,7 +450,7 @@ void tst_QXmppMessage::testMucInvitation()
 
     // New API
     QVERIFY(message.mucDirectInvitation().has_value());
-    QCOMPARE(message.mucDirectInvitation()->jid(), u"darkcave@macbeth.shakespeare.lit");
+    QCOMPARE(message.mucDirectInvitation()->jid(), u"darkcave@macbeth.shakespeare.lit"_jid);
     QCOMPARE(message.mucDirectInvitation()->password(), u"cauldronburn");
     QCOMPARE(message.mucDirectInvitation()->reason(), u"Hey Hecate, this is the place for all good witches!");
 
@@ -1898,7 +1898,7 @@ void tst_QXmppMessage::mucVoiceRequest()
 
     auto req = m.mucVoiceRequest();
     QVERIFY(req.has_value());
-    QCOMPARE(req->jid(), u"hag66@shakespeare.lit/pda");
+    QCOMPARE(req->jid(), u"hag66@shakespeare.lit/pda"_jid);
     QCOMPARE(req->nick(), u"thirdwitch");
     QVERIFY(req->requestAllow().has_value());
     QCOMPARE(*req->requestAllow(), false);

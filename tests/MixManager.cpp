@@ -2059,7 +2059,7 @@ void tst_QXmppMixManager::testMucRoomWithChannelJid()
     auto *muc = client.addNewExtension<QXmpp::MucManager>();
 
     // a service provides a MUC room and a MIX channel with the same JID, the room is joined
-    auto room = muc->room(u"coven@mix.shakespeare.example"_s).value();
+    auto room = muc->room(u"coven@mix.shakespeare.example"_jid);
     auto joinTask = room.join(u"thirdwitch"_s);
     const auto infoId = client.expectPacketRandomOrder(
         u"<iq id='qx1' to='coven@mix.shakespeare.example' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);

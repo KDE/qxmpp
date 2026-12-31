@@ -13,7 +13,6 @@
 #include "QXmppDataForm.h"
 #include "QXmppFallback.h"
 #include "QXmppFileShare.h"
-#include "QXmppIqStanza.h"
 #include "QXmppJid_p.h"
 #include "QXmppJingleData.h"
 #include "QXmppMessageReaction.h"
@@ -898,7 +897,7 @@ void QXmppMessage::setMucDirectInvitation(std::optional<QXmpp::Muc::DirectInvita
 */
 QString QXmppMessage::mucInvitationJid() const
 {
-    return d->mucDirectInvitation ? d->mucDirectInvitation->jid() : QString();
+    return d->mucDirectInvitation ? jidToString(d->mucDirectInvitation->jid()) : QString();
 }
 
 /*!
@@ -915,7 +914,7 @@ void QXmppMessage::setMucInvitationJid(const QString &jid)
     if (!d->mucDirectInvitation) {
         d->mucDirectInvitation.emplace();
     }
-    d->mucDirectInvitation->setJid(jid);
+    d->mucDirectInvitation->setJid(Jid::fromString(jid));
 }
 
 /*!
@@ -2511,14 +2510,14 @@ void QXmppMessage::serializeExtensions(QXmlStreamWriter *writer, QXmpp::SceMode 
                 // XEP-0203: Delayed Delivery
                 w.write(Element {
                     { u"delay", ns_delayed_delivery },
-                    OptionalAttribute { u"from", jidToString(d->stampBy) },
+                    OptionalAttribute { u"from", d->stampBy },
                     Attribute { u"stamp", utcStamp },
                 });
             } else {
                 // XEP-0091: Legacy Delayed Delivery
                 w.write(Element {
                     { u"x", ns_legacy_delayed_delivery },
-                    OptionalAttribute { u"from", jidToString(d->stampBy) },
+                    OptionalAttribute { u"from", d->stampBy },
                     Attribute { u"stamp", utcStamp.toString(u"yyyyMMddThh:mm:ss") },
                 });
             }

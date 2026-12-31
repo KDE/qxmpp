@@ -7,12 +7,26 @@
 #include "QXmppMucForms_p.h"
 #include "QXmppUtils_p.h"
 
+#include "Algorithms.h"
 #include "StringLiterals.h"
 
 #include <QDebug>
 
 using namespace QXmpp;
 using namespace QXmpp::Private;
+
+static QStringList toStrings(const QList<Jid> &jids)
+{
+    return transform<QStringList>(jids, &Jid::toString);
+}
+
+// Returns std::nullopt if a JID is invalid: the field is not submitted then, so the service keeps it.
+static std::optional<QList<Jid>> parseJids(QStringList strings)
+{
+    strings.removeAll(QString());
+    auto jids = transformFilter<QList<Jid>>(strings, &Jid::fromString);
+    return jids.size() == strings.size() ? std::optional(std::move(jids)) : std::nullopt;
+}
 
 /*!
     \class QXmpp::Muc::RoomInfo
@@ -26,7 +40,7 @@ using namespace QXmpp::Private;
 
 struct QXmpp::Private::MucRoomInfoPrivate : QSharedData {
     std::optional<quint32> maxHistoryFetch;
-    QStringList contactJids;
+    QList<Jid> contactJids;
     QString description;
     QString language;
     std::optional<quint32> occupants;
@@ -76,7 +90,7 @@ bool Muc::RoomInfo::parseField(const QXmppDataForm::Field &field)
     if (key == u"muc#maxhistoryfetch") {
         d->maxHistoryFetch = parseUInt(value);
     } else if (key == u"muc#roominfo_contactjid") {
-        d->contactJids = value.toStringList();
+        d->contactJids = transformFilter<QList<Jid>>(value.toStringList(), &Jid::fromString);
     } else if (key == u"muc#roominfo_description") {
         d->description = value.toString();
     } else if (key == u"muc#roominfo_lang") {
@@ -106,7 +120,7 @@ void Muc::RoomInfo::serializeForm(QXmppDataForm &f) const
 {
     using Type = QXmppDataForm::Field::Type;
     serializeOptionalNumber(f, Type::TextSingleField, u"muc#maxhistoryfetch", d->maxHistoryFetch);
-    serializeEmptyable(f, Type::JidMultiField, u"muc#roominfo_contactjid", d->contactJids);
+    serializeEmptyable(f, Type::JidMultiField, u"muc#roominfo_contactjid", toStrings(d->contactJids));
     serializeEmptyable(f, Type::TextSingleField, u"muc#roominfo_description", d->description);
     serializeEmptyable(f, Type::TextSingleField, u"muc#roominfo_lang", d->language);
     serializeOptionalNumber(f, Type::TextSingleField, u"muc#roominfo_occupants", d->occupants);
@@ -133,8 +147,8 @@ void Muc::RoomInfo::setMaxHistoryFetch(std::optional<quint32> newMaxHistoryFetch
     d->maxHistoryFetch = newMaxHistoryFetch;
 }
 
-/*! Returns Contact Addresses (normally, room owner or owners) */
-QStringList Muc::RoomInfo::contactJids() const
+/*! Returns Contact Addresses (normally, room owner or owners), invalid JIDs are left out. */
+QList<Jid> Muc::RoomInfo::contactJids() const
 {
     return d->contactJids;
 }
@@ -144,7 +158,7 @@ QStringList Muc::RoomInfo::contactJids() const
 
     \a newContactJids.
 */
-void Muc::RoomInfo::setContactJids(const QStringList &newContactJids)
+void Muc::RoomInfo::setContactJids(const QList<Jid> &newContactJids)
 {
     d->contactJids = newContactJids;
 }
@@ -324,7 +338,7 @@ bool Muc::RoomInfo::operator==(const Muc::RoomInfo &other) const
 */
 
 struct QXmpp::Private::MucVoiceRequestPrivate : QSharedData {
-    QString jid;
+    std::optional<Jid> jid;
     QString nick;
     std::optional<bool> requestAllow;
 };
@@ -367,7 +381,7 @@ bool Muc::VoiceRequest::parseField(const QXmppDataForm::Field &field)
     const auto value = field.value();
 
     if (key == u"muc#jid") {
-        d->jid = value.toString();
+        d->jid = Jid::fromString(value.toString());
     } else if (key == u"muc#roomnick") {
         d->nick = value.toString();
     } else if (key == u"muc#request_allow") {
@@ -383,7 +397,7 @@ void Muc::VoiceRequest::serializeForm(QXmppDataForm &f) const
     using Type = QXmppDataForm::Field::Type;
     // muc#role is always "participant" for voice requests
     serializeEmptyable(f, Type::ListSingleField, u"muc#role", u"participant"_s);
-    serializeEmptyable(f, Type::JidSingleField, u"muc#jid", d->jid);
+    serializeEmptyable(f, Type::JidSingleField, u"muc#jid", jidToString(d->jid));
     serializeEmptyable(f, Type::TextSingleField, u"muc#roomnick", d->nick);
     serializeOptional(f, Type::BooleanField, u"muc#request_allow", d->requestAllow);
 }
@@ -400,12 +414,12 @@ QXmppDataForm Muc::VoiceRequest::toDataForm() const
 
 /*!
 
-    Returns the full JID of the user requesting voice.
+    Returns the full JID of the user requesting voice, \c std::nullopt if it is not set or invalid.
 
     This is set by the room when forwarding the request to moderators.
 
 */
-QString Muc::VoiceRequest::jid() const
+std::optional<Jid> Muc::VoiceRequest::jid() const
 {
     return d->jid;
 }
@@ -415,7 +429,7 @@ QString Muc::VoiceRequest::jid() const
     Sets the full \a jid of the user requesting voice.
 
 */
-void Muc::VoiceRequest::setJid(const QString &jid)
+void Muc::VoiceRequest::setJid(const std::optional<Jid> &jid)
 {
     d->jid = jid;
 }
@@ -507,8 +521,8 @@ struct QXmpp::Private::MucRoomConfigPrivate : QSharedData {
     std::optional<bool> enableLogging;
     std::optional<bool> enableArchiving;
     std::optional<int> maxUsers;
-    std::optional<QStringList> owners;
-    std::optional<QStringList> admins;
+    std::optional<QList<Jid>> owners;
+    std::optional<QList<Jid>> admins;
     // fields of the form of the service, only those are serialized
     std::optional<QList<QXmppDataForm::Field>> offeredFields;
 };
@@ -633,9 +647,9 @@ bool Muc::RoomConfig::parseField(const QXmppDataForm::Field &field)
             }
         }
     } else if (key == u"muc#roomconfig_roomowners") {
-        d->owners = value.toStringList();
+        d->owners = parseJids(value.toStringList());
     } else if (key == u"muc#roomconfig_roomadmins") {
-        d->admins = value.toStringList();
+        d->admins = parseJids(value.toStringList());
     } else {
         return false;
     }
@@ -684,8 +698,8 @@ void Muc::RoomConfig::serializeForm(QXmppDataForm &f) const
         const QString val = (*d->maxUsers == 0) ? u"none"_s : QString::number(*d->maxUsers);
         serializeValue(f, Type::ListSingleField, u"muc#roomconfig_maxusers"_s, val);
     }
-    serializeOptional(f, Type::JidMultiField, u"muc#roomconfig_roomowners", d->owners);
-    serializeOptional(f, Type::JidMultiField, u"muc#roomconfig_roomadmins", d->admins);
+    serializeOptional(f, Type::JidMultiField, u"muc#roomconfig_roomowners", d->owners, toStrings);
+    serializeOptional(f, Type::JidMultiField, u"muc#roomconfig_roomadmins", d->admins, toStrings);
 
     // Some services reject unknown fields, e.g. ejabberd, which calls archiving "mam".
     if (const auto &offered = d->offeredFields) {
@@ -1109,11 +1123,11 @@ void Muc::RoomConfig::setMaxUsers(std::optional<int> value)
 
     Returns the list of room owner JIDs.
 
-    Corresponds to \c muc#roomconfig_roomowners.
+    Corresponds to \c muc#roomconfig_roomowners. It is \c std::nullopt if the list contains an invalid JID.
 
 
 */
-std::optional<QStringList> Muc::RoomConfig::owners() const
+std::optional<QList<Jid>> Muc::RoomConfig::owners() const
 {
     return d->owners;
 }
@@ -1124,7 +1138,7 @@ std::optional<QStringList> Muc::RoomConfig::owners() const
 
 
 */
-void Muc::RoomConfig::setOwners(const std::optional<QStringList> &owners)
+void Muc::RoomConfig::setOwners(const std::optional<QList<Jid>> &owners)
 {
     d->owners = owners;
 }
@@ -1133,11 +1147,11 @@ void Muc::RoomConfig::setOwners(const std::optional<QStringList> &owners)
 
     Returns the list of room admin JIDs.
 
-    Corresponds to \c muc#roomconfig_roomadmins.
+    Corresponds to \c muc#roomconfig_roomadmins. It is \c std::nullopt if the list contains an invalid JID.
 
 
 */
-std::optional<QStringList> Muc::RoomConfig::admins() const
+std::optional<QList<Jid>> Muc::RoomConfig::admins() const
 {
     return d->admins;
 }
@@ -1148,7 +1162,7 @@ std::optional<QStringList> Muc::RoomConfig::admins() const
 
 
 */
-void Muc::RoomConfig::setAdmins(const std::optional<QStringList> &admins)
+void Muc::RoomConfig::setAdmins(const std::optional<QList<Jid>> &admins)
 {
     d->admins = admins;
 }

@@ -49,7 +49,7 @@ class Room;
     \since QXmpp 1.18
 */
 struct History {
-    History(QString roomJid, std::vector<Messages::Context> messages)
+    History(Jid roomJid, std::vector<Messages::Context> messages)
         : roomJid(std::move(roomJid)), messages(std::move(messages)) { }
     // otherwise, Qt tries to copy the messages
     History(const History &) = delete;
@@ -57,8 +57,8 @@ struct History {
     History &operator=(const History &) = delete;
     History &operator=(History &&) = default;
 
-    /*! JID of the room. */
-    QString roomJid;
+    /*! Bare JID of the room. */
+    Jid roomJid;
     /*!
         Messages in the order they were sent by the room, usually from old to new. The contexts
         contain e.g. the real JID of the sender and whether decrypting a message failed.
@@ -95,7 +95,7 @@ struct Registration {
 */
 struct Service {
     /*! JID of the service, rooms can be created there. */
-    QString jid;
+    Jid jid;
     /*! Human-readable name of the service, may be empty. */
     QString name;
     /*! Whether the service generates room names (\xep{0307}{Unique Room Names for Multi-User Chat}). */
@@ -183,27 +183,26 @@ public:
     void setSelfPingSilenceThreshold(std::chrono::milliseconds threshold);
 
     /*!
-        Returns a handle for the room at \a jid, or \c std::nullopt if \a jid is no valid JID. The
-        resource of occupant JIDs is ignored.
+        Returns a handle for the room at \a jid. The resource of occupant JIDs is ignored.
 
         This does not join the room or send any request, use QXmpp::Muc::Room::state() to check
         whether the room is joined. All handles of a room refer to the same state. The last known
         state of a room that is not joined is kept as long as a handle exists.
     */
-    std::optional<QXmpp::Muc::Room> room(const QString &jid) const;
+    QXmpp::Muc::Room room(const QXmpp::Jid &jid) const;
 
-    QXmppTask<QXmpp::Result<bool>> isMucRoom(QString jid);
-    QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> createRoom(QString serviceJid,
+    QXmppTask<QXmpp::Result<bool>> isMucRoom(QXmpp::Jid jid);
+    QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> createRoom(QXmpp::Jid serviceJid,
                                                           QString nickname,
                                                           std::optional<QString> roomId = std::nullopt);
-    QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> createRoom(QString serviceJid,
+    QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> createRoom(QXmpp::Jid serviceJid,
                                                           QString nickname,
                                                           std::optional<QString> roomId,
                                                           QXmpp::Muc::RoomConfig config);
     /*! Emitted when \a occupant joins the room at \a roomJid. */
-    Q_SIGNAL void occupantJoined(const QString &roomJid, const QXmpp::Muc::Occupant &occupant);
+    Q_SIGNAL void occupantJoined(const QXmpp::Jid &roomJid, const QXmpp::Muc::Occupant &occupant);
     /*! Emitted when \a occupant leaves the room at \a roomJid, \a removal contains the reason. */
-    Q_SIGNAL void occupantLeft(const QString &roomJid, const QXmpp::Muc::Occupant &occupant, const QXmpp::Muc::Removal &removal);
+    Q_SIGNAL void occupantLeft(const QXmpp::Jid &roomJid, const QXmpp::Muc::Occupant &occupant, const QXmpp::Muc::Removal &removal);
     /*!
         Emitted when the room at \a roomJid announces a new affiliation of a user who is not in
         the room (\xep{0045}{Multi-User Chat} §9, §10), e.g. Muc::Affiliation::None after a ban
@@ -214,7 +213,7 @@ public:
 
         \since QXmpp 1.18
     */
-    Q_SIGNAL void affiliationChanged(const QString &roomJid, const QXmpp::Muc::Item &item);
+    Q_SIGNAL void affiliationChanged(const QXmpp::Jid &roomJid, const QXmpp::Muc::Item &item);
     /*!
         Emitted when we are forcibly removed from the room at \a roomJid (kicked, banned, etc.)
         \a removal contains the reason and, depending on the room, who has removed us.
@@ -237,7 +236,7 @@ public:
         To clean up whenever the room is no longer joined, including after QXmpp::Muc::Room::leave()
         and QXmpp::Muc::Room::destroyRoom(), use QXmpp::Muc::Room::joined() instead.
     */
-    Q_SIGNAL void removedFromRoom(const QString &roomJid, const QXmpp::Muc::Removal &removal);
+    Q_SIGNAL void removedFromRoom(const QXmpp::Jid &roomJid, const QXmpp::Muc::Removal &removal);
     /*!
         Emitted with the discussion \a history of a room received during joining.
 
@@ -257,7 +256,7 @@ public:
 
         \since QXmpp 1.16
     */
-    Q_SIGNAL void voiceRequestReceived(const QString &roomJid, const QXmpp::Muc::VoiceRequest &request);
+    Q_SIGNAL void voiceRequestReceived(const QXmpp::Jid &roomJid, const QXmpp::Muc::VoiceRequest &request);
     /*!
         Emitted when an \a invitation to a room is received in \a message.
 
@@ -276,7 +275,7 @@ public:
 
         \since QXmpp 1.16
     */
-    Q_SIGNAL void invitationDeclined(const QString &roomJid, const QXmpp::Muc::Decline &decline, const QXmppMessage &message);
+    Q_SIGNAL void invitationDeclined(const QXmpp::Jid &roomJid, const QXmpp::Muc::Decline &decline, const QXmppMessage &message);
 
     QXmppTask<QXmpp::Result<>> declineInvitation(const QXmpp::Muc::Invitation &invitation, const QString &reason = {});
 
@@ -286,8 +285,8 @@ protected:
 
 private:
     bool handleMessage(QXmpp::Messages::Context &context);
-    QXmppTask<QXmpp::Result<QString>> requestUniqueRoomId(QString serviceJid);
-    QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> createRoomAtJid(const QString &roomJid, const QString &nickname);
+    QXmppTask<QXmpp::Result<QXmpp::Jid>> requestUniqueRoomId(QXmpp::Jid serviceJid);
+    QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> createRoomAtJid(const QXmpp::Jid &roomJid, const QString &nickname);
 
     friend struct Private::MucManagerPrivate;
     friend class Muc::Room;
@@ -392,7 +391,7 @@ public:
     QBindable<QString> name() const;
     QBindable<QString> description() const;
     QBindable<QString> language() const;
-    QBindable<QStringList> contactJids() const;
+    QBindable<QList<QXmpp::Jid>> contactJids() const;
     QBindable<std::optional<RoomInfo>> roomInfo() const;
     QBindable<std::optional<RoomConfig>> roomConfig() const;
     QXmpp::Muc::RoomConfigWatch watchConfig() const;
@@ -416,7 +415,7 @@ public:
 
     QXmppTask<QXmpp::Result<>> setRole(const Occupant &occupant, QXmpp::Muc::Role role, const QString &reason = {}) const;
     QXmppTask<QXmpp::Result<>> setRoles(const QList<QXmpp::Muc::Item> &items) const;
-    QXmppTask<QXmpp::Result<>> setAffiliation(const QString &jid, QXmpp::Muc::Affiliation affiliation, const QString &reason = {}) const;
+    QXmppTask<QXmpp::Result<>> setAffiliation(const QXmpp::Jid &jid, QXmpp::Muc::Affiliation affiliation, const QString &reason = {}) const;
     QXmppTask<QXmpp::Result<>> setAffiliations(const QList<QXmpp::Muc::Item> &items) const;
     QXmppTask<QXmpp::Result<QList<QXmpp::Muc::Item>>> requestAffiliationList(QXmpp::Muc::Affiliation affiliation) const;
     QXmppTask<QXmpp::Result<QList<QXmpp::Muc::Item>>> requestRoleList(QXmpp::Muc::Role role) const;
@@ -428,8 +427,8 @@ public:
     QXmppTask<QXmpp::Result<>> requestVoice() const;
     QXmppTask<QXmpp::Result<>> approveVoiceRequest(const QXmpp::Muc::VoiceRequest &request) const;
     QXmppTask<QXmpp::Result<>> denyVoiceRequest(const QXmpp::Muc::VoiceRequest &request) const;
-    QXmppTask<QXmpp::Result<QXmppMessage>> invite(QString jid, QXmpp::Muc::InviteOptions options = {}, QXmppMessage message = {}) const;
-    QXmppTask<QXmpp::Result<QXmppMessage>> sendDirectInvitation(QString to, QXmpp::Muc::DirectInvitation invitation = {}, QXmppMessage message = {}) const;
+    QXmppTask<QXmpp::Result<QXmppMessage>> invite(QXmpp::Jid jid, QXmpp::Muc::InviteOptions options = {}, QXmppMessage message = {}) const;
+    QXmppTask<QXmpp::Result<QXmppMessage>> sendDirectInvitation(QXmpp::Jid to, QXmpp::Muc::DirectInvitation invitation = {}, QXmppMessage message = {}) const;
     QXmppTask<QXmpp::Result<QXmppMessage>> sendMediatedInvitation(QXmpp::Muc::Invite invite, QXmppMessage message = {}) const;
 
     QXmppTask<QXmpp::Result<RoomConfig>> requestRoomConfig() const;
@@ -448,7 +447,7 @@ public:
         if (!manager) {
             return {};
         }
-        return QObject::connect(manager, &QXmpp::MucManager::occupantJoined, context, [jid = jid(), f = std::forward<Func>(f)](const QString &roomJid, const Occupant &occupant) {
+        return QObject::connect(manager, &QXmpp::MucManager::occupantJoined, context, [jid = jid(), f = std::forward<Func>(f)](const QXmpp::Jid &roomJid, const Occupant &occupant) {
             if (roomJid == jid) {
                 f(occupant);
             }
@@ -466,14 +465,14 @@ public:
         if (!manager) {
             return {};
         }
-        return QObject::connect(manager, &QXmpp::MucManager::occupantLeft, context, [jid = jid(), f = std::forward<Func>(f)](const QString &roomJid, const Occupant &occupant, const Removal &removal) {
+        return QObject::connect(manager, &QXmpp::MucManager::occupantLeft, context, [jid = jid(), f = std::forward<Func>(f)](const QXmpp::Jid &roomJid, const Occupant &occupant, const Removal &removal) {
             if (roomJid == jid) {
                 f(occupant, removal);
             }
         });
     }
 
-    QString jid() const;
+    QXmpp::Jid jid() const;
     QXmpp::MucManager *manager() const;
 
     /*!
@@ -531,8 +530,8 @@ public:
 
     /*! Returns the occupant's nickname in the room. */
     QBindable<QString> nickname() const;
-    /*! Returns the occupant's real JID if known. */
-    QBindable<QString> jid() const;
+    /*! Returns the occupant's real JID, \c std::nullopt if it is unknown. */
+    QBindable<std::optional<QXmpp::Jid>> jid() const;
     /*! Returns the occupant's role in the room. */
     QBindable<QXmpp::Muc::Role> role() const;
     /*! Returns the occupant's affiliation with the room. */
