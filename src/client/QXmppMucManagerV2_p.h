@@ -78,7 +78,7 @@ struct QXmppMucManagerV2Private {
     void startRejoin(QXmpp::Private::MucRoomData &data);
     void startJoin(QXmpp::Private::MucRoomData &data, const std::optional<QXmpp::Muc::HistoryOptions> &history);
     QXmpp::Private::MucOccupantChanges finishRejoin(QXmpp::Private::MucRoomData &data, QXmpp::Private::MucRejoinState &&rejoin);
-    void deactivateAllRooms(const QString &errorText);
+    void deactivateAllRooms(const QXmppError &error);
     void pruneInactiveRooms();
 
     // MUC Core

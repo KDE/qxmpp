@@ -317,6 +317,46 @@ struct UnmetRequirementsError {
 };
 
 /*!
+    \enum QXmpp::Muc::Error
+    \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
+
+    \brief Errors of QXmppMucManagerV2 that are not reported by the service.
+
+    They are contained in the QXmppError of the tasks:
+
+    \code
+    if (error.value<QXmpp::Muc::Error>() == QXmpp::Muc::Error::RoomNotFound) {
+        // e.g. offer to create the room
+    }
+    \endcode
+
+    Timeouts are reported as QXmpp::TimeoutError, errors of the service as QXmppStanza::Error.
+
+    \since QXmpp 1.18
+
+    \value NotJoined The room is not joined, or it has been left before the request finished.
+    \value JoinInProgress The room is already being joined or created.
+    \value NicknameMismatch The room is already being joined with another nickname.
+    \value RoomNotFound The room to join does not exist. The service created a new one instead, which
+    has been cancelled.
+    \value RoomExists The room to create already exists.
+    \value OccupantNotPresent The occupant has left the room.
+    \value ProtocolViolation The service sent an invalid response.
+    \value ManagerUnavailable The manager has been destroyed or removed from the client.
+*/
+enum class Error {
+    NotJoined,
+    JoinInProgress,
+    NicknameMismatch,
+    RoomNotFound,
+    RoomExists,
+    OccupantNotPresent,
+    ProtocolViolation,
+    ManagerUnavailable,
+};
+
+/*!
     \struct QXmpp::Muc::Member
     \inmodule QXmpp
     \inheaderfile QXmppMucData.h

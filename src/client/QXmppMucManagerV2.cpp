@@ -590,15 +590,10 @@ struct MucSessionRequests {
         data.affiliationWaiters.clear();
     }
 
-    // Finishes the requests with \a errorText, or with a generic error if it is empty.
-    void finish(const QString &errorText = {})
+    void finish(const QXmppError &error = { u"The room session ended before the request completed."_s, Muc::Error::NotJoined })
     {
-        const auto error = QXmppError { errorText.isEmpty() ? u"The room session ended before the request completed."_s : errorText };
-        const auto configError = errorText.isEmpty()
-            ? QXmppError { u"The room session ended before the configuration request completed."_s }
-            : error;
         for (auto &p : configWaiters) {
-            p.finish(configError);
+            p.finish(error);
         }
         for (auto &p : joinPromises) {
             p.finish(error);
@@ -645,6 +640,11 @@ static QDateTime sentTime(const QXmppMessage &message)
 {
     const auto now = QDateTime::currentDateTimeUtc();
     return message.stamp().isValid() ? std::min(message.stamp().toUTC(), now) : now;
+}
+
+static QXmppError notJoinedError()
+{
+    return { u"Room is not joined."_s, Muc::Error::NotJoined };
 }
 
 static bool sentJoinPresence(const MucRoomData &data)
@@ -1226,6 +1226,22 @@ QXmppTask<Result<QString>> QXmppMucManagerV2::requestUniqueRoomId(QString servic
     The requirements also apply when the room is rejoined, but not to changes of the room
     configuration while being in the room. If the room is already joined, the task fails without
     leaving the room.
+
+    If the service rejects the join, the task fails with its QXmppStanza::Error. The conditions
+    have these meanings (\xep{0045}{Multi-User Chat} §7.2):
+    \list
+    \li \c not-authorized: a password is required or the password is wrong
+    \li \c forbidden: the user is banned
+    \li \c item-not-found: the room does not exist or is locked
+    \li \c not-allowed: the room does not exist and the user may not create it
+    \li \c not-acceptable: the reserved nickname must be used
+    \li \c registration-required: the room is members-only and the user is not a member
+    \li \c conflict: the nickname is in use or reserved
+    \li \c service-unavailable: the maximum number of occupants has been reached
+    \endlist
+    Services that let everyone create rooms create a room that does not exist. It is cancelled
+    and the task fails with QXmpp::Muc::Error::RoomNotFound. A timeout is reported as
+    QXmpp::TimeoutError and a connection loss as QXmpp::SendError::Disconnected.
 */
 QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &requestedJid, const QString &requestedNickname,
                                                               const Muc::JoinOptions &options)
@@ -1246,14 +1262,14 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &req
         }
         if (auto &data = *itr->second; data.rejoin) {
             if (nickname != data.joinOptions.nickname && nickname != data.nickname.value()) {
-                return makeReadyTask<Result<QXmppMucRoomV2>>(QXmppError { u"Room is being rejoined with another nickname."_s });
+                return makeReadyTask<Result<QXmppMucRoomV2>>(QXmppError { u"Room is being rejoined with another nickname."_s, Muc::Error::NicknameMismatch });
             }
             QXmppPromise<Result<QXmppMucRoomV2>> promise;
             auto task = promise.task();
             data.rejoin->waiters.push_back(std::move(promise));
             return d->checkRequirements(std::move(task), itr->second, options.requirements);
         }
-        return makeReadyTask<Result<QXmppMucRoomV2>>(QXmppError { u"Room join already in progress."_s });
+        return makeReadyTask<Result<QXmppMucRoomV2>>(QXmppError { u"Room join already in progress."_s, Muc::Error::JoinInProgress });
     }
 
     // Create or revive the room (cached server state carries over a leave/rejoin cycle).
@@ -1330,8 +1346,10 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoomAtJid(const QStri
     }
     const auto nickname = std::get<QString>(std::move(normalizedNickname));
     const auto jid = std::get<Jid>(parsedJid).toString();
-    if (d->activeRooms.count(jid)) {
-        return makeReadyTask<Result<QXmppMucRoomV2>>(QXmppError { u"Room is already tracked (join or create already in progress)."_s });
+    if (auto itr = d->activeRooms.find(jid); itr != d->activeRooms.end()) {
+        return makeReadyTask<Result<QXmppMucRoomV2>>(QXmppError {
+            u"Room is already tracked (join or create already in progress)."_s,
+            itr->second->state == MucRoomState::Joined ? Muc::Error::RoomExists : Muc::Error::JoinInProgress });
     }
 
     auto roomData = d->createOrReviveRoom(std::get<Jid>(parsedJid));
@@ -1569,7 +1587,7 @@ void QXmppMucManagerV2::onRegistered(QXmppClient *client)
 
 void QXmppMucManagerV2::onUnregistered(QXmppClient *client)
 {
-    d->deactivateAllRooms(u"The MUC manager has been removed from the client."_s);
+    d->deactivateAllRooms({ u"The MUC manager has been removed from the client."_s, Muc::Error::ManagerUnavailable });
     d->mucServices = QStringList();
     d->mucServiceInfos = QList<QXmppDiscoService>();
     d->mucServicesLoaded = false;
@@ -1753,7 +1771,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                         data.nickname = nickname;
                     } else {
                         sendLeavePresence(roomJid, nickname);
-                        throwRoomError(roomJid, QXmppError { u"MUC modified nickname without sending status 210."_s });
+                        throwRoomError(roomJid, QXmppError { u"MUC modified nickname without sending status 210."_s, Muc::Error::ProtocolViolation });
                         return;
                     }
                 }
@@ -1773,13 +1791,13 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                         QXmppDataForm cancelForm;
                         cancelForm.setType(QXmppDataForm::Cancel);
                         q->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = data.jid, .payload = MucOwnerQuery { .form = std::move(cancelForm) } });
-                        throwRoomError(roomJid, QXmppError { u"Room does not exist."_s }, Muc::LeaveReason::RoomDestroyed);
+                        throwRoomError(roomJid, QXmppError { u"Room does not exist."_s, Muc::Error::RoomNotFound }, Muc::LeaveReason::RoomDestroyed);
                     }
                 } else {
                     if (data.createPromise) {
                         // createRoom() flow: the room already existed — fail.
                         sendLeavePresence(roomJid, data.nickname.value());
-                        throwRoomError(roomJid, QXmppError { u"Room already exists."_s });
+                        throwRoomError(roomJid, QXmppError { u"Room already exists."_s, Muc::Error::RoomExists });
                     } else {
                         data.state = JoiningRoomHistory;
                         // Some services send no subject (older Openfire versions, gateways), the
@@ -1828,7 +1846,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                         if (data.joined) {
                             Q_EMIT q->removedFromRoom(roomJid, Muc::LeaveReason::Error, std::nullopt);
                         }
-                        throwRoomError(roomJid, QXmppError { u"MUC changed the nickname to an invalid one."_s });
+                        throwRoomError(roomJid, QXmppError { u"MUC changed the nickname to an invalid one."_s, Muc::Error::ProtocolViolation });
                     } else if (auto node = data.participants.extract(nickname); !node.empty()) {
                         Q_EMIT q->participantLeft(roomJid, QXmppMucParticipant(node.mapped()), leaveReasonFromPresence(presence));
                     }
@@ -2247,7 +2265,7 @@ void QXmppMucManagerV2Private::handleConnectionLost()
     for (const auto &jid : std::as_const(joinedRooms)) {
         Q_EMIT q->removedFromRoom(jid, Muc::LeaveReason::ConnectionLost, std::nullopt);
     }
-    deactivateAllRooms(u"Disconnected from server."_s);
+    deactivateAllRooms({ u"Disconnected from server."_s, SendError::Disconnected });
 }
 
 // Prepares a joined room for rejoining it: the session ends, but the room stays tracked.
@@ -2278,7 +2296,7 @@ void QXmppMucManagerV2Private::suspendAllRooms()
         (data->state == MucRoomState::Joined || data->rejoin ? joinedRooms : otherRooms).push_back(jid);
     }
     for (const auto &jid : otherRooms) {
-        throwRoomError(jid, QXmppError { u"Disconnected from server."_s });
+        throwRoomError(jid, QXmppError { u"Disconnected from server."_s, SendError::Disconnected });
     }
     for (const auto &jid : joinedRooms) {
         if (auto itr = activeRooms.find(jid); itr != activeRooms.end()) {
@@ -2447,7 +2465,7 @@ MucOccupantChanges QXmppMucManagerV2Private::finishRejoin(MucRoomData &data, Muc
     return changes;
 }
 
-void QXmppMucManagerV2Private::deactivateAllRooms(const QString &errorText)
+void QXmppMucManagerV2Private::deactivateAllRooms(const QXmppError &error)
 {
     // Collect pending promises before resetting so their error callbacks observe a
     // clean (empty) room state.
@@ -2471,7 +2489,7 @@ void QXmppMucManagerV2Private::deactivateAllRooms(const QString &errorText)
     selfPingTimer.stop();
 
     for (auto &roomRequests : requests) {
-        roomRequests.finish(errorText);
+        roomRequests.finish(error);
     }
 }
 
@@ -2742,7 +2760,7 @@ void QXmppMucManagerV2Private::fetchRoomConfigSubscribed(const QString &roomJid)
 
         if (auto *error = std::get_if<QXmppError>(&result)) {
             for (auto &p : waiters) {
-                p.finish(QXmppError { error->description });
+                p.finish(*error);
             }
             return;
         }
@@ -2751,7 +2769,7 @@ void QXmppMucManagerV2Private::fetchRoomConfigSubscribed(const QString &roomJid)
         auto config = oq.form ? QXmppMucRoomConfig::fromDataForm(*oq.form) : std::nullopt;
         if (!config) {
             for (auto &p : waiters) {
-                p.finish(QXmppError { u"Server returned an invalid or missing muc#roomconfig form."_s });
+                p.finish(QXmppError { u"Server returned an invalid or missing muc#roomconfig form."_s, Muc::Error::ProtocolViolation });
             }
             return;
         }
@@ -2819,7 +2837,7 @@ void QXmppMucManagerV2Private::handleJoinTimeout(const QString &roomJid)
 
     using namespace std::chrono;
     auto secs = duration_cast<seconds>(timeout).count();
-    throwRoomError(roomJid, QXmppError { u"Joining room timed out after %1 seconds."_s.arg(secs) }, Muc::LeaveReason::ConnectionLost);
+    throwRoomError(roomJid, QXmppError { u"Joining room timed out after %1 seconds."_s.arg(secs), TimeoutError() }, Muc::LeaveReason::ConnectionLost);
 }
 
 void QXmppMucManagerV2Private::handleLeaveTimeout(const QString &roomJid)
@@ -2834,7 +2852,7 @@ void QXmppMucManagerV2Private::handleLeaveTimeout(const QString &roomJid)
     rescheduleSelfPing();
 
     if (promise) {
-        promise->finish(QXmppError { u"Leaving room timed out."_s });
+        promise->finish(QXmppError { u"Leaving room timed out."_s, TimeoutError() });
     }
 }
 
@@ -2855,7 +2873,7 @@ void QXmppMucManagerV2Private::handleNickChangeTimeout(const QString &roomJid)
     data.nickChangeTimer.reset();
     // XEP-0410 §4.1: nick change ended (with timeout) — room can be self-pinged again.
     rescheduleSelfPing();
-    promise.finish(QXmppError { u"Changing nickname timed out."_s });
+    promise.finish(QXmppError { u"Changing nickname timed out."_s, TimeoutError() });
 }
 
 // The participant with the occupant ID, preferably the one with the nickname: a user with several
@@ -4136,7 +4154,7 @@ QBindable<QList<Muc::Member>> Muc::MembersWatch::members() const
 QXmppTask<Result<>> QXmppMucRoomV2::setSubject(const QString &subject)
 {
     if (m_data->state != MucRoomState::Joined) {
-        return makeReadyTask<Result<>>(QXmppError { u"Room is not joined."_s });
+        return makeReadyTask<Result<>>(notJoinedError());
     }
 
     if (subject == m_data->subject.value().text) {
@@ -4162,7 +4180,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setSubject(const QString &subject)
     timer->setSingleShot(true);
     QObject::connect(timer, &QTimer::timeout, m_data->manager, [data = std::weak_ptr(m_data)]() {
         if (auto room = data.lock(); room && room->subjectPromise) {
-            room->manager->d->finishSubjectChange(*room, QXmppError { u"Changing the subject timed out."_s });
+            room->manager->d->finishSubjectChange(*room, QXmppError { u"Changing the subject timed out."_s, TimeoutError() });
         }
     });
     m_data->subjectTimer.reset(timer);
@@ -4192,7 +4210,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setSubject(const QString &subject)
 QXmppTask<Result<>> QXmppMucRoomV2::setNickname(const QString &nickname)
 {
     if (m_data->state != MucRoomState::Joined) {
-        return makeReadyTask<Result<>>(QXmppError { u"Room is not joined."_s });
+        return makeReadyTask<Result<>>(notJoinedError());
     }
     auto normalizedNickname = normalizeNickname(m_data->jid, nickname);
     if (auto *error = std::get_if<QXmppError>(&normalizedNickname)) {
@@ -4247,7 +4265,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setNickname(const QString &nickname)
 QXmppTask<SendResult> QXmppMucRoomV2::setPresence(QXmppPresence presence)
 {
     if (m_data->state != MucRoomState::Joined) {
-        return makeReadyTask<SendResult>(QXmppError { u"Room is not joined."_s });
+        return makeReadyTask<SendResult>(notJoinedError());
     }
 
     if (presence.type() == QXmppPresence::Available) {
@@ -4268,7 +4286,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::leave()
 {
     auto itr = m_data->manager->d->activeRooms.find(m_data->roomJid);
     if (itr == m_data->manager->d->activeRooms.end()) {
-        return makeReadyTask<Result<>>(QXmppError { u"Room is not joined."_s });
+        return makeReadyTask<Result<>>(notJoinedError());
     }
 
     auto &data = *m_data;
@@ -4324,7 +4342,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRole(const QXmppMucParticipant &participa
     // someone else may use the nickname of an occupant who has left
     const auto nickname = participant.m_data->nickname.value();
     if (auto itr = m_data->participants.find(nickname); itr == m_data->participants.end() || itr->second != participant.m_data) {
-        return makeReadyTask<Result<>>(QXmppError { u"The participant is not in the room."_s });
+        return makeReadyTask<Result<>>(QXmppError { u"The participant is not in the room."_s, Muc::Error::OccupantNotPresent });
     }
 
     Muc::Item item;
@@ -4443,7 +4461,7 @@ QXmppTask<Result<QXmppDataForm>> QXmppMucRoomV2::requestRegistrationForm()
         if (q->form) {
             co_return std::move(*q->form);
         }
-        co_return QXmppError { u"Server did not return a registration form."_s };
+        co_return QXmppError { u"Server did not return a registration form."_s, Muc::Error::ProtocolViolation };
     }
     co_return std::get<QXmppError>(std::move(result));
 }
@@ -4477,7 +4495,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::submitRegistration(const QXmppDataForm &form
 QXmppTask<SendResult> QXmppMucRoomV2::requestVoice()
 {
     if (!isRoomJoined(m_data->manager->d.get(), m_data->roomJid)) {
-        return makeReadyTask<SendResult>(QXmppError { u"Room is not joined."_s });
+        return makeReadyTask<SendResult>(notJoinedError());
     }
 
     QXmppMessage message;
@@ -4505,7 +4523,7 @@ QXmppTask<SendResult> QXmppMucRoomV2::requestVoice()
 QXmppTask<SendResult> QXmppMucRoomV2::answerVoiceRequest(const QXmppMucVoiceRequest &request, bool allow)
 {
     if (!isRoomJoined(m_data->manager->d.get(), m_data->roomJid)) {
-        return makeReadyTask<SendResult>(QXmppError { u"Room is not joined."_s });
+        return makeReadyTask<SendResult>(notJoinedError());
     }
 
     auto response = request;
@@ -4556,7 +4574,7 @@ QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::invite(QString jid, QString reas
     auto data = m_data;
     auto *d = data->manager->d.get();
     if (!d->isJoined(*data)) {
-        co_return QXmppError { u"Room is not joined."_s };
+        co_return notJoinedError();
     }
     if (!data->canInvite.value()) {
         co_return QXmppError { u"Not allowed to invite others to the room."_s };
@@ -4639,7 +4657,7 @@ QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::sendDirectInvitation(QString to,
     auto data = m_data;
     auto *d = data->manager->d.get();
     if (!d->isJoined(*data)) {
-        co_return QXmppError { u"Room is not joined."_s };
+        co_return notJoinedError();
     }
 
     if (data->isMembersOnly.value() || data->canSetAffiliations.value()) {
@@ -4675,7 +4693,7 @@ QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::sendMediatedInvitation(QXmpp::Mu
 {
     auto *d = m_data->manager->d.get();
     if (!d->isJoined(*m_data)) {
-        return makeReadyTask<Result<QXmppMessage>>(QXmppError { u"Room is not joined."_s });
+        return makeReadyTask<Result<QXmppMessage>>(notJoinedError());
     }
     return d->sendMediatedInvitation(*m_data, std::move(invite), std::move(message));
 }
@@ -4706,7 +4724,7 @@ QXmppTask<Result<QXmppMucRoomConfig>> QXmppMucRoomV2::requestRoomConfig(bool wat
     auto data = m_data;
     using enum MucRoomState;
     if (data->state != Creating && data->state != Joined) {
-        co_return QXmppError { u"Room is not in Creating or Joined state."_s };
+        co_return QXmppError { u"Room is not in Creating or Joined state."_s, Muc::Error::NotJoined };
     }
 
     // Capture wasWatching before potentially enabling watch, so we only use the cache
@@ -4738,7 +4756,7 @@ QXmppTask<Result<QXmppMucRoomConfig>> QXmppMucRoomV2::requestRoomConfig(bool wat
     auto &oq = std::get<MucOwnerQuery>(result);
     auto config = oq.form ? QXmppMucRoomConfig::fromDataForm(*oq.form) : std::nullopt;
     if (!config) {
-        co_return QXmppError { u"Server returned an invalid or missing muc#roomconfig form."_s };
+        co_return QXmppError { u"Server returned an invalid or missing muc#roomconfig form."_s, Muc::Error::ProtocolViolation };
     }
     data->roomConfig = config;
     data->updatePassword(*config);
@@ -4765,7 +4783,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &conf
     auto data = m_data;
     using enum MucRoomState;
     if (data->state != Creating && data->state != Joined) {
-        co_return QXmppError { u"Room is not in Creating or Joined state."_s };
+        co_return QXmppError { u"Room is not in Creating or Joined state."_s, Muc::Error::NotJoined };
     }
 
     // config may be gone when the coroutine resumes
@@ -4876,7 +4894,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::destroyRoom(const QString &reason, const QSt
     // The handle may be a temporary that is gone when the coroutine resumes.
     auto data = m_data;
     if (data->state != MucRoomState::Joined) {
-        co_return QXmppError { u"Room is not joined."_s };
+        co_return notJoinedError();
     }
 
     data->destroying = true;

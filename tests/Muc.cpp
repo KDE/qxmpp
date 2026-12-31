@@ -1151,6 +1151,7 @@ void tst_QXmppMuc::joinRoomTimeout()
     QTRY_VERIFY(task.isFinished());
     auto result = expectVariant<QXmppError>(task.result());
     QVERIFY(result.description.contains(u"timed out"_s));
+    QVERIFY(result.holdsType<TimeoutError>());
     // the service may have added us
     test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
 }
@@ -3204,6 +3205,7 @@ void tst_QXmppMuc::changeNicknameTimeout()
     QTRY_VERIFY(nickTask.isFinished());
     auto error = expectVariant<QXmppError>(nickTask.result());
     QVERIFY(error.description.contains(u"timed out"_s));
+    QVERIFY(error.holdsType<TimeoutError>());
     // Room should still be valid after a nick-change timeout
 }
 
@@ -4124,6 +4126,7 @@ void tst_QXmppMuc::leaveRoomTimeout()
     QTRY_VERIFY(leaveTask.isFinished());
     auto error = expectVariant<QXmppError>(leaveTask.result());
     QVERIFY(error.description.contains(u"timed out"_s));
+    QVERIFY(error.holdsType<TimeoutError>());
 }
 
 void tst_QXmppMuc::leaveRoomPresenceError()
@@ -4399,7 +4402,7 @@ void tst_QXmppMuc::rejoinAfterConnectionLoss()
     auto joinTask = muc->joinRoom(roomJid, u"thirdwitch"_s);
     QVERIFY(!joinTask.isFinished());
     auto otherNicknameTask = muc->joinRoom(roomJid, u"fifthwitch"_s);
-    expectFutureVariant<QXmppError>(otherNicknameTask);
+    QCOMPARE(expectFutureVariant<QXmppError>(otherNicknameTask).value<Muc::Error>(), Muc::Error::NicknameMismatch);
 
     test.setStreamManagementState(QXmppClient::NewStream);
     test.simulateConnected();
@@ -5680,7 +5683,7 @@ void tst_QXmppMuc::joinRoomNotFound()
 
     // joinRoom task must have failed
     QVERIFY(task.isFinished());
-    expectVariant<QXmppError>(task.result());
+    QCOMPARE(expectVariant<QXmppError>(task.result()).value<Muc::Error>(), Muc::Error::RoomNotFound);
 }
 
 void tst_QXmppMuc::createRoom()
@@ -5760,7 +5763,7 @@ void tst_QXmppMuc::createRoomAlreadyExists()
     test.injectPresence(selfPresence);
 
     QVERIFY(task.isFinished());
-    expectFutureVariant<QXmppError>(task);
+    QCOMPARE(expectFutureVariant<QXmppError>(task).value<Muc::Error>(), Muc::Error::RoomExists);
     // we have entered the existing room
     test.expect(u"<presence to='existing@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
 }
