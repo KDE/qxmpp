@@ -57,12 +57,18 @@ private:
     {
         qDebug() << "Connected. Joining room" << m_roomJid;
 
-        m_muc->joinRoom(m_roomJid, m_nick).then(this, [this](Result<Muc::Room> result) {
+        const auto handle = m_muc->room(m_roomJid);
+        if (!handle) {
+            qWarning() << "Invalid room JID:" << m_roomJid;
+            m_client.disconnectFromServer();
+            return;
+        }
+
+        handle->join(m_nick).then(this, [this, room = *handle](Result<> result) {
             if (const auto *error = std::get_if<QXmppError>(&result)) {
                 qWarning() << "Failed to join room:" << error->description;
                 return;
             }
-            auto room = std::get<Muc::Room>(std::move(result));
             qDebug() << "Joined room" << m_roomJid << "as" << room.nickname().value();
 
             // List participants already present
@@ -72,13 +78,13 @@ private:
             }
 
             // Observe subject changes reactively via QBindable
-            m_subjectNotifier = room.subject().addNotifier([this]() {
-                qDebug() << "Subject:" << m_muc->findRoom(m_roomJid).value().subject().value().text;
+            m_subjectNotifier = room.subject().addNotifier([room]() {
+                qDebug() << "Subject:" << room.subject().value().text;
             });
 
             // Observe joined state – e.g. to detect kicks or bans
-            m_joinedNotifier = room.joined().addNotifier([this]() {
-                qDebug() << "Joined state changed:" << m_muc->findRoom(m_roomJid).value().joined().value();
+            m_joinedNotifier = room.joined().addNotifier([room]() {
+                qDebug() << "Joined state changed:" << room.joined().value();
             });
 
             // Save a bookmark with autojoin enabled
@@ -102,8 +108,8 @@ private:
             });
 
             // Leave after 60 seconds
-            QTimer::singleShot(60000, this, [this]() {
-                m_muc->findRoom(m_roomJid).value().leave().then(this, [this](Result<> result) {
+            QTimer::singleShot(60000, this, [this, room]() {
+                room.leave().then(this, [this](Result<> result) {
                     if (const auto *error = std::get_if<QXmppError>(&result)) {
                         qWarning() << "Failed to leave room:" << error->description;
                         return;

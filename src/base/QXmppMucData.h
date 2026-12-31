@@ -373,7 +373,7 @@ enum class RoomRequirement {
 
     \brief Options for joining a \xep{0045}{Multi-User Chat} room.
 
-    \sa QXmpp::MucManager::joinRoom()
+    \sa QXmpp::Muc::Room::join()
     \since QXmpp 1.18
 */
 struct JoinOptions {
@@ -392,7 +392,7 @@ struct JoinOptions {
 
     \brief Error of joining a room that does not meet all requirements.
 
-    It is contained in the QXmppError of QXmpp::MucManager::joinRoom().
+    It is contained in the QXmppError of QXmpp::Muc::Room::join().
 
     \sa QXmpp::Muc::JoinOptions::requirements
     \since QXmpp 1.18
@@ -422,10 +422,10 @@ struct UnmetRequirementsError {
     \since QXmpp 1.18
 
     \value NotJoined The room is not joined, or it has been left before the request finished.
+    \value AlreadyJoined The room is already joined.
     \value JoinInProgress The room is already being joined or created.
-    \value NicknameMismatch The room is already being joined with another nickname.
-    \value RoomNotFound The room to join does not exist. The service created a new one instead, which
-    has been cancelled.
+    \value RoomNotFound The room does not exist. When joining, the service created a new one instead,
+    which has been cancelled.
     \value RoomExists The room to create already exists.
     \value OccupantNotPresent The occupant has left the room.
     \value InviteeBanned The user to invite is banned from the room, see
@@ -436,8 +436,8 @@ struct UnmetRequirementsError {
 */
 enum class Error {
     NotJoined,
+    AlreadyJoined,
     JoinInProgress,
-    NicknameMismatch,
     RoomNotFound,
     RoomExists,
     OccupantNotPresent,

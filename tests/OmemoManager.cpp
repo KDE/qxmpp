@@ -526,7 +526,8 @@ void tst_QXmppOmemoManager::testMucMessage()
     member.setAffiliation(QXmpp::Muc::Affiliation::Member);
     expectVariant<QXmpp::Success>(awaitTask(room.setAffiliations({ member })));
 
-    auto bobRoom = expectVariant<Muc::Room>(awaitTask(m_bob.mucManager->joinRoom(room.jid(), u"bob"_s)));
+    auto bobRoom = m_bob.mucManager->room(room.jid()).value();
+    expectVariant<QXmpp::Success>(awaitTask(bobRoom.join(u"bob"_s)));
     QTRY_VERIFY_WITH_TIMEOUT(room.occupants().size() >= 2, 20'000);
 
     // the sender is resolved before the decryption

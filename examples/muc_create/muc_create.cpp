@@ -114,7 +114,7 @@ private:
             qDebug() << "Created locked room" << m_room->jid();
 
             // addNotifier() only reports future changes, and joined() is already true by the
-            // time a joinRoom() task resolves, so read the current value once as well.
+            // time the task of Room::join() resolves, so read the current value once as well.
             reportJoined();
             m_joinedNotifier = m_room->joined().addNotifier([this]() { reportJoined(); });
 

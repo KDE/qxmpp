@@ -1796,8 +1796,7 @@ QXmppTask<bool> QXmppMixManagerPrivate::isJoinedChannel(QString jid)
 bool QXmppMixManagerPrivate::isJoinedMucRoom(const QString &jid) const
 {
     if (auto *mucManager = client ? client->findExtension<MucManager>() : nullptr) {
-        // a handle of a left room may still exist
-        if (auto room = mucManager->findRoom(jid); room && room->state().value() != Muc::RoomState::NotJoined) {
+        if (auto room = mucManager->room(jid); room && room->state().value() != Muc::RoomState::NotJoined) {
             return true;
         }
     }

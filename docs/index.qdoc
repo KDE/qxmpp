@@ -42,7 +42,8 @@ QXmppTask supports \c co_await, making sequential async code straightforward:
 \code
 QXmppTask<void> MyManager::doSomething()
 {
-    auto result = co_await muc->joinRoom("room@conference.example.org", "MyNick").withContext(this);
+    auto room = muc->room(u"room@conference.example.org"_s).value();
+    auto result = co_await room.join(u"MyNick"_s).withContext(this);
     if (auto *err = std::get_if<QXmppError>(&result)) {
         qWarning() << "Join failed:" << err->description;
         co_return;
@@ -54,7 +55,7 @@ QXmppTask<void> MyManager::doSomething()
 Alternatively, use \c .then() to attach a callback:
 
 \code
-muc->joinRoom("room@conference.example.org", "MyNick").then(this, [](auto result) {
+room.join(u"MyNick"_s).then(this, [](auto result) {
     if (auto *err = std::get_if<QXmppError>(&result)) {
         qWarning() << "Join failed:" << err->description;
     }
@@ -72,7 +73,7 @@ QXmpp::Muc::Room is the primary example — room info, config, and participant s
 as bindable properties that update automatically when the server reports changes:
 
 \code
-auto room = *muc->findRoom("room@conference.example.org");
+auto room = muc->room(u"room@conference.example.org"_s).value();
 // the avatar is kept up to date as long as the watch exists
 m_avatarWatch = room.watchAvatar();
 

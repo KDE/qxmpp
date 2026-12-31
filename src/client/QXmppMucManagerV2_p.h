@@ -70,6 +70,8 @@ struct MucManagerPrivate {
     // Room lifetime — see the big header comment on activeRooms/inactiveRooms above.
     std::shared_ptr<QXmpp::Private::MucRoomData> lookupRoom(const QString &jid);
     std::shared_ptr<QXmpp::Private::MucRoomData> createOrReviveRoom(const QXmpp::Jid &roomJid);
+    std::shared_ptr<QXmpp::Private::MucRoomData> findOrAddRoom(const QXmpp::Jid &roomJid);
+    std::shared_ptr<QXmpp::Private::MucRoomData> newRoom(const QXmpp::Jid &roomJid);
     void deactivateRoom(const QString &jid);
     void handleConnectionLost();
     void suspendRoom(QXmpp::Private::MucRoomData &data);
@@ -83,6 +85,7 @@ struct MucManagerPrivate {
 
     // MUC Core
     void fetchRoomInfo(const QString &roomJid);
+    void updateRoomInfo(QXmpp::Private::MucRoomData &data, const QXmppDiscoInfo &info);
     void finishJoin(const QString &roomJid, QXmpp::Private::MucRoomData &data);
     void fetchAvatar(const QString &roomJid);
     QXmppTask<QXmpp::Result<QXmpp::Private::MucOwnerQuery>> sendOwnerFormRequest(const QString &roomJid);
@@ -95,8 +98,6 @@ struct MucManagerPrivate {
     void throwRoomError(const QString &roomJid, QXmppError &&error, std::optional<QXmpp::Muc::LeaveReason> rejoinReason = {});
     void sendJoinPresence(QXmpp::Private::MucRoomData &data);
     void startJoinTimer(QXmpp::Private::MucRoomData &data);
-    QXmpp::Result<QXmpp::Muc::Room> checkRequirements(const std::shared_ptr<QXmpp::Private::MucRoomData> &data, const QList<QXmpp::Muc::RoomRequirement> &requirements);
-    QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> checkRequirements(QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> join, std::shared_ptr<QXmpp::Private::MucRoomData> data, QList<QXmpp::Muc::RoomRequirement> requirements);
     void handleJoinTimeout(const QString &roomJid);
     void handleHistoryIdleTimeout(const QString &roomJid);
     void finishRoomHistory(const QString &roomJid, QXmpp::Private::MucRoomData &data);

@@ -166,17 +166,15 @@ public:
     void setSelfPingSilenceThreshold(std::chrono::milliseconds threshold);
 
     /*!
-        Returns a handle for the tracked room at \a jid, or \c std::nullopt if the room is not
-        tracked. This does not join the room or send any request.
+        Returns a handle for the room at \a jid, or \c std::nullopt if \a jid is no valid JID. The
+        resource of occupant JIDs is ignored.
 
-        A room is tracked from the start of joinRoom() or createRoom() until it is left, and its
-        state is kept up to date automatically in the meantime. A left room is still returned
-        as long as another handle to it exists, with its last known state.
+        This does not join the room or send any request, use QXmpp::Muc::Room::state() to check
+        whether the room is joined. All handles of a room refer to the same state. The last known
+        state of a room that is not joined is kept as long as a handle exists.
     */
-    std::optional<QXmpp::Muc::Room> findRoom(const QString &jid) const;
+    std::optional<QXmpp::Muc::Room> room(const QString &jid) const;
 
-    QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> joinRoom(const QString &jid, const QString &nickname,
-                                                        const QXmpp::Muc::JoinOptions &options = {});
     QXmppTask<QXmpp::Result<bool>> isMucRoom(QString jid);
     QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> createRoom(QString serviceJid,
                                                           QString nickname,
@@ -213,7 +211,8 @@ public:
         Rooms are rejoined automatically when the connection is lost and the stream is not
         resumed, see \l{Rejoining rooms}. If rejoining fails, it is emitted with the reason of the
         failure, e.g. \c LeaveReason::Banned, or \c LeaveReason::RejoinFailed if it is unknown or the
-        room did not answer. The error is set then. Rooms still being joined are not rejoined, their joinRoom() tasks fail instead.
+        room did not answer. The error is set then. Rooms still being
+        joined are not rejoined, the tasks of QXmpp::Muc::Room::join() fail instead.
 
         After QXmppClient::disconnectFromServer(), it is emitted with
         \c LeaveReason::ConnectionLost for each joined room, and the rooms are not rejoined.
@@ -248,7 +247,7 @@ public:
         Direct invitations can be sent by anyone, so the same rules as for messages of unknown
         senders should be applied. Mediated ones are only accepted from rooms.
 
-        The user is not yet in the room at this point. Call joinRoom() to accept
+        The user is not yet in the room at this point. Call QXmpp::Muc::Room::join() to accept
         or declineInvitation() to decline.
 
         \since QXmpp 1.18
@@ -291,8 +290,7 @@ namespace QXmpp::Muc {
 
     \brief Handle to a \xep{0045}{Multi-User Chat} room. Copies refer to the same room.
 
-    A handle is obtained from QXmpp::MucManager::joinRoom(), QXmpp::MucManager::createRoom(), or
-    QXmpp::MucManager::findRoom(). It owns a strong reference to the underlying room state so its
+    A handle is obtained from QXmpp::MucManager::room() or QXmpp::MucManager::createRoom(). It owns a strong reference to the underlying room state so its
     QBindable getters are always safe to read — the state lives as long as any handle does.
 
     \section1 Lifetime
@@ -392,6 +390,9 @@ public:
     QXmppTask<QXmpp::Result<>> setSubject(const QString &subject) const;
     QXmppTask<QXmpp::Result<>> setNickname(const QString &nickname) const;
     QXmppTask<QXmpp::Result<>> setPresence(QXmppPresence presence) const;
+    QXmppTask<QXmpp::Result<>> join(const QString &nickname, const QXmpp::Muc::JoinOptions &options = {}) const;
+    QXmppTask<QXmpp::Result<>> waitForJoined() const;
+    QXmppTask<QXmpp::Result<>> requestRoomInfo() const;
     QXmppTask<QXmpp::Result<>> leave() const;
 
     QXmppTask<QXmpp::Result<>> moderateMessage(const QString &stanzaId, const QString &reason = {}) const;

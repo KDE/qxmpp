@@ -2059,7 +2059,8 @@ void tst_QXmppMixManager::testMucRoomWithChannelJid()
     auto *muc = client.addNewExtension<QXmpp::MucManager>();
 
     // a service provides a MUC room and a MIX channel with the same JID, the room is joined
-    auto joinTask = muc->joinRoom(u"coven@mix.shakespeare.example"_s, u"thirdwitch"_s);
+    auto room = muc->room(u"coven@mix.shakespeare.example"_s).value();
+    auto joinTask = room.join(u"thirdwitch"_s);
     const auto infoId = client.expectPacketRandomOrder(
         u"<iq id='qx1' to='coven@mix.shakespeare.example' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
     client.ignore();  // presence
@@ -2076,7 +2077,7 @@ void tst_QXmppMixManager::testMucRoomWithChannelJid()
                               "</x></presence>");
     client.injectPresence(selfPresence);
     client.injectMessage(u"<message from='coven@mix.shakespeare.example' type='groupchat'><subject>Test</subject></message>"_s);
-    auto room = expectFutureVariant<QXmpp::Muc::Room>(joinTask);
+    expectFutureVariant<QXmpp::Success>(joinTask);
     QXmppPresence occupant;
     parsePacket(occupant, "<presence from='coven@mix.shakespeare.example/firstwitch'>"
                           "<x xmlns='http://jabber.org/protocol/muc#user'>"
@@ -2113,7 +2114,6 @@ void tst_QXmppMixManager::testMucRoomWithChannelJid()
                                "</x></presence>");
     client.injectPresence(leavePresence);
     expectFutureVariant<QXmpp::Success>(leaveTask);
-    QVERIFY(muc->findRoom(u"coven@mix.shakespeare.example"_s));
     QCOMPARE(receivedSender(client, u"coven@mix.shakespeare.example/123457"_s), u"hag67@shakespeare.example"_s);
 }
 

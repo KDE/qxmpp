@@ -19,7 +19,7 @@ subject, room info, room configuration, participant roles and derived permission
 The simplest use is a plain read. This is always safe and never needs any bookkeeping:
 
 \code
-auto room = *muc->findRoom(u"room@conference.example.org"_s);
+auto room = muc->room(u"room@conference.example.org"_s).value();
 qDebug() << room.subject().value().text;
 \endcode
 
@@ -60,7 +60,7 @@ private:
 \c addNotifier() only fires on \e future changes. It does not report the value the property
 already has. That matters whenever the interesting transition happens before you get a chance to
 observe it — for example QXmpp::Muc::Room::joined(), which is already \c true by the time the
-QXmpp::MucManager::joinRoom() task resolves.
+QXmpp::Muc::Room::join() task resolves.
 
 The straightforward fix is to read the value once yourself and let the notifier report every
 later change:
