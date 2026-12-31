@@ -255,6 +255,7 @@ enum class SendMode {
 struct SendOptions {
     SendMode mode = SendMode::UploadFirst;
     std::optional<UploadFilename> uploadFilename = {};
+    QString correctedArchiveId = {};
 };
 
 struct UploadOptions {

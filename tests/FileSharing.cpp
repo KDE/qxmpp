@@ -3811,6 +3811,8 @@ private:
     Q_SLOT void attachSourcesGroupChatWithoutStanzaId();
     Q_SLOT void attachSourcesGroupChatFallback_data();
     Q_SLOT void attachSourcesGroupChatFallback();
+    Q_SLOT void attachSourcesCorrection_data();
+    Q_SLOT void attachSourcesCorrection();
     Q_SLOT void attachSourcesUnconfirmed_data();
     Q_SLOT void attachSourcesUnconfirmed();
     Q_SLOT void fallbacksDisabled();
@@ -4913,6 +4915,69 @@ void tst_QXmppFileSharingManager::attachSourcesGroupChat()
     QCOMPARE(target.chat->toString(), ROOM_JID.toString());
     QVERIFY(target.groupChat);
     QCOMPARE(target.id, u"room-id-0"_s);
+}
+
+void tst_QXmppFileSharingManager::attachSourcesCorrection_data()
+{
+    QTest::addColumn<bool>("groupChat");
+    QTest::addColumn<QString>("correctedArchiveId");
+
+    QTest::newRow("chat") << false << QString();
+    QTest::newRow("group chat") << true << u"room-original"_s;
+    QTest::newRow("group chat without stanza ID") << true << QString();
+}
+
+void tst_QXmppFileSharingManager::attachSourcesCorrection()
+{
+    QFETCH(bool, groupChat);
+    QFETCH(QString, correctedArchiveId);
+
+    QObject owner;
+    QStringList stanzaIds;
+    if (groupChat) {
+        confirmGroupChatMessages(*client, owner, stanzaIds);
+    }
+    // the corrected message has a stanza ID, so the room is not asked whether it assigns them
+    client->addNewExtension<QXmppDiscoveryManager>();
+
+    const bool sourcesLater = !groupChat || !correctedArchiveId.isEmpty();
+    httpProvider->autoFinish = !sourcesLater;
+    QXmppMessage message({}, groupChat ? ROOM_JID.toString() : u"alice@example.org"_s, u"Holidays"_s);
+    message.setType(groupChat ? QXmppMessage::GroupChat : QXmppMessage::Chat);
+    message.setId(u"correction-id"_s);
+    message.setReplaceId(u"original-id"_s);
+    auto sending = manager->sendFiles(std::move(message), { FileToSend { RESOURCE_FILE } }, { .mode = SendMode::AttachSources, .correctedArchiveId = correctedArchiveId });
+    auto task = sending.result();
+    if (sourcesLater) {
+        httpProvider->reportSlowProgress();
+    }
+    QTRY_VERIFY(client->hasPacket());
+    const auto main = takeMessage(*client);
+    QCOMPARE(main.replaceId(), u"original-id"_s);
+    acknowledge(*client, 1);
+
+    if (sourcesLater) {
+        // XEP-0308: receivers refer to the corrected message
+        QVERIFY(main.sharedFiles().constFirst().httpSources().isEmpty());
+        httpProvider->finish(0, std::any(HttpProvider::createSource(0)));
+        const auto attachment = takeMessage(*client);
+        QCOMPARE(attachment.attachId(), groupChat ? correctedArchiveId : u"original-id"_s);
+        QVERIFY(attachment.replaceId().isEmpty());
+        acknowledge(*client, 2);
+    } else {
+        // without the stanza ID of the corrected message, the message contains the sources
+        QCOMPARE(main.sharedFiles().constFirst().httpSources().size(), 1);
+    }
+    client->expectNoPacket();
+
+    QVERIFY(task.isFinished());
+    const auto sent = unwrap(expectFutureVariant<FilesSent>(task).message);
+    const auto target = AttachTarget::fromSent(sent);
+    QCOMPARE(target.id, groupChat ? QString() : u"original-id"_s);
+    if (groupChat) {
+        const auto archiveId = QXmppStanzaId { u"room-original"_s, ROOM_JID.toString() };
+        QCOMPARE(AttachTarget::fromMessage(sent.message(), sent.encryption(), archiveId).id, u"room-original"_s);
+    }
 }
 
 void tst_QXmppFileSharingManager::attachSourcesUnconfirmed_data()
