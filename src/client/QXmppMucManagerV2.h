@@ -8,6 +8,7 @@
 #include "QXmppClientExtension.h"
 #include "QXmppDiscoveryManager.h"
 #include "QXmppMessage.h"
+#include "QXmppMessageContext.h"
 #include "QXmppMucData.h"
 #include "QXmppMucForms.h"
 #include "QXmppPresence.h"
@@ -17,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <variant>
+#include <vector>
 
 class QXmppDataForm;
 namespace QXmpp::Private {
@@ -34,6 +36,34 @@ namespace QXmpp::Muc {
 
 class Occupant;
 class Room;
+
+/*!
+    \struct QXmpp::Muc::History
+    \inmodule QXmpp
+    \inheaderfile QXmppMucManagerV2.h
+
+    \brief Discussion history a \xep{0045}{Multi-User Chat} room sent when it was joined.
+
+    \sa QXmpp::MucManager::roomHistoryReceived()
+    \since QXmpp 1.18
+*/
+struct History {
+    History(QString roomJid, std::vector<Messages::Context> messages)
+        : roomJid(std::move(roomJid)), messages(std::move(messages)) { }
+    // otherwise, Qt tries to copy the messages
+    History(const History &) = delete;
+    History(History &&) = default;
+    History &operator=(const History &) = delete;
+    History &operator=(History &&) = default;
+
+    /*! JID of the room. */
+    QString roomJid;
+    /*!
+        Messages in the order they were sent by the room, usually from old to new. The contexts
+        contain e.g. the real JID of the sender and whether decrypting a message failed.
+    */
+    std::vector<Messages::Context> messages;
+};
 
 /*!
     \struct QXmpp::Muc::Service
@@ -160,13 +190,15 @@ public:
     */
     Q_SIGNAL void removedFromRoom(const QString &roomJid, const QXmpp::Muc::Removal &removal);
     /*!
-        Emitted with the discussion history \a messages received for the room at \a roomJid
-        during joining.
+        Emitted with the discussion \a history of a room received during joining.
 
-        The messages have been decrypted like the messages received after joining, which are
-        delivered via QXmppClient::messageReceived().
+        The messages have been processed like the messages received after joining, which are
+        delivered via QXmppClient::messageReceived(), i.e. they have been decrypted and passed to
+        the QXmpp::Messages::Received hook.
+
+        QXmpp::Muc::History can not be copied, so only direct connections are possible.
     */
-    Q_SIGNAL void roomHistoryReceived(const QString &roomJid, const QList<QXmppMessage> &messages);
+    Q_SIGNAL void roomHistoryReceived(const QXmpp::Muc::History &history);
     /*!
         Emitted when a voice \a request is received in the joined moderated room at \a roomJid.
 
@@ -204,7 +236,7 @@ protected:
     void onUnregistered(QXmppClient *client) override;
 
 private:
-    bool handleMessage(const QXmppMessage &, bool encrypted = false, const std::optional<QXmpp::Jid> &senderJid = {});
+    bool handleMessage(QXmpp::Messages::Context &context);
     QXmppTask<QXmpp::Result<QString>> requestUniqueRoomId(QString serviceJid);
     QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> createRoomAtJid(const QString &roomJid, const QString &nickname);
 

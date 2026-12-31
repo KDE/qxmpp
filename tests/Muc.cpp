@@ -11,6 +11,7 @@
 #include "QXmppMamManager.h"
 #include "QXmppMessage.h"
 #include "QXmppMessageContext.h"
+#include "QXmppMessageContext_p.h"
 #include "QXmppMessageRetraction.h"
 #include "QXmppMessages.h"
 #include "QXmppMucData_p.h"
@@ -35,13 +36,25 @@
 using namespace QXmpp;
 using namespace QXmpp::Private;
 
+static QList<QXmppMessage> historyMessages(const Muc::History &history)
+{
+    return transform<QList<QXmppMessage>>(history.messages, [](const auto &context) { return context.message(); });
+}
+
 class tst_QXmppMuc : public QObject
 {
     Q_OBJECT
 
 public:
     // for the helper functions, handleMessage() is private
-    static bool handleMessage(MucManager *muc, const QXmppMessage &message, bool encrypted = false) { return muc->handleMessage(message, encrypted); }
+    static bool handleMessage(MucManager *muc, const QXmppMessage &message, bool encrypted = false)
+    {
+        Messages::Context context(QXmppMessage(message), Messages::Origin::Stream);
+        if (encrypted) {
+            Private::MessageContextAccess::d(context).encryptionNamespace = u"urn:xmpp:omemo:2"_s;
+        }
+        return muc->handleMessage(context);
+    }
 
 private:
     // PEP bookmarks
@@ -1259,8 +1272,9 @@ void tst_QXmppMuc::joinRoomWithHistoryMessages()
 
     QString historyRoomJid;
     QStringList historyBodies;
-    QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const QString &roomJid, const QList<QXmppMessage> &messages) {
-        historyRoomJid = roomJid;
+    QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const Muc::History &history) {
+        historyRoomJid = history.roomJid;
+        const auto messages = historyMessages(history);
         for (const auto &message : messages) {
             historyBodies.append(message.body());
         }
@@ -1320,7 +1334,8 @@ void tst_QXmppMuc::joinRoomWithoutSubject()
     muc->d->historyIdleTimeout = std::chrono::milliseconds(300);
 
     QList<QXmppMessage> history;
-    QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const QString &, const QList<QXmppMessage> &messages) {
+    QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const Muc::History &roomHistory) {
+        const auto messages = historyMessages(roomHistory);
         history = messages;
     });
 
@@ -1355,7 +1370,8 @@ void tst_QXmppMuc::joinRoomWithoutSubjectLiveMessage()
     connectWithoutServices(test);
 
     qsizetype historySize = 0;
-    QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const QString &, const QList<QXmppMessage> &messages) {
+    QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const Muc::History &roomHistory) {
+        const auto messages = historyMessages(roomHistory);
         historySize = messages.size();
     });
     QStringList received;
@@ -4446,7 +4462,8 @@ void tst_QXmppMuc::rejoinAfterConnectionLoss()
     QVERIFY(!joinTask.isFinished());
 
     QList<QXmppMessage> history;
-    QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const QString &, const QList<QXmppMessage> &messages) {
+    QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const Muc::History &roomHistory) {
+        const auto messages = historyMessages(roomHistory);
         history = messages;
     });
     test.inject(u"<iq id='"_s + infoId + u"' from='coven@chat.shakespeare.lit' type='result'>"
@@ -8132,7 +8149,8 @@ void tst_QXmppMuc::occupantIdStrippedMessage()
     test.injectPresence(selfPresence);
 
     QList<QXmppMessage> history;
-    QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const QString &, const QList<QXmppMessage> &messages) {
+    QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const Muc::History &roomHistory) {
+        const auto messages = historyMessages(roomHistory);
         history = messages;
     });
     test.injectMessage(u"<message from='coven@chat.shakespeare.lit/firstwitch' type='groupchat'>"
@@ -8258,8 +8276,10 @@ void tst_QXmppMuc::occupantIdMessageBeforeRoomInfo()
         return QXmpp::HookResult::Continue;
     });
     QList<QXmppMessage> history;
-    QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const QString &, const QList<QXmppMessage> &messages) {
+    QObject::connect(muc, &MucManager::roomHistoryReceived, muc, [&](const Muc::History &roomHistory) {
+        const auto messages = historyMessages(roomHistory);
         QVERIFY(!joinTask.isFinished());
+        QCOMPARE(roomHistory.messages.at(0).senderJid(), u"crone1@shakespeare.lit"_jid);
         history = messages;
     });
     QList<QXmppMessage> received;

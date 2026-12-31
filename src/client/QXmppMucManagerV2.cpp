@@ -237,7 +237,7 @@ struct MucRoomData {
     std::unordered_map<QString, std::shared_ptr<MucOccupantData>> occupants;
     std::optional<QXmppPromise<Result<Muc::Room>>> joinPromise;
     std::optional<QXmppPromise<Result<Muc::Room>>> createPromise;
-    QList<QXmppMessage> historyMessages;
+    std::vector<Messages::Context> historyMessages;
     std::unique_ptr<QTimer, DeleteLaterDeleter> joinTimer;
     // restarted by each message of the discussion history
     std::unique_ptr<QTimer, DeleteLaterDeleter> historyTimer;
@@ -1047,7 +1047,7 @@ MucManager::MucManager()
         if (context.origin() == Messages::Origin::CarbonSent) {
             return HookResult::Continue;
         }
-        return handleMessage(context.message(), !context.encryptionNamespace().isEmpty(), context.senderJid()) ? HookResult::Stop : HookResult::Continue;
+        return handleMessage(context) ? HookResult::Stop : HookResult::Continue;
     },
                                     HookSequence::Late);
     hooks().add<Disco::CollectInfo>([](QList<QString> &features, auto &) {
@@ -1457,23 +1457,26 @@ QXmppTask<Result<Muc::Room>> MucManager::createRoomAtJid(const QString &requeste
 
 // Room-authoritative elements, like the subject and status codes, are not accepted from end-to-end
 // encrypted messages: they may come from the encrypted content, which the room can not check.
-bool MucManager::handleMessage(const QXmppMessage &uncheckedMessage, bool encrypted, const std::optional<Jid> &senderJid)
+bool MucManager::handleMessage(Messages::Context &context)
 {
-    const auto type = uncheckedMessage.type();
-    auto bareFrom = jidBare(uncheckedMessage.from());
+    auto &message = context.message();
+    const auto encrypted = !context.encryptionNamespace().isEmpty();
+    const auto &senderJid = context.senderJid();
+    const auto type = message.type();
+    auto bareFrom = jidBare(message.from());
 
     // Invitations, any type is allowed (XEP-0249 does not define one), but not groupchat and error.
     if (type != QXmppMessage::GroupChat && type != QXmppMessage::Error) {
         // XEP-0045 §7.8.2: Mediated invitations, only from the room itself, not from occupants.
         // Checked first: services may also include the jabber:x:conference element of direct
         // invitations for compatibility (implementation note of §7.8.2).
-        if (const auto &ue = uncheckedMessage.mucUserQuery(); ue && ue->invite() && !ue->invite()->from().isEmpty() &&
-            jidResource(uncheckedMessage.from()).isEmpty()) {
-            d->handleInvitation(uncheckedMessage);
+        if (const auto &ue = message.mucUserQuery(); ue && ue->invite() && !ue->invite()->from().isEmpty() &&
+            jidResource(message.from()).isEmpty()) {
+            d->handleInvitation(message);
             return true;
         }
         // XEP-0249: Direct MUC Invitations
-        if (auto inv = uncheckedMessage.mucDirectInvitation(); inv && !inv->jid().isEmpty()) {
+        if (auto inv = message.mucDirectInvitation(); inv && !inv->jid().isEmpty()) {
             // XEP-0249 §4: "If a client receives an invitation to a room in which the user is
             // already an occupant, the client SHOULD silently discard the invitation." Own
             // invitations sent by other devices are discarded, too.
@@ -1481,13 +1484,13 @@ bool MucManager::handleMessage(const QXmppMessage &uncheckedMessage, bool encryp
                 Q_EMIT invitationReceived({
                                               .kind = Muc::Invitation::Kind::Direct,
                                               .roomJid = inv->jid(),
-                                              .inviterJid = uncheckedMessage.from(),
+                                              .inviterJid = message.from(),
                                               .password = inv->password(),
                                               .reason = inv->reason(),
                                               .isContinuation = inv->isContinue(),
                                               .thread = inv->thread(),
                                           },
-                                          uncheckedMessage);
+                                          message);
             }
             return true;
         }
@@ -1506,14 +1509,9 @@ bool MucManager::handleMessage(const QXmppMessage &uncheckedMessage, bool encryp
     auto &data = *room;
 
     // Strip occupant ID if the room does not support XEP-0421 to prevent occupant ID injection.
-    auto message = [&]() {
-        if (data.stripOccupantIds() && !uncheckedMessage.mucOccupantId().isEmpty()) {
-            auto msg = uncheckedMessage;
-            msg.setMucOccupantId({});
-            return msg;
-        }
-        return uncheckedMessage;
-    }();
+    if (data.stripOccupantIds()) {
+        message.setMucOccupantId({});
+    }
 
     // Error responses to sent messages are handled by resolveSender(), the ones to subject
     // changes here.
@@ -1579,11 +1577,11 @@ bool MucManager::handleMessage(const QXmppMessage &uncheckedMessage, bool encryp
             if (!message.body().isEmpty()) {
                 data.lastMessageTime = sentTime(message);
             }
-            data.historyMessages.append(message);
             // the room itself may send notifications without a delay
             if (data.historyTimer && message.stamp().isValid()) {
                 data.historyTimer->start(d->historyIdleTimeout);
             }
+            data.historyMessages.push_back(std::move(context));
         }
         return true;
     case MucRoomState::Joined: {
@@ -2739,13 +2737,13 @@ void MucManagerPrivate::finishJoin(const QString &roomJid, MucRoomData &data)
     data.lastActivity = std::chrono::steady_clock::now();
     rescheduleSelfPing();
 
-    auto history = std::move(data.historyMessages);
+    auto history = std::exchange(data.historyMessages, {});
     // a rejoin has no promise
     auto promise = std::exchange(data.joinPromise, {});
 
     if (!data.supportsOccupantIds) {
-        for (auto &message : history) {
-            message.setMucOccupantId({});
+        for (auto &context : history) {
+            context.message().setMucOccupantId({});
         }
     }
     const auto room = activeRooms.at(roomJid);
@@ -2755,8 +2753,8 @@ void MucManagerPrivate::finishJoin(const QString &roomJid, MucRoomData &data)
     for (const auto &occupant : changes.joined) {
         Q_EMIT q->occupantJoined(roomJid, Muc::Occupant(occupant));
     }
-    if (!history.isEmpty()) {
-        Q_EMIT q->roomHistoryReceived(roomJid, history);
+    if (!history.empty()) {
+        Q_EMIT q->roomHistoryReceived(Muc::History { roomJid, std::move(history) });
     }
     if (promise) {
         promise->finish(Muc::Room(room));
