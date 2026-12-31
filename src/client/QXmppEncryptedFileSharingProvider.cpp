@@ -70,6 +70,11 @@ auto QXmppEncryptedFileSharingProvider::downloadFile(const std::any &source,
         qFatal("QXmppEncryptedFileSharingProvider::downloadFile can only handle QXmppEncryptedFileSource sources");
     }
 
+    if (encryptedSource.httpSources().isEmpty()) {
+        reportFinished(QXmppError { u"The encrypted file has no source"_s, {} });
+        return {};
+    }
+
     auto output = std::make_unique<Encryption::DecryptionDevice>(std::move(target), encryptedSource.cipher(), encryptedSource.key(), encryptedSource.iv());
 
     // find provider for source of encrypted file
