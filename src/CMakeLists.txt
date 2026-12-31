@@ -309,6 +309,8 @@ set(SOURCE_FILES
     client/QXmppEntityTimeManager.cpp
     client/QXmppExternalServiceDiscoveryManager.cpp
     client/QXmppFileDownloadNames.cpp
+    client/QXmppFileSharingDeprecated.cpp
+    client/QXmppFileSharingHandles.cpp
     client/QXmppFileSharingManager.cpp
     client/QXmppFileSharingReceiving.cpp
     client/QXmppHttpFileSharingProvider.cpp
