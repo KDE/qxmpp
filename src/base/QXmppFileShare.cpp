@@ -170,7 +170,7 @@ void QXmppFileSourcesAttachment::toXml(QXmpp::Private::XmlWriter &writer) const
 {
     writer.write(Element {
         { u"sources", ns_sfs },
-        Attribute { u"id", d->id },
+        OptionalAttribute { u"id", d->id },
         d->sources,
     });
 }

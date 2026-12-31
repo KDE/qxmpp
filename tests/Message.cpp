@@ -1776,6 +1776,19 @@ void tst_QXmppMessage::testFileSharing()
     QCOMPARE(sources.httpSources().first().url(), QUrl::fromEncoded("https://download.montague.lit/4a771ac1-f0b2-4a4a-9700-f2a26fa2bb67/spaced%20file.jpg"));
     QCOMPARE(sources.httpSources().first().url().path(), u"/4a771ac1-f0b2-4a4a-9700-f2a26fa2bb67/spaced file.jpg"_s);
     serializePacket(message, xml);
+
+    // XEP-0447, Attaching a source: no ID for a message with a single file without ID
+    xml = "<message id='adding-single' to='juliet@shakespeare.lit' from='romeo@montague.lit/resource' type='normal'>"
+          "<sources xmlns='urn:xmpp:sfs:0'>"
+          "<url-data xmlns='http://jabber.org/protocol/url-data' target='https://download.montague.lit/photo1.jpg'/>"
+          "</sources>"
+          "</message>";
+    message = {};
+
+    parsePacket(message, xml);
+    QCOMPARE(message.fileSourcesAttachments().size(), 1);
+    QVERIFY(message.fileSourcesAttachments().first().id().isEmpty());
+    serializePacket(message, xml);
 }
 
 void tst_QXmppMessage::testEncryptedFileSource()
