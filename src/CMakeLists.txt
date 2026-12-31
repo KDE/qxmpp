@@ -310,6 +310,7 @@ set(SOURCE_FILES
     client/QXmppExternalServiceDiscoveryManager.cpp
     client/QXmppFileDownloadNames.cpp
     client/QXmppFileSharingManager.cpp
+    client/QXmppFileSharingReceiving.cpp
     client/QXmppHttpFileSharingProvider.cpp
     client/QXmppHttpUploadManager.cpp
     client/QXmppLocalNetwork.cpp
