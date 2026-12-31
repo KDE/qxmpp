@@ -141,8 +141,8 @@ QXmppCallPrivate::QXmppCallPrivate(const QString &jid, const QString &sid, QXmpp
         state = QXmppCall::FinishedState;
     };
 
-    removeIf(videoCodecs, std::not_fn(isCodecSupported));
-    removeIf(audioCodecs, std::not_fn(isCodecSupported));
+    videoCodecs = supportedVideoCodecs();
+    audioCodecs = supportedAudioCodecs();
 
     pipeline = gst_pipeline_new(nullptr);
     if (!pipeline) {
@@ -274,19 +274,6 @@ GstCaps *QXmppCallPrivate::ptMap(uint sessionId, uint pt)
     }
     q->warning(u"Remote party %1 transmits wrong %2 payload for call %3"_s.arg(jid, stream->media(), sid));
     return nullptr;
-}
-
-bool QXmppCallPrivate::isFormatSupported(const QString &codecName)
-{
-    return GstElementFactoryPtr(gst_element_factory_find(codecName.toLatin1().data())) != nullptr;
-}
-
-bool QXmppCallPrivate::isCodecSupported(const GstCodec &codec)
-{
-    return isFormatSupported(codec.gstPay) &&
-        isFormatSupported(codec.gstDepay) &&
-        isFormatSupported(codec.gstEnc) &&
-        isFormatSupported(codec.gstDec);
 }
 
 bool QXmppCallPrivate::handleDescription(QXmppCallStream *stream, const QXmppJingleIq::Content &content)
@@ -557,7 +544,7 @@ QXmppCallStream *QXmppCallPrivate::createStream(const QString &media, const QStr
         return nullptr;
     }
 
-    if (!isFormatSupported(u"rtpbin"_s)) {
+    if (!checkGstFeature("rtpbin"_L1)) {
         q->warning(u"The rtpbin GStreamer plugin is missing. Calls are not possible."_s);
         return nullptr;
     }

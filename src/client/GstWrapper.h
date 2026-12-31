@@ -9,6 +9,7 @@
 // Qt includes need to come before gst includes
 // otherwise they interfere and cause errors on MSVC
 #include <QLatin1String>
+#include <QString>
 #include <gst/gst.h>
 // clang-format on
 #include <memory>
@@ -83,6 +84,11 @@ enum class GstDtlsConnectionState {
 bool checkGstFeature(QLatin1String feature);
 GCharPtr getCharProperty(gpointer object, QLatin1String propertyName);
 int getIntProperty(gpointer, QLatin1String propertyName, int defaultValue = -1);
+// Creates an element from a description like "x264enc tune=zerolatency bitrate=512". Unlike with
+// gst_parse_launch(), properties that do not exist are ignored. Which ones are available depends on the
+// version of GStreamer and for hardware encoders also on the device and its driver.
+GstElement *createElement(const QString &description);
+bool isElementAvailable(const QString &description);
 void linkPads(GstPad *srcPad, GstPad *sinkPad);
 
 }  // namespace QXmpp::Private

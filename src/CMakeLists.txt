@@ -372,7 +372,7 @@ if(WITH_GSTREAMER)
     set(INSTALL_HEADER_FILES
         ${INSTALL_HEADER_FILES} client/QXmppCall.h client/QXmppCallManager.h client/QXmppCallStream.h)
     target_sources(${QXMPP_TARGET}_internal
-        PRIVATE client/GstWrapper.cpp client/QXmppCall.cpp client/QXmppCallManager.cpp client/QXmppCallStream.cpp)
+        PRIVATE client/GstCodec.cpp client/GstWrapper.cpp client/QXmppCall.cpp client/QXmppCallManager.cpp client/QXmppCallStream.cpp)
     target_link_libraries(${QXMPP_TARGET}_internal PUBLIC PkgConfig::GStreamer)
 endif()
 

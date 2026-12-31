@@ -372,13 +372,10 @@ void QXmppCallStreamPrivate::addEncoder(QXmppCallPrivate::GstCodec &codec)
     }
     g_object_set(pay, "pt", codec.pt, "ssrc", localSsrc, nullptr);
 
-    GstElement *encoder = gst_element_factory_make(codec.gstEnc.data(), nullptr);
+    GstElement *encoder = createElement(codec.gstEnc);
     if (!encoder) {
         qFatal("Failed to create encoder");
         return;
-    }
-    for (auto &encProp : std::as_const(codec.encProps)) {
-        g_object_set(encoder, encProp.name.data(), encProp.value, nullptr);
     }
 
     gst_bin_add_many(GST_BIN(encoderBin), queue, encoder, pay, nullptr);
