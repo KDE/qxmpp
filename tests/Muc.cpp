@@ -7126,7 +7126,6 @@ void tst_QXmppMuc::invitationReceived()
     joinTestRoom(test, muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s);
 
     QSignalSpy spy(muc, &MucManager::invitationReceived);
-    QSignalSpy directSpy(muc, &MucManager::directInvitationReceived);
 
     auto invitation = [](const QString &roomJid) {
         return u"<message from='"_s + roomJid + u"' to='hecate@shakespeare.lit'>"
@@ -7149,24 +7148,26 @@ void tst_QXmppMuc::invitationReceived()
     QVERIFY(tst_QXmppMuc::handleMessage(muc, msg));
     test.expectNoPacket();
     QCOMPARE(spy.count(), 0);
-    QCOMPARE(directSpy.count(), 0);
 
     parsePacket(msg, invitation(u"darkcave@chat.shakespeare.lit"_s).toUtf8());
     tst_QXmppMuc::handleMessage(muc, msg);
     test.expect(u"<iq id='qx1' to='darkcave@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
     injectRoomInfo(test, u"darkcave@chat.shakespeare.lit"_s, u"<feature var='http://jabber.org/protocol/muc'/>"_s);
 
-    QCOMPARE(directSpy.count(), 0);
     QCOMPARE(spy.count(), 1);
-    QCOMPARE(spy.at(0).at(0).toString(), u"darkcave@chat.shakespeare.lit");
-    auto invite = spy.at(0).at(1).value<QXmpp::Muc::Invite>();
-    QCOMPARE(invite.from(), u"crone1@shakespeare.lit/desktop");
-    QCOMPARE(invite.reason(), u"Hey Hecate!");
-    QVERIFY(invite.isContinue());
-    QCOMPARE(invite.thread(), u"e0ffe42b28561960c6b12b944a092794b9683a38");
-    QCOMPARE(spy.at(0).at(2).toString(), u"cauldronburn");
+    const Muc::Invitation expected {
+        .kind = Muc::Invitation::Kind::Mediated,
+        .roomJid = u"darkcave@chat.shakespeare.lit"_s,
+        .inviterJid = u"crone1@shakespeare.lit/desktop"_s,
+        .password = u"cauldronburn"_s,
+        .reason = u"Hey Hecate!"_s,
+        .isContinuation = true,
+        .thread = u"e0ffe42b28561960c6b12b944a092794b9683a38"_s,
+    };
+    QCOMPARE(spy.at(0).at(0).value<Muc::Invitation>(), expected);
 
     // occupants can not fake invitations of the room
+    msg = {};
     parsePacket(msg,
                 "<message from='coven@chat.shakespeare.lit/firstwitch' to='hecate@shakespeare.lit' type='normal'>"
                 "<x xmlns='http://jabber.org/protocol/muc#user'>"
@@ -7204,12 +7205,12 @@ void tst_QXmppMuc::invitationReceivedUnknownRoom()
     injectRoomInfo(test, u"coven@chat.shakespeare.lit"_s, u"<feature var='http://jabber.org/protocol/muc'/>"_s);
 
     QCOMPARE(spy.count(), 1);
-    QCOMPARE(spy.at(0).at(0).toString(), u"coven@chat.shakespeare.lit");
-    auto invite = spy.at(0).at(1).value<QXmpp::Muc::Invite>();
-    QCOMPARE(invite.from(), u"crone1@shakespeare.lit/desktop");
-    QCOMPARE(invite.reason(), u"Join us!");
-    QVERIFY(spy.at(0).at(2).toString().isEmpty());
-    QCOMPARE(spy.at(0).at(3).value<QXmppMessage>().from(), u"coven@chat.shakespeare.lit");
+    const auto invitation = spy.at(0).at(0).value<Muc::Invitation>();
+    QCOMPARE(invitation.roomJid, u"coven@chat.shakespeare.lit"_s);
+    QCOMPARE(invitation.inviterJid, u"crone1@shakespeare.lit/desktop"_s);
+    QCOMPARE(invitation.reason, u"Join us!"_s);
+    QVERIFY(invitation.password.isEmpty());
+    QCOMPARE(spy.at(0).at(1).value<QXmppMessage>().from(), u"coven@chat.shakespeare.lit");
 
     // other users can not fake the inviting user
     parsePacket(msg,
@@ -7251,11 +7252,12 @@ void tst_QXmppMuc::declineInvitation()
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<MucManager>();
 
-    QXmpp::Muc::Decline decline;
-    decline.setTo(u"crone1@shakespeare.lit/desktop"_s);
-    decline.setReason(u"Too busy."_s);
-
-    auto task = muc->declineInvitation(u"coven@chat.shakespeare.lit"_s, decline);
+    Muc::Invitation invitation {
+        .kind = Muc::Invitation::Kind::Mediated,
+        .roomJid = u"coven@chat.shakespeare.lit"_s,
+        .inviterJid = u"crone1@shakespeare.lit/desktop"_s,
+    };
+    auto task = muc->declineInvitation(invitation, u"Too busy."_s);
     test.expect(u"<message to='coven@chat.shakespeare.lit' type='normal'>"
                 "<x xmlns='http://jabber.org/protocol/muc#user'>"
                 "<decline to='crone1@shakespeare.lit/desktop'>"
@@ -7264,6 +7266,11 @@ void tst_QXmppMuc::declineInvitation()
                 "</x>"
                 "</message>"_s);
     QVERIFY(!task.isFinished());
+
+    invitation.kind = Muc::Invitation::Kind::Direct;
+    task = muc->declineInvitation(invitation);
+    expectFutureVariant<QXmppError>(task);
+    test.expectNoPacket();
 }
 
 void tst_QXmppMuc::invitationDeclined()
@@ -7314,7 +7321,7 @@ void tst_QXmppMuc::directInvitationReceived()
     auto *muc = test.addNewExtension<MucManager>();
     test.addNewExtension<QXmppCarbonManagerV2>();
 
-    QSignalSpy spy(muc, &MucManager::directInvitationReceived);
+    QSignalSpy spy(muc, &MucManager::invitationReceived);
 
     QXmppMessage msg;
     parsePacket(msg,
@@ -7329,13 +7336,16 @@ void tst_QXmppMuc::directInvitationReceived()
     tst_QXmppMuc::handleMessage(muc, msg);
 
     QCOMPARE(spy.count(), 1);
-    auto invitation = spy.at(0).at(0).value<Muc::DirectInvitation>();
-    QCOMPARE(invitation.jid(), u"darkcave@macbeth.shakespeare.lit");
-    QCOMPARE(invitation.password(), u"cauldronburn");
-    QCOMPARE(invitation.reason(), u"Hey Hecate, this is the place for all good witches!");
-    QVERIFY(invitation.isContinue());
-    QCOMPARE(invitation.thread(), u"e0ffe42b28561960c6b12b944a092794b9683a38");
-    QCOMPARE(spy.at(0).at(1).toString(), u"crone1@shakespeare.lit/desktop");
+    const Muc::Invitation expected {
+        .kind = Muc::Invitation::Kind::Direct,
+        .roomJid = u"darkcave@macbeth.shakespeare.lit"_s,
+        .inviterJid = u"crone1@shakespeare.lit/desktop"_s,
+        .password = u"cauldronburn"_s,
+        .reason = u"Hey Hecate, this is the place for all good witches!"_s,
+        .isContinuation = true,
+        .thread = u"e0ffe42b28561960c6b12b944a092794b9683a38"_s,
+    };
+    QCOMPARE(spy.at(0).at(0).value<Muc::Invitation>(), expected);
 
     // any type except groupchat and error (XEP-0249 does not define one)
     auto direct = [&](const QString &from, const QString &type, const QString &roomJid = u"darkcave@macbeth.shakespeare.lit"_s) {
@@ -7504,6 +7514,7 @@ void tst_QXmppMuc::sendDirectInvitationMembersOnly()
     auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit/broom"_s);
     answerAffiliationLists(test, { { u"member"_s, { u"crone1@shakespeare.lit"_s } }, { u"owner"_s, { u"crone2@shakespeare.lit"_s } } });
     QVERIFY(!task.isFinished());
+    answerOutcasts(test, {});
     answerIq(test, grantHecateMembership);
     expectInvitation(test, u"<message to='hecate@shakespeare.lit/broom' type='normal'>"
                            u"<x xmlns='jabber:x:conference' jid='coven@chat.shakespeare.lit'/>"
@@ -7515,7 +7526,7 @@ void tst_QXmppMuc::sendDirectInvitationMembersOnly()
         QVERIFY(test.takePacket().contains(u"jabber:x:conference"_s));
     }
 
-    // banned users are granted membership again (XEP-0045 §9.1)
+    // banned users are only granted membership again on request (XEP-0045 §9.1)
     QXmppMessage banMessage;
     parsePacket(banMessage,
                 "<message from='coven@chat.shakespeare.lit'>"
@@ -7523,11 +7534,16 @@ void tst_QXmppMuc::sendDirectInvitationMembersOnly()
                 "</message>");
     QVERIFY(handleMessage(muc, banMessage));
     task = room.sendDirectInvitation(u"crone1@shakespeare.lit"_s);
+    answerOutcasts(test, { u"crone1@shakespeare.lit"_s });
+    QCOMPARE(expectFutureVariant<QXmppError>(task).value<Muc::Error>(), Muc::Error::InviteeBanned);
+    test.expectNoPacket();
+    task = room.invite(u"crone1@shakespeare.lit"_s, { .allowUnban = true });
     answerIq(test, u"<item affiliation=\"member\" jid=\"crone1@shakespeare.lit\"/>"_s);
     QVERIFY(test.takePacket().contains(u"jabber:x:conference"_s));
 
     // the membership could not be granted
     task = room.sendDirectInvitation(u"crone3@shakespeare.lit"_s);
+    answerOutcasts(test, {});
     const auto packet = test.takePacket();
     QVERIFY(packet.contains(u"crone3@shakespeare.lit"_s));
     static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
@@ -7548,6 +7564,7 @@ void tst_QXmppMuc::sendDirectInvitationListsForbidden()
     // admins may not retrieve the owners, membership is granted anyway
     auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
     answerAffiliationLists(test, {}, u"owner"_s);
+    answerOutcasts(test, {});
     answerIq(test, grantHecateMembership);
     QVERIFY(test.takePacket().contains(u"jabber:x:conference"_s));
     test.expectNoPacket();
@@ -7590,14 +7607,14 @@ void tst_QXmppMuc::invite()
     auto room = joinRoomAs(test, muc, u"none"_s);
 
     // open rooms: direct invitation only
-    auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
+    auto task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s });
     expectInvitation(test, directInvitation);
     test.expectNoPacket();
 
     // e.g. with an ID for storing the invitation before sending it
     QXmppMessage message;
     message.setId(u"invitation1"_s);
-    task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s, message);
+    task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s }, message);
     QCOMPARE(expectInvitation(test, directInvitation).id(), u"invitation1"_s);
     acknowledgeSent(test);
     auto sent = expectFutureVariant<QXmppMessage>(task);
@@ -7621,8 +7638,9 @@ void tst_QXmppMuc::inviteMembersOnly()
     auto room = joinRoomAs(test, muc, u"admin"_s, membersOnlyInfo);
 
     // admins grant membership and send a direct invitation, the arguments are gone meanwhile
-    auto task = room.invite(QString::fromUtf8("hecate@shakespeare.lit"), QString::fromUtf8("Hi"));
+    auto task = room.invite(QString::fromUtf8("hecate@shakespeare.lit"), { .reason = QString::fromUtf8("Hi") });
     answerAffiliationLists(test, {});
+    answerOutcasts(test, {});
     answerIq(test, grantHecateMembership);
     expectInvitation(test, directInvitation);
     test.expectNoPacket();
@@ -7643,7 +7661,7 @@ void tst_QXmppMuc::inviteAsMember()
     // the room grants membership for the mediated invitation, the direct one reaches all clients
     QXmppMessage message;
     message.setId(u"invitation1"_s);
-    auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s, message);
+    auto task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s }, message);
     QVERIFY(expectInvitation(test, mediatedInvitation).id() != u"invitation1"_s);
     QCOMPARE(expectInvitation(test, directInvitation).id(), u"invitation1"_s);
     test.expectNoPacket();
@@ -7656,7 +7674,7 @@ void tst_QXmppMuc::inviteAsMember()
     test2.addNewExtension<QXmppDiscoveryManager>();
     auto *muc2 = test2.addNewExtension<MucManager>();
     auto room2 = joinRoomAs(test2, muc2, u"member"_s, membersOnlyInfo);
-    task = room2.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
+    task = room2.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s });
     expectFutureVariant<QXmppError>(task);
     test2.expectNoPacket();
 }
@@ -7673,7 +7691,7 @@ void tst_QXmppMuc::invitePasswordUnknown()
     QXmppMessage message;
     message.setId(u"invitation1"_s);
     message.setBody(u"Join us!"_s);
-    auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s, message);
+    auto task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s }, message);
     answerOutcasts(test);
     QCOMPARE(expectInvitation(test, mediatedInvitation).id(), u"invitation1"_s);
     test.expectNoPacket();
@@ -7745,8 +7763,13 @@ void tst_QXmppMuc::inviteBanned()
     auto *muc = test.addNewExtension<MucManager>();
     auto room = joinRoomAs(test, muc, u"admin"_s);
 
-    // admins unban invitees in open rooms
-    auto task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
+    // bans are only removed on request
+    auto task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s });
+    answerOutcasts(test, { u"crone1@shakespeare.lit"_s, u"hecate@shakespeare.lit"_s });
+    QCOMPARE(expectFutureVariant<QXmppError>(task).value<Muc::Error>(), Muc::Error::InviteeBanned);
+    test.expectNoPacket();
+
+    task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s, .allowUnban = true });
     answerOutcasts(test, { u"crone1@shakespeare.lit"_s, u"hecate@shakespeare.lit"_s });
     QVERIFY(!task.isFinished());
     answerIq(test, u"<query xmlns=\"http://jabber.org/protocol/muc#admin\"><item affiliation=\"none\" jid=\"hecate@shakespeare.lit\"/></query>"_s);
@@ -7754,13 +7777,13 @@ void tst_QXmppMuc::inviteBanned()
     test.expectNoPacket();
 
     // not banned
-    task = room.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
+    task = room.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s });
     answerOutcasts(test, { u"crone1@shakespeare.lit"_s });
     expectInvitation(test, directInvitation);
     test.expectNoPacket();
 
     // the ban could not be removed
-    task = room.sendDirectInvitation(u"crone1@shakespeare.lit"_s);
+    task = room.invite(u"crone1@shakespeare.lit"_s, { .allowUnban = true });
     answerOutcasts(test, { u"crone1@shakespeare.lit"_s });
     static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
     const auto packet = test.takePacket();
@@ -7776,7 +7799,7 @@ void tst_QXmppMuc::inviteBanned()
     test2.addNewExtension<QXmppDiscoveryManager>();
     auto *muc2 = test2.addNewExtension<MucManager>();
     auto room2 = joinRoomAs(test2, muc2, u"member"_s);
-    task = room2.invite(u"hecate@shakespeare.lit"_s, u"Hi"_s);
+    task = room2.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s });
     expectInvitation(test2, directInvitation);
     test2.expectNoPacket();
 }

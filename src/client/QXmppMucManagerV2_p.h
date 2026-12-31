@@ -113,8 +113,9 @@ struct MucManagerPrivate {
     QXmppTask<QXmpp::Result<>> requestAffiliations(QXmpp::Private::MucRoomData &data);
     QXmppTask<void> fetchAffiliations(QString roomJid, uint64_t sessionId);
     bool isJoined(const QXmpp::Private::MucRoomData &data) const;
-    QXmppTask<QXmpp::Result<>> grantMembership(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString inviteeJid);
-    QXmppTask<QXmpp::Result<>> admitInvitee(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString inviteeJid);
+    QXmppTask<QXmpp::Result<>> grantMembership(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString inviteeJid, bool allowUnban);
+    QXmppTask<QXmpp::Result<>> admitInvitee(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString inviteeJid, bool allowUnban);
+    QXmppTask<QXmpp::Result<bool>> isBanned(std::shared_ptr<QXmpp::Private::MucRoomData> data, QString jid);
     QXmppTask<QXmpp::Result<QXmppMessage>> sendDirectInvitation(const QXmpp::Private::MucRoomData &data, const QString &to, QXmpp::Muc::DirectInvitation invitation, QXmppMessage message);
     QXmppTask<QXmpp::Result<QXmppMessage>> sendMediatedInvitation(const QXmpp::Private::MucRoomData &data, QXmpp::Muc::Invite invite, QXmppMessage message);
     QXmppTask<QXmpp::Result<QXmppMessage>> sendInvitation(QXmppMessage message);

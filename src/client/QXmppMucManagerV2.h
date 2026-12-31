@@ -178,19 +178,17 @@ public:
     */
     Q_SIGNAL void voiceRequestReceived(const QString &roomJid, const QXmpp::Muc::VoiceRequest &request);
     /*!
-        Emitted when a mediated \a invite is received from the room at \a roomJid, protected by
-        the given \a password (if any), in \a message.
+        Emitted when an \a invitation to a room is received in \a message.
 
-        It is only emitted if service discovery shows that the sender is a room. The inviting user
-        (QXmpp::Muc::Invite::from()) is only claimed by the room, which could fake it. It should not
-        be used to decide whether the invitation is trusted, e.g. via the roster.
+        Direct invitations can be sent by anyone, so the same rules as for messages of unknown
+        senders should be applied. Mediated ones are only accepted from rooms.
 
         The user is not yet in the room at this point. Call joinRoom() to accept
         or declineInvitation() to decline.
 
-        \since QXmpp 1.16
+        \since QXmpp 1.18
     */
-    Q_SIGNAL void invitationReceived(const QString &roomJid, const QXmpp::Muc::Invite &invite, const QString &password, const QXmppMessage &message);
+    Q_SIGNAL void invitationReceived(const QXmpp::Muc::Invitation &invitation, const QXmppMessage &message);
     /*!
         Emitted when the room at \a roomJid reports that an invitee declined an invitation via
         \a decline in \a message.
@@ -199,17 +197,7 @@ public:
     */
     Q_SIGNAL void invitationDeclined(const QString &roomJid, const QXmpp::Muc::Decline &decline, const QXmppMessage &message);
 
-    /*!
-        Emitted when a \xep{0249}{Direct MUC Invitations} \a invitation is received.
-
-        The \a from is the full JID of the user who sent the invitation, and \a message is the
-        full message stanza it was received in.
-
-        \since QXmpp 1.16
-    */
-    Q_SIGNAL void directInvitationReceived(const QXmpp::Muc::DirectInvitation &invitation, const QString &from, const QXmppMessage &message);
-
-    QXmppTask<QXmpp::Result<>> declineInvitation(const QString &roomJid, QXmpp::Muc::Decline decline);
+    QXmppTask<QXmpp::Result<>> declineInvitation(const QXmpp::Muc::Invitation &invitation, const QString &reason = {});
 
 protected:
     void onRegistered(QXmppClient *client) override;
@@ -358,7 +346,7 @@ public:
     QXmppTask<QXmpp::Result<>> requestVoice() const;
     QXmppTask<QXmpp::Result<>> approveVoiceRequest(const QXmpp::Muc::VoiceRequest &request) const;
     QXmppTask<QXmpp::Result<>> denyVoiceRequest(const QXmpp::Muc::VoiceRequest &request) const;
-    QXmppTask<QXmpp::Result<QXmppMessage>> invite(QString jid, QString reason = {}, QXmppMessage message = {}) const;
+    QXmppTask<QXmpp::Result<QXmppMessage>> invite(QString jid, QXmpp::Muc::InviteOptions options = {}, QXmppMessage message = {}) const;
     QXmppTask<QXmpp::Result<QXmppMessage>> sendDirectInvitation(QString to, QXmpp::Muc::DirectInvitation invitation = {}, QXmppMessage message = {}) const;
     QXmppTask<QXmpp::Result<QXmppMessage>> sendMediatedInvitation(QXmpp::Muc::Invite invite, QXmppMessage message = {}) const;
 

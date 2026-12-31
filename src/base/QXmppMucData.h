@@ -428,6 +428,8 @@ struct UnmetRequirementsError {
     has been cancelled.
     \value RoomExists The room to create already exists.
     \value OccupantNotPresent The occupant has left the room.
+    \value InviteeBanned The user to invite is banned from the room, see
+    QXmpp::Muc::InviteOptions::allowUnban.
     \value ProtocolViolation The service sent an invalid response.
     \value ManagerUnavailable The manager has been destroyed or removed from the client.
 */
@@ -438,6 +440,7 @@ enum class Error {
     RoomNotFound,
     RoomExists,
     OccupantNotPresent,
+    InviteeBanned,
     ProtocolViolation,
     ManagerUnavailable,
 };
@@ -683,6 +686,76 @@ private:
     QString m_to;
     QString m_from;
     QString m_reason;
+};
+
+/*!
+    \struct QXmpp::Muc::Invitation
+    \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
+
+    \brief Received invitation to a \xep{0045}{Multi-User Chat} room.
+
+    \sa QXmpp::MucManager::invitationReceived()
+    \since QXmpp 1.18
+*/
+struct Invitation {
+    /*!
+        \enum QXmpp::Muc::Invitation::Kind
+
+        \value Direct The invitation was sent by the inviting user directly
+        (\xep{0249}{Direct MUC Invitations}).
+        \value Mediated The invitation was sent via the room (\xep{0045}{Multi-User Chat} §7.8.2).
+    */
+    enum class Kind {
+        Direct,
+        Mediated,
+    };
+
+    /*! How the invitation was sent. */
+    Kind kind = Kind::Direct;
+    /*! JID of the room. */
+    QString roomJid = {};
+    /*!
+        JID of the inviting user, may be a full JID. For mediated invitations, it is only claimed by
+        the room, which could fake it. It should not be used to decide whether the invitation is
+        trusted then, e.g. via the roster.
+    */
+    QString inviterJid = {};
+    /*! Password of the room, if any. */
+    QString password = {};
+    /*! Human-readable reason, if any. */
+    QString reason = {};
+    /*! Whether the room continues a one-to-one chat. */
+    bool isContinuation = false;
+    /*! Thread ID of the continued one-to-one chat, if any. */
+    QString thread = {};
+
+    /*! Returns true if both are equal. */
+    bool operator==(const Invitation &) const = default;
+};
+
+/*!
+    \struct QXmpp::Muc::InviteOptions
+    \inmodule QXmpp
+    \inheaderfile QXmppMucData.h
+
+    \brief Options for inviting a user to a \xep{0045}{Multi-User Chat} room.
+
+    \sa QXmpp::Muc::Room::invite()
+    \since QXmpp 1.18
+*/
+struct InviteOptions {
+    /*! Human-readable reason. */
+    QString reason = {};
+    /*!
+        Whether a ban of the invitee is removed. Otherwise, inviting banned users fails with
+        QXmpp::Muc::Error::InviteeBanned, e.g. to ask the user for a confirmation and try again.
+    */
+    bool allowUnban = false;
+    /*! Whether the room continues a one-to-one chat. */
+    bool isContinuation = false;
+    /*! Thread ID of the continued one-to-one chat, only sent if isContinuation is \c true. */
+    QString thread = {};
 };
 
 /*!
