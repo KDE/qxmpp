@@ -308,6 +308,7 @@ set(SOURCE_FILES
     client/QXmppE2eeProvider.cpp
     client/QXmppEntityTimeManager.cpp
     client/QXmppExternalServiceDiscoveryManager.cpp
+    client/QXmppFileDownloadNames.cpp
     client/QXmppFileSharingManager.cpp
     client/QXmppHttpFileSharingProvider.cpp
     client/QXmppHttpUploadManager.cpp
