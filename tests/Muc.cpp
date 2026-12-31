@@ -195,6 +195,7 @@ private:
     Q_SLOT void invitationDeclined();
     Q_SLOT void directInvitationReceived();
     Q_SLOT void sendDirectInvitation();
+    Q_SLOT void sendDirectInvitationUnprotectedRoom();
     Q_SLOT void sendDirectInvitationMembersOnly();
     Q_SLOT void sendDirectInvitationListsForbidden();
     Q_SLOT void sendDirectInvitationNotAllowed();
@@ -7025,6 +7026,24 @@ void tst_QXmppMuc::invitationReceivedUnknownRoom()
                 u"<query xmlns='http://jabber.org/protocol/disco#info'><identity category='account' type='registered'/></query>"
                 u"</iq>"_s);
     QCOMPARE(spy.count(), 1);
+
+    // services are no rooms, other entities may announce the feature
+    parsePacket(msg,
+                "<message from='chat.shakespeare.lit' to='hecate@shakespeare.lit'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'><invite from='crone1@shakespeare.lit/desktop'/></x>"
+                "</message>");
+    tst_QXmppMuc::handleMessage(muc, msg);
+    test.expectNoPacket();
+    parsePacket(msg,
+                "<message from='iago@shakespeare.lit' to='hecate@shakespeare.lit'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'><invite from='crone1@shakespeare.lit/desktop'/></x>"
+                "</message>");
+    tst_QXmppMuc::handleMessage(muc, msg);
+    test.ignore();
+    test.inject(u"<iq id='qx1' from='iago@shakespeare.lit' type='result'>"
+                u"<query xmlns='http://jabber.org/protocol/disco#info'><identity category='client' type='pc'/><feature var='http://jabber.org/protocol/muc'/></query>"
+                u"</iq>"_s);
+    QCOMPARE(spy.count(), 1);
 }
 
 void tst_QXmppMuc::declineInvitation()
@@ -7218,7 +7237,7 @@ void tst_QXmppMuc::sendDirectInvitation()
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
     test.addNewExtension<QXmppDiscoveryManager>();
     auto *muc = test.addNewExtension<QXmppMucManagerV2>();
-    auto room = joinRoomAs(test, muc, u"none"_s, {}, u"cauldronburn"_s);
+    auto room = joinRoomAs(test, muc, u"none"_s, u"<feature var='muc_passwordprotected'/>"_s, u"cauldronburn"_s);
 
     // the room JID and the password used for joining are filled in
     Muc::DirectInvitation inv(u"darkcave@macbeth.shakespeare.lit"_s, {}, u"Hey Hecate!"_s, true, u"thread123"_s);
@@ -7258,6 +7277,21 @@ void tst_QXmppMuc::sendDirectInvitation()
     task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
     expectFutureVariant<QXmppError>(task);
     test.expectNoPacket();
+}
+
+void tst_QXmppMuc::sendDirectInvitationUnprotectedRoom()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinRoomAs(test, muc, u"none"_s, {}, u"cauldronburn"_s);
+
+    // the password was not needed and is not disclosed
+    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    expectInvitation(test, u"<message to='hecate@shakespeare.lit' type='normal'>"
+                           u"<x xmlns='jabber:x:conference' jid='coven@chat.shakespeare.lit'/>"
+                           u"</message>"_s);
 }
 
 void tst_QXmppMuc::sendDirectInvitationMembersOnly()

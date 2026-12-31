@@ -95,7 +95,7 @@ public:
 
     QXmppTask<QXmpp::Result<QXmppMucRoomV2>> joinRoom(const QString &jid, const QString &nickname,
                                                       const QXmpp::Muc::JoinOptions &options = {});
-    QXmppTask<QXmpp::Result<bool>> isMucRoom(const QString &jid);
+    QXmppTask<QXmpp::Result<bool>> isMucRoom(QString jid);
     QXmppTask<QXmpp::Result<QXmppMucRoomV2>> createRoom(QString serviceJid,
                                                         QString nickname,
                                                         std::optional<QString> roomId = std::nullopt);

@@ -488,6 +488,9 @@ struct MucRoomData {
     // The password for rejoining and direct invitations, also after changes of the configuration
     void updatePassword(const QXmppMucRoomConfig &config)
     {
+        if (const auto passwordProtected = config.isPasswordProtected()) {
+            isPasswordProtected = *passwordProtected;
+        }
         if (config.isPasswordProtected() == false) {
             joinOptions.password.clear();
         } else if (const auto password = config.password(); password && !password->isEmpty()) {
@@ -671,6 +674,15 @@ static std::optional<QXmppError> unmetRequirementsError(const MucRoomData &data,
         u"The room does not support required features: "_s + missingFeatures.join(u", "_s),
         Muc::UnmetRequirementsError { std::move(unmet) }
     };
+}
+
+// Whether a JID with this disco#info is a room. A MUC service advertises the same identity and
+// feature, so a localpart is required to tell them apart (XEP-0045 §6.2 vs §6.4).
+static bool isRoomInfo(const QString &jid, const QXmppDiscoInfo &info)
+{
+    const auto identities = info.identities();
+    return !jidLocalpart(jid).isEmpty() && info.features().contains(ns_muc) &&
+        std::ranges::any_of(identities, [](const auto &identity) { return identity.category() == u"conference"; });
 }
 
 // The nickname as it is used in the JIDs of the room (RFC 7622 §3.4).
@@ -903,8 +915,8 @@ static Result<QString> normalizeNickname(const Jid &roomJid, const QString &nick
 
     \list
     \li Direct invitations (\xep{0249}{Direct MUC Invitations}) are sent to the invitee directly
-        via QXmppMucRoomV2::sendDirectInvitation(). They contain the password of the room if one
-        has been used for joining. In members-only rooms, the invitee is granted membership
+        via QXmppMucRoomV2::sendDirectInvitation(). They contain the password used for
+        joining if the room is password-protected. In members-only rooms, the invitee is granted membership
         first, which requires QXmppMucRoomV2::canSetAffiliations(). This also unbans banned
         users, as admins and owners do in open rooms.
     \li Mediated invitations (\xep{0045}{Multi-User Chat} §7.8.2) are sent via the room with
@@ -1131,15 +1143,14 @@ static std::variant<Jid, QXmppError> parseRoomJid(const QString &jid)
 
     \since QXmpp 1.17
 */
-QXmppTask<Result<bool>> QXmppMucManagerV2::isMucRoom(const QString &jid)
+QXmppTask<Result<bool>> QXmppMucManagerV2::isMucRoom(QString jid)
 {
     auto *disco = client()->findExtension<QXmppDiscoveryManager>();
     if (!disco) {
         co_return QXmppError { u"QXmppDiscoveryManager is not registered."_s };
     }
 
-    // A MUC service advertises the same identity and feature as a room, so require a localpart
-    // to tell a room from the service hosting it (XEP-0045 §6.2 vs §6.4).
+    // no room, see isRoomInfo()
     if (jidLocalpart(jid).isEmpty()) {
         co_return false;
     }
@@ -1154,17 +1165,7 @@ QXmppTask<Result<bool>> QXmppMucManagerV2::isMucRoom(const QString &jid)
         co_return std::move(*error);
     }
 
-    const auto &info = std::get<QXmppDiscoInfo>(result);
-    if (!info.features().contains(ns_muc)) {
-        co_return false;
-    }
-    const auto identities = info.identities();
-    for (const auto &identity : identities) {
-        if (identity.category() == u"conference") {
-            co_return true;
-        }
-    }
-    co_return false;
+    co_return isRoomInfo(jid, std::get<QXmppDiscoInfo>(result));
 }
 
 // XEP-0307: Unique Room Names for Multi-User Chat
@@ -1590,19 +1591,21 @@ QXmppMucManagerV2Private::QXmppMucManagerV2Private(QXmppMucManagerV2 *manager)
 // The inviting user is only claimed by the room, so any other sender could fake it.
 void QXmppMucManagerV2Private::handleInvitation(const QXmppMessage &message)
 {
-    auto emitInvitation = [this, message, roomJid = jidBare(message.from())]() {
-        const auto userQuery = message.mucUserQuery();
-        Q_EMIT q->invitationReceived(roomJid, *userQuery->invite(), userQuery->password(), message);
-    };
+    const auto roomJid = jidBare(message.from());
+    // no request for JIDs that can not be a room
+    if (jidLocalpart(roomJid).isEmpty()) {
+        return;
+    }
     // XEP-0249 §4 (the same applies to mediated invitations): "If a client receives an invitation
     // to a room in which the user is already an occupant, the client SHOULD silently discard the
     // invitation."
-    if (activeRooms.contains(jidBare(message.from()))) {
+    if (activeRooms.contains(roomJid)) {
         return;
     }
-    disco()->info(jidBare(message.from())).then(q, [emitInvitation](auto &&result) {
-        if (!hasError(result) && getValue(result).features().contains(ns_muc)) {
-            emitInvitation();
+    disco()->info(roomJid).then(q, [this, message, roomJid](auto &&result) {
+        if (!hasError(result) && isRoomInfo(roomJid, getValue(result))) {
+            const auto userQuery = message.mucUserQuery();
+            Q_EMIT q->invitationReceived(roomJid, *userQuery->invite(), userQuery->password(), message);
         }
     });
 }
@@ -3283,7 +3286,8 @@ QXmppTask<Result<>> QXmppMucManagerV2Private::admitInvitee(std::shared_ptr<MucRo
 QXmppTask<Result<QXmppMessage>> QXmppMucManagerV2Private::sendDirectInvitation(const MucRoomData &data, const QString &to, Muc::DirectInvitation invitation, QXmppMessage message)
 {
     invitation.setJid(data.roomJid);
-    if (invitation.password().isEmpty()) {
+    // a password entered for a room without one could be the one of another room
+    if (invitation.password().isEmpty() && data.isPasswordProtected.value()) {
         invitation.setPassword(data.joinOptions.password);
     }
     message.setTo(to);
@@ -4598,7 +4602,8 @@ QXmppTask<Result<QXmppMessage>> QXmppMucRoomV2::invite(QString jid, QString reas
     Sends a direct invitation (\xep{0249}{Direct MUC Invitations}) to this room to \a to.
 
     Direct invitations are sent to the invitee directly, not via the room. The room JID and, if
-    not set in \a invitation, the password used to join the room are filled in. Further fields
+    the room is password-protected and no password is set in \a invitation, the password used to
+    join the room are filled in. Further fields
     like the reason can be set in \a invitation. The optional \a message can be used to set
     custom extensions on the message stanza; its \c to, \c type and invitation are overwritten.
 
