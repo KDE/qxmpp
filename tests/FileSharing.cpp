@@ -4964,9 +4964,13 @@ void tst_QXmppFileSharingManager::attachSourcesCorrection()
         QCOMPARE(attachment.attachId(), groupChat ? correctedArchiveId : u"original-id"_s);
         QVERIFY(attachment.replaceId().isEmpty());
         acknowledge(*client, 2);
+        // XEP-0424: retracted via the stanza ID assigned by the group chat
+        QCOMPARE(sending.files().constFirst().sourcesMessageId(), groupChat ? u"room-id-1"_s : attachment.originId());
+        QCOMPARE(attachment.originId(), attachment.id());
     } else {
         // without the stanza ID of the corrected message, the message contains the sources
         QCOMPARE(main.sharedFiles().constFirst().httpSources().size(), 1);
+        QVERIFY(sending.files().constFirst().sourcesMessageId().isEmpty());
     }
     client->expectNoPacket();
 
@@ -6546,19 +6550,23 @@ void tst_QXmppFileSharingManager::storedFile()
     const auto otherUrl = u"https://example.com/b?c=1&d=2"_s;
 
     // Known sources are not added again, but those of different senders are kept.
-    file.addSources(accepted(otherUrl, "bob"_ba, true), u"bob"_s);
-    file.addSources(accepted(otherUrl, "bob2"_ba, true), u"bob"_s);
-    file.addSources(accepted(otherUrl, "eve"_ba, true), u"eve <\"&"_s);
+    file.addSources(accepted(otherUrl, "bob"_ba, true), u"bob"_s, u"bob-1"_s);
+    file.addSources(accepted(otherUrl, "bob2"_ba, true), u"bob"_s, u"bob-2"_s);
+    file.addSources(accepted(otherUrl, "eve"_ba, true), u"eve <\"&"_s, u"eve-1"_s);
     QCOMPARE(file.thirdPartySources.size(), 2);
     QCOMPARE(file.thirdPartySources.at(0).senderId, u"bob"_s);
     QCOMPARE(keys(file.thirdPartySources.at(0).sources), QByteArrayList { "bob"_ba });
     QCOMPARE(keys(file.thirdPartySources.at(1).sources), QByteArrayList { "eve"_ba });
     QVERIFY(file.file.fileShare.httpSources().isEmpty());
+    // only the messages of the sender of the file are retracted with it
+    QVERIFY(file.sourcesMessageIds.isEmpty());
 
     // third parties can not replace the sources of the sender
-    file.addSources(accepted(url, "alice"_ba, false), u"alice"_s);
-    file.addSources(accepted(url, "bob"_ba, true), u"bob"_s);
+    file.addSources(accepted(url, "alice"_ba, false), u"alice"_s, u"alice-1"_s);
+    file.addSources(accepted(url, "alice"_ba, false), u"alice"_s, u"alice-1"_s);
+    file.addSources(accepted(url, "bob"_ba, true), u"bob"_s, u"bob-3"_s);
     QCOMPARE(keys(file.file.fileShare), QByteArrayList { "alice"_ba });
+    QCOMPARE(file.sourcesMessageIds, QList<QString> { u"alice-1"_s });
     QCOMPARE(keys(file.thirdPartySources.at(0).sources), QByteArrayList { "bob"_ba });
 
     QByteArray xml;
@@ -6566,8 +6574,9 @@ void tst_QXmppFileSharingManager::storedFile()
     file.toXml(&writer);
     const auto parsed = StoredFile::fromDom(xmlToDom(xml));
     QVERIFY(parsed);
-    QCOMPARE(parsed->uploaded.fileShare.metadata().filename(), u"a.txt"_s);
-    QCOMPARE(keys(parsed->uploaded.fileShare), QByteArrayList { "alice"_ba });
+    QCOMPARE(parsed->file.fileShare.metadata().filename(), u"a.txt"_s);
+    QCOMPARE(keys(parsed->file.fileShare), QByteArrayList { "alice"_ba });
+    QCOMPARE(parsed->sourcesMessageIds, QList<QString> { u"alice-1"_s });
     QCOMPARE(parsed->thirdPartySources.size(), 2);
     QCOMPARE(parsed->thirdPartySources.at(1).senderId, u"eve <\"&"_s);
     QCOMPARE(parsed->thirdPartySources.at(1).sources.httpSources().constFirst().url(), QUrl(otherUrl));
@@ -6595,10 +6604,14 @@ void tst_QXmppFileSharingManager::storedFile()
     changed = file;
     changed.file.addThumbnail("thumbnail"_ba, QMimeDatabase().mimeTypeForName(u"image/png"_s), QSize(1, 1));
     QVERIFY(changed != file);
+    changed = file;
+    changed.sourcesMessageIds.append(u"alice-2"_s);
+    QVERIFY(changed != file);
 
     // the sender attaches the same URL
-    file.addSources(accepted(otherUrl, "alice2"_ba, false), u"alice"_s);
+    file.addSources(accepted(otherUrl, "alice2"_ba, false), u"alice"_s, u"alice-2"_s);
     QCOMPARE(keys(file.file.fileShare), (QByteArrayList { "alice"_ba, "alice2"_ba }));
+    QCOMPARE(file.sourcesMessageIds, (QList<QString> { u"alice-1"_s, u"alice-2"_s }));
     QVERIFY(file.thirdPartySources.isEmpty());
 
     QVERIFY(!StoredFile::fromDom(xmlToDom(u"<stored-file xmlns='org.qxmpp.file-sharing'/>"_s)));

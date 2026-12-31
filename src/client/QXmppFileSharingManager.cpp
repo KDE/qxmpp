@@ -1003,6 +1003,8 @@ struct FileSharing::SendingFile::Data {
     bool cancelled = false;
     // the sources are being sent, so the file can not be cancelled anymore
     bool sourcesSending = false;
+    // the message that attached the sources, see SendingFile::sourcesMessageId()
+    QString sourcesMessageId;
     // implements SendingFile::cancel(), set while the files are being sent
     std::function<bool()> cancel;
 
@@ -1817,7 +1819,7 @@ QXmppTask<FileSharing::Upload::Result> FileSharing::Upload::result() const
 
     \code
     if (auto accepted = QXmpp::FileSharing::acceptedSources(sources, encryption, target)) {
-        file.addSources(*accepted, senderId);
+        file.addSources(*accepted, senderId, messageId);
     }
     \endcode
 
@@ -1836,6 +1838,17 @@ QXmppTask<FileSharing::Upload::Result> FileSharing::Upload::result() const
 /*!
     \variable QXmpp::FileSharing::StoredFile::thirdPartySources
     \brief The sources attached by others, one entry for each of them.
+*/
+
+/*!
+    \variable QXmpp::FileSharing::StoredFile::sourcesMessageIds
+    \brief The IDs of the messages of the sender of the file that attached sources to it, as used
+    for retracting them (\xep{0424}{Message Retraction}).
+
+    They are retracted together with the message containing the file, see
+    \l {QXmppFileSharingManager#Corrections and retractions}{Corrections and retractions}. For sent
+    files, they are reported by QXmpp::FileSharing::SendingFile::sourcesMessageId(), for received
+    ones added via addSources().
 */
 
 // Removes the HTTP sources without TLS.
@@ -2065,8 +2078,13 @@ static QList<Source> withoutSources(QList<Source> sources, const QList<Source> &
     Sources of the sender of the file replace those of third parties with the same URL, as the latter
     could contain another key. Therefore, sources of third parties with a URL that the sender of the
     file has attached are ignored.
+
+    \a messageId is the ID of the message that attached the sources, as used for retracting it
+    (\xep{0424}{Message Retraction}): the stanza ID assigned by the group chat in group chats,
+    otherwise its origin ID or, without one, its ID. For sources of the sender of the file, it is
+    added to sourcesMessageIds, e.g. for messages of other clients of the user.
 */
-void FileSharing::StoredFile::addSources(const AcceptedSources &accepted, const QString &senderId)
+void FileSharing::StoredFile::addSources(const AcceptedSources &accepted, const QString &senderId, const QString &messageId)
 {
     auto &fileShare = file.fileShare;
     const auto &sources = accepted.sources;
@@ -2081,6 +2099,9 @@ void FileSharing::StoredFile::addSources(const AcceptedSources &accepted, const 
     } else {
         fileShare.setHttpSources(withNewSources(fileShare.httpSources(), sources.httpSources()));
         fileShare.setEncryptedSources(withNewSources(fileShare.encryptedSources(), sources.encryptedSources()));
+        if (!messageId.isEmpty() && !sourcesMessageIds.contains(messageId)) {
+            sourcesMessageIds.append(messageId);
+        }
     }
 
     for (auto &entry : thirdPartySources) {
@@ -2115,6 +2136,11 @@ std::optional<FileSharing::StoredFile> FileSharing::StoredFile::fromDom(const QD
         entry.sources.setEncryptedSources(parseChildElements<QList<QXmppEncryptedFileSource>>(sourcesEl));
         stored.thirdPartySources.append(std::move(entry));
     }
+    for (const auto &messageEl : iterChildElements(el, u"sources-message", ns_qxmpp_file_sharing)) {
+        if (auto id = messageEl.attribute(u"id"_s); !id.isEmpty()) {
+            stored.sourcesMessageIds.append(std::move(id));
+        }
+    }
     return stored;
 }
 
@@ -2139,6 +2165,11 @@ void FileSharing::StoredFile::toXml(QXmlStreamWriter *writer) const
         for (const auto &source : sources.encryptedSources()) {
             source.toXml(writer);
         }
+        writer->writeEndElement();
+    }
+    for (const auto &messageId : sourcesMessageIds) {
+        writer->writeStartElement(u"sources-message"_s);
+        writer->writeAttribute(u"id"_s, messageId);
         writer->writeEndElement();
     }
     writer->writeEndElement();
@@ -2739,6 +2770,22 @@ QBindable<quint64> FileSharing::SendingFile::bytesTotal() const
 QBindable<std::optional<FileSharing::Uploaded>> FileSharing::SendingFile::uploaded() const
 {
     return &std::as_const(d->uploaded);
+}
+
+/*!
+    Returns the ID of the message that attached the sources of the file to the message containing
+    it (\xep{0367}{Message Attaching}), as used for retracting it (\xep{0424}{Message Retraction}):
+    the stanza ID assigned by the group chat in group chats, otherwise its origin ID.
+
+    It is set before the state changes to State::Sent, also if the delivery of the message has not
+    been confirmed in other chats than group chats. It is empty if no such message has been sent,
+    e.g. the sources are contained in the message, or if the group chat has not reported the stanza
+    ID. Applications store it in QXmpp::FileSharing::StoredFile::sourcesMessageIds for retracting
+    the message together with the one containing the file.
+*/
+QString FileSharing::SendingFile::sourcesMessageId() const
+{
+    return d->sourcesMessageId;
 }
 
 /*!
@@ -3642,6 +3689,20 @@ public:
     \code
     auto download = manager->downloadFile(file, directory, { .maxSize = 10 * 1024 * 1024, .requireTls = true });
     \endcode
+
+    \section1 Corrections and retractions
+
+    The sources of files sent in a correction (\xep{0308}{Last Message Correction}) are attached to
+    the corrected message, see sendFiles().
+
+    A message with files is retracted (\xep{0424}{Message Retraction}) together with the messages
+    that attached sources to its files. Their fallback bodies show the URLs of the files to clients
+    without stateless file sharing and servers keep them in their archives. Their IDs, as used for
+    retracting them, are reported by QXmpp::FileSharing::SendingFile::sourcesMessageId(). They are
+    stored in QXmpp::FileSharing::StoredFile::sourcesMessageIds, also those of other clients of the
+    user, which are added via QXmpp::FileSharing::StoredFile::addSources(). Receivers of a
+    retraction remove the sources that its sender attached to the files of the retracted message as
+    well.
 
     \section1 Verifying downloads
 
@@ -5399,6 +5460,9 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
     // files whose sources do not need to be attached anymore
     std::vector<bool> handled(fileCount, false);
     std::vector<std::optional<QXmppTask<Result<Messages::Sent>>>> attachmentTasks(fileCount);
+    // IDs of the messages attaching the sources, known before sending them in other chats than
+    // group chats
+    std::vector<QString> attachmentIds(fileCount);
     // entries of bodyOnlyInfos for the messages attaching the sources
     std::vector<std::optional<QXmppFileSharingManagerPrivate::BodyOnlyInfos::iterator>> attachmentInfos(fileCount);
 
@@ -5542,6 +5606,9 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
                 }
                 file.d->sourcesSending = true;
                 auto attachment = createAttachment(message, attachId, uploaded->fileShare, fallbacksEnabled);
+                if (!groupChat) {
+                    attachmentIds[i] = attachToId(attachment);
+                }
                 if (encrypted) {
                     attachmentInfos[i] = bodyOnlyInfos.insert({ attachment.id(), { .keepText = !fallbacksEnabled, .thumbnail = thumbnailDataUri(uploaded->fileShare, uploaded->dataBlobs) } });
                 }
@@ -5563,10 +5630,17 @@ QXmppTask<void> QXmppFileSharingManagerPrivate::sendFilesTask(std::shared_ptr<Fi
                 bodyOnlyInfos.erase(*attachmentInfos[i]);
             }
             if (auto *error = std::get_if<QXmppError>(&result)) {
+                // The message may have been delivered, so it can be retracted.
+                if (error->value<SendError>() == SendError::ConfirmationTimeout) {
+                    files.at(i).d->sourcesMessageId = attachmentIds[i];
+                }
                 // Clients supporting stateless file sharing got the sources via the message with
                 // the files, only the fallback for others is missing.
                 files.at(i).d->finish(inMessage[i] ? SendingFile::State::Sent : SendingFile::State::Failed, toMessageTransferError(std::move(*error)));
             } else {
+                // XEP-0424: groupchat messages are retracted via the stanza ID of the group chat
+                const auto &sent = std::get<Messages::Sent>(result);
+                files.at(i).d->sourcesMessageId = groupChat ? (sent.archiveId() ? sent.archiveId()->id : QString()) : attachmentIds[i];
                 files.at(i).d->finish(SendingFile::State::Sent);
             }
         }

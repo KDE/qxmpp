@@ -291,6 +291,7 @@ public:
     QBindable<quint64> bytesTransferred() const;
     QBindable<quint64> bytesTotal() const;
     QBindable<std::optional<Uploaded>> uploaded() const;
+    QString sourcesMessageId() const;
 
     bool cancel();
 
@@ -457,10 +458,11 @@ struct ThirdPartySources {
 struct QXMPP_EXPORT StoredFile {
     Uploaded file = {};
     QList<ThirdPartySources> thirdPartySources = {};
+    QList<QString> sourcesMessageIds = {};
 
     bool operator==(const StoredFile &other) const = default;
 
-    void addSources(const AcceptedSources &accepted, const QString &senderId);
+    void addSources(const AcceptedSources &accepted, const QString &senderId, const QString &messageId);
 
     static std::optional<StoredFile> fromDom(const QDomElement &el);
     void toXml(QXmlStreamWriter *writer) const;
