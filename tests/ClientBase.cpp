@@ -8353,7 +8353,7 @@ void tst_QXmppMessages::bodyOnlyMediaSharingReceive()
 
     QVERIFY(receivedFiles->bodyIsUrl);
     QCOMPARE(receivedFiles->files.size(), 1);
-    const auto &file = receivedFiles->files.constFirst();
+    const auto &file = receivedFiles->files.constFirst().file.fileShare;
     QCOMPARE(file.metadata().filename(), u"my photo.jpg"_s);
     QCOMPARE(file.metadata().mediaType()->name(), u"image/jpeg"_s);
     QVERIFY(file.httpSources().isEmpty());

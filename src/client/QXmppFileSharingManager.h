@@ -454,7 +454,7 @@ struct ThirdPartySources {
 };
 
 struct QXMPP_EXPORT StoredFile {
-    Uploaded uploaded = {};
+    Uploaded file = {};
     QList<ThirdPartySources> thirdPartySources = {};
 
     bool operator==(const StoredFile &other) const = default;
@@ -466,7 +466,7 @@ struct QXMPP_EXPORT StoredFile {
 };
 
 struct ReceivedFiles {
-    QList<QXmppFileShare> files = {};
+    QList<StoredFile> files = {};
     bool bodyIsUrl = false;
     QString text = {};
     QList<QXmppFileSourcesAttachment> attachedSources = {};

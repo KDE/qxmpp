@@ -3895,6 +3895,7 @@ private:
     Q_SLOT void receiveOutOfBandData();
     Q_SLOT void receiveOutOfBandDataIgnored();
     Q_SLOT void receiveOutOfBandDataBodyOnly();
+    Q_SLOT void receivedFilesDataBlobs();
     Q_SLOT void receiveUndecryptable();
     Q_SLOT void acceptedSources();
 
@@ -6315,15 +6316,15 @@ void tst_QXmppFileSharingManager::downloadThirdPartySources()
     QXmppHash dataHash;
     dataHash.setAlgorithm(HashAlgorithm::Sha256);
     dataHash.setHash(QCryptographicHash::hash("data", QCryptographicHash::Sha256));
-    auto metadata = file.uploaded.fileShare.metadata();
+    auto metadata = file.file.fileShare.metadata();
     metadata.setHashes({ dataHash });
-    file.uploaded.fileShare.setMetadata(metadata);
+    file.file.fileShare.setMetadata(metadata);
 
     // not used by default
     expectNoSource({});
 
     // the source of the sender is tried first
-    file.uploaded.fileShare.setHttpSources({ HttpProvider::createSource(1) });
+    file.file.fileShare.setHttpSources({ HttpProvider::createSource(1) });
     QByteArray data;
     auto buffer = std::make_unique<QBuffer>(&data);
     QVERIFY(buffer->open(QIODevice::WriteOnly));
@@ -6487,12 +6488,12 @@ void tst_QXmppFileSharingManager::storedFile()
     QCOMPARE(file.thirdPartySources.at(0).senderId, u"bob"_s);
     QCOMPARE(keys(file.thirdPartySources.at(0).sources), QByteArrayList { "bob"_ba });
     QCOMPARE(keys(file.thirdPartySources.at(1).sources), QByteArrayList { "eve"_ba });
-    QVERIFY(file.uploaded.fileShare.httpSources().isEmpty());
+    QVERIFY(file.file.fileShare.httpSources().isEmpty());
 
     // third parties can not replace the sources of the sender
     file.addSources(accepted(url, "alice"_ba, false), u"alice"_s);
     file.addSources(accepted(url, "bob"_ba, true), u"bob"_s);
-    QCOMPARE(keys(file.uploaded.fileShare), QByteArrayList { "alice"_ba });
+    QCOMPARE(keys(file.file.fileShare), QByteArrayList { "alice"_ba });
     QCOMPARE(keys(file.thirdPartySources.at(0).sources), QByteArrayList { "bob"_ba });
 
     QByteArray xml;
@@ -6517,22 +6518,22 @@ void tst_QXmppFileSharingManager::storedFile()
     changed.thirdPartySources.first().senderId = u"carol"_s;
     QVERIFY(changed != file);
     changed = file;
-    auto encryptedSources = file.uploaded.fileShare.encryptedSources();
+    auto encryptedSources = file.file.fileShare.encryptedSources();
     encryptedSources.first().setKey("other"_ba);
-    changed.uploaded.fileShare.setEncryptedSources(encryptedSources);
+    changed.file.fileShare.setEncryptedSources(encryptedSources);
     QVERIFY(changed != file);
     changed = file;
-    auto metadata = file.uploaded.fileShare.metadata();
+    auto metadata = file.file.fileShare.metadata();
     metadata.setHashes({ hash(HashAlgorithm::Sha256) });
-    changed.uploaded.fileShare.setMetadata(metadata);
+    changed.file.fileShare.setMetadata(metadata);
     QVERIFY(changed != file);
     changed = file;
-    changed.uploaded.addThumbnail("thumbnail"_ba, QMimeDatabase().mimeTypeForName(u"image/png"_s), QSize(1, 1));
+    changed.file.addThumbnail("thumbnail"_ba, QMimeDatabase().mimeTypeForName(u"image/png"_s), QSize(1, 1));
     QVERIFY(changed != file);
 
     // the sender attaches the same URL
     file.addSources(accepted(otherUrl, "alice2"_ba, false), u"alice"_s);
-    QCOMPARE(keys(file.uploaded.fileShare), (QByteArrayList { "alice"_ba, "alice2"_ba }));
+    QCOMPARE(keys(file.file.fileShare), (QByteArrayList { "alice"_ba, "alice2"_ba }));
     QVERIFY(file.thirdPartySources.isEmpty());
 
     QVERIFY(!StoredFile::fromDom(xmlToDom(u"<stored-file xmlns='org.qxmpp.file-sharing'/>"_s)));
@@ -7635,7 +7636,7 @@ void tst_QXmppFileSharingManager::receiveOutOfBandData()
     QCOMPARE(received->files.size(), 1);
     QVERIFY(received->bodyIsUrl);
     QVERIFY(received->text.isEmpty());
-    const auto file = received->files.constFirst();
+    const auto file = received->files.constFirst().file.fileShare;
     QCOMPARE(file.metadata().filename(), u"photo.jpg"_s);
     QCOMPARE(unwrap(file.metadata().mediaType()).name(), u"image/jpeg"_s);
     QCOMPARE(file.metadata().description(), u"A photo"_s);
@@ -7652,7 +7653,7 @@ void tst_QXmppFileSharingManager::receiveOutOfBandData()
                           "</message>"_s);
     QVERIFY(received);
     QCOMPARE(received->files.size(), 1);
-    QVERIFY(!received->files.constFirst().metadata().description());
+    QVERIFY(!received->files.constFirst().file.fileShare.metadata().description());
     QVERIFY(!received->bodyIsUrl);
     QCOMPARE(received->text, u"Look at this"_s);
 
@@ -7664,7 +7665,7 @@ void tst_QXmppFileSharingManager::receiveOutOfBandData()
                           "</message>"_s);
     QVERIFY(received);
     QCOMPARE(received->files.size(), 1);
-    QCOMPARE(received->files.constFirst().id(), u"file"_s);
+    QCOMPARE(received->files.constFirst().file.fileShare.id(), u"file"_s);
     QVERIFY(!received->bodyIsUrl);
     QVERIFY(received->text.isEmpty());
 
@@ -7751,6 +7752,34 @@ void tst_QXmppFileSharingManager::receiveOutOfBandDataIgnored()
 }
 
 // Next to an encryption of only the body, the elements in the clear are not authenticated.
+void tst_QXmppFileSharingManager::receivedFilesDataBlobs()
+{
+    const auto png = QMimeDatabase().mimeTypeForName(u"image/png"_s);
+    auto file = [&](const QString &id, const QByteArray &thumbnail) {
+        Uploaded uploaded;
+        uploaded.fileShare.setId(id);
+        uploaded.addThumbnail(thumbnail, png, QSize(1, 1));
+        return uploaded;
+    };
+    const auto a = file(u"a"_s, "a"_ba);
+    const auto b = file(u"b"_s, "b"_ba);
+    const auto other = file(u"other"_s, "other"_ba);
+
+    QXmppMessage message(u"alice@example.org/phone"_s, u"me@example.org/res"_s);
+    message.setSharedFiles({ a.fileShare, b.fileShare });
+    message.setBitsOfBinaryData(QXmppBitsOfBinaryDataList(other.dataBlobs + b.dataBlobs + a.dataBlobs));
+
+    // each file only gets the data of its own thumbnails
+    const auto received = FileSharing::receivedFiles(message, std::nullopt);
+    QCOMPARE(received.files.size(), 2);
+    QCOMPARE(received.files.at(0), (StoredFile { a, {} }));
+    QCOMPARE(received.files.at(1), (StoredFile { b, {} }));
+
+    // data that is not contained in the message is missing
+    message.setBitsOfBinaryData(a.dataBlobs);
+    QVERIFY(FileSharing::receivedFiles(message, std::nullopt).files.at(1).file.dataBlobs.isEmpty());
+}
+
 void tst_QXmppFileSharingManager::receiveOutOfBandDataBodyOnly()
 {
     auto receive = [](const QString &body) {
@@ -7776,8 +7805,8 @@ void tst_QXmppFileSharingManager::receiveOutOfBandDataBodyOnly()
     auto received = receive(u"https://upload.example.org/photo.jpg"_s);
     QCOMPARE(received.files.size(), 1);
     QVERIFY(received.bodyIsUrl);
-    QCOMPARE(received.files.constFirst().httpSources().constFirst().url(), QUrl(u"https://upload.example.org/photo.jpg"_s));
-    QVERIFY(!received.files.constFirst().metadata().description());
+    QCOMPARE(received.files.constFirst().file.fileShare.httpSources().constFirst().url(), QUrl(u"https://upload.example.org/photo.jpg"_s));
+    QVERIFY(!received.files.constFirst().file.fileShare.metadata().description());
 
     // a URL only in the clear
     QVERIFY(receive(u"Hello"_s).files.isEmpty());

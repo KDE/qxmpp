@@ -713,6 +713,8 @@ void MetadataRequest::addThumbnail(const QByteArray &data, const QMimeType &medi
 
     \brief An uploaded file with its sources and the data of its thumbnails.
 
+    Received files have the same form, see QXmpp::FileSharing::StoredFile::file.
+
     It has been named QXmppFileUpload::FileResult before, which is an alias now.
 
     An upload can be stored via toXml() and fromDom(), e.g. to send the file after a restart without
@@ -1814,9 +1816,12 @@ QXmppTask<FileSharing::Upload::Result> FileSharing::Upload::result() const
 */
 
 /*!
-    \variable QXmpp::FileSharing::StoredFile::uploaded
+    \variable QXmpp::FileSharing::StoredFile::file
     \brief The file share with the metadata and the sources of the sender, and the data of
     thumbnails.
+
+    For a sent file, it is the uploaded file (QXmpp::FileSharing::SendingFile::uploaded()). Received
+    files are returned by QXmpp::FileSharing::receivedFiles().
 */
 
 /*!
@@ -2054,7 +2059,7 @@ static QList<Source> withoutSources(QList<Source> sources, const QList<Source> &
 */
 void FileSharing::StoredFile::addSources(const AcceptedSources &accepted, const QString &senderId)
 {
-    auto &fileShare = uploaded.fileShare;
+    auto &fileShare = file.fileShare;
     const auto &sources = accepted.sources;
 
     if (accepted.fromThirdParty) {
@@ -2094,14 +2099,14 @@ std::optional<FileSharing::StoredFile> FileSharing::StoredFile::fromDom(const QD
         return {};
     }
 
-    StoredFile file { std::move(*uploaded), {} };
+    StoredFile stored { std::move(*uploaded), {} };
     for (const auto &sourcesEl : iterChildElements(el, u"third-party-sources", ns_qxmpp_file_sharing)) {
         ThirdPartySources entry { sourcesEl.attribute(u"sender"_s), {} };
         entry.sources.setHttpSources(parseChildElements<QList<QXmppHttpFileSource>>(sourcesEl));
         entry.sources.setEncryptedSources(parseChildElements<QList<QXmppEncryptedFileSource>>(sourcesEl));
-        file.thirdPartySources.append(std::move(entry));
+        stored.thirdPartySources.append(std::move(entry));
     }
-    return file;
+    return stored;
 }
 
 /*!
@@ -2115,7 +2120,7 @@ void FileSharing::StoredFile::toXml(QXmlStreamWriter *writer) const
 {
     writer->writeStartElement(u"stored-file"_s);
     writer->writeDefaultNamespace(ns_qxmpp_file_sharing.toString());
-    uploaded.toXml(writer);
+    file.toXml(writer);
     for (const auto &[senderId, sources] : thirdPartySources) {
         writer->writeStartElement(u"third-party-sources"_s);
         writer->writeAttribute(u"sender"_s, senderId);
@@ -2909,7 +2914,11 @@ static FileSharing::ReceivedFiles receivedFileShares(const QXmppMessage &message
 
 /*!
     \variable QXmpp::FileSharing::ReceivedFiles::files
-    \brief The files shared by the message.
+    \brief The files shared by the message, each with the data of its thumbnails sent in the
+    message (\xep{0231}{Bits of Binary}).
+
+    They can be stored as they are, sources attached later are added via
+    QXmpp::FileSharing::StoredFile::addSources().
 */
 
 /*!
@@ -2986,6 +2995,23 @@ FileSharing::ReceivedFiles FileSharing::receivedFiles(const QXmppMessage &messag
     return received;
 }
 
+// The file with the data of its thumbnails contained in the message (XEP-0231).
+static FileSharing::StoredFile receivedFile(QXmppFileShare &&fileShare, const QXmppBitsOfBinaryDataList &dataBlobs = {})
+{
+    QXmppBitsOfBinaryDataList fileBlobs;
+    const auto thumbnails = fileShare.metadata().thumbnails();
+    for (const auto &thumbnail : thumbnails) {
+        const auto cid = QXmppBitsOfBinaryContentId::fromCidUrl(thumbnail.uri());
+        if (!cid.isValid() || fileBlobs.find(cid)) {
+            continue;
+        }
+        if (auto data = dataBlobs.find(cid)) {
+            fileBlobs.append(std::move(*data));
+        }
+    }
+    return { { std::move(fileShare), std::move(fileBlobs) }, {} };
+}
+
 // The files of a received message, see FileSharing::receivedFiles().
 static FileSharing::ReceivedFiles receivedFileShares(const QXmppMessage &message, bool bodyOnlyEncrypted)
 {
@@ -2994,10 +3020,15 @@ static FileSharing::ReceivedFiles receivedFileShares(const QXmppMessage &message
     if (bodyOnlyEncrypted) {
         // XEP-0454: OMEMO Media Sharing
         if (auto fileShare = OmemoMediaSharing::parseBody(message.body())) {
-            return { { *fileShare }, true };
+            return { { receivedFile(std::move(*fileShare)) }, true };
         }
     } else {
-        if (auto files = message.sharedFiles(); !files.isEmpty()) {
+        if (auto fileShares = message.sharedFiles(); !fileShares.isEmpty()) {
+            const auto dataBlobs = message.bitsOfBinaryData();
+            QList<FileSharing::StoredFile> files;
+            for (auto &fileShare : fileShares) {
+                files.append(receivedFile(std::move(fileShare), dataBlobs));
+            }
             return { std::move(files) };
         }
         if (!message.fileSourcesAttachments().isEmpty()) {
@@ -3013,7 +3044,7 @@ static FileSharing::ReceivedFiles receivedFileShares(const QXmppMessage &message
     const auto outOfBandUrls = message.outOfBandUrls();
     const auto body = message.body().trimmed();
 
-    QList<QXmppFileShare> files;
+    QList<FileSharing::StoredFile> files;
     for (const auto &outOfBandUrl : outOfBandUrls) {
         const QUrl url(outOfBandUrl.url());
         // only URLs protected by TLS, a URL without it can be changed by anybody on the way
@@ -3039,7 +3070,7 @@ static FileSharing::ReceivedFiles receivedFileShares(const QXmppMessage &message
         QXmppFileShare file;
         file.setMetadata(metadata);
         file.setHttpSources({ QXmppHttpFileSource(url) });
-        files.append(std::move(file));
+        files.append(receivedFile(std::move(file)));
     }
     if (files.isEmpty()) {
         return {};
@@ -3577,8 +3608,9 @@ public:
 
     Files may be sent without sources, which are attached by a later message
     (QXmpp::FileSharing::ReceivedFiles::attachedSources, \xep{0367}{Message Attaching}). The
-    application stores the files, e.g. as QXmpp::FileSharing::StoredFile, and adds the sources
-    returned by QXmpp::FileSharing::acceptedSources() to them.
+    application stores the files (QXmpp::FileSharing::StoredFile, e.g. via
+    QXmpp::FileSharing::StoredFile::toXml()) and adds the sources returned by
+    QXmpp::FileSharing::acceptedSources() to them.
 
     downloadFile() downloads a file into a directory, downloadToDevice() into a QIODevice, e.g.
     into memory. The URLs are chosen by the sender. Applications downloading files without a request
@@ -4466,7 +4498,7 @@ FileSharing::Download QXmppFileSharingManager::downloadFile(const QXmppFileShare
 */
 FileSharing::Download QXmppFileSharingManager::downloadFile(const FileSharing::StoredFile &file, const QString &directory, const FileSharing::DownloadOptions &options)
 {
-    const auto &fileShare = file.uploaded.fileShare;
+    const auto &fileShare = file.file.fileShare;
     FileSharing::Download download;
     auto &data = *download.d;
     data.directory = QDir(directory);
@@ -4541,7 +4573,7 @@ FileSharing::Download QXmppFileSharingManager::downloadToDevice(const FileSharin
 
 void QXmppFileSharingManagerPrivate::queueDownload(const std::shared_ptr<FileSharing::Download::Data> &downloadData, const FileSharing::StoredFile &file, const FileSharing::DownloadOptions &options)
 {
-    const auto &fileShare = file.uploaded.fileShare;
+    const auto &fileShare = file.file.fileShare;
     auto &data = *downloadData;
     data.bytesTotal = fileShare.metadata().size().value_or(0);
     if (data.maxSize && data.bytesTotal.value() > *data.maxSize) {
