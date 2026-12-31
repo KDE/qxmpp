@@ -12,9 +12,9 @@
 namespace QXmpp::Private {
 
 template<>
-struct Enums::Data<QXmppMucRoomConfig::AllowPrivateMessages> {
-    using enum QXmppMucRoomConfig::AllowPrivateMessages;
-    static constexpr auto Values = makeValues<QXmppMucRoomConfig::AllowPrivateMessages>({
+struct Enums::Data<Muc::RoomConfig::AllowPrivateMessages> {
+    using enum Muc::RoomConfig::AllowPrivateMessages;
+    static constexpr auto Values = makeValues<Muc::RoomConfig::AllowPrivateMessages>({
         { Anyone, u"anyone" },
         { Participants, u"participants" },
         { Moderators, u"moderators" },
@@ -23,9 +23,9 @@ struct Enums::Data<QXmppMucRoomConfig::AllowPrivateMessages> {
 };
 
 template<>
-struct Enums::Data<QXmppMucRoomConfig::WhoCanDiscoverJids> {
-    using enum QXmppMucRoomConfig::WhoCanDiscoverJids;
-    static constexpr auto Values = makeValues<QXmppMucRoomConfig::WhoCanDiscoverJids>({
+struct Enums::Data<Muc::RoomConfig::WhoCanDiscoverJids> {
+    using enum Muc::RoomConfig::WhoCanDiscoverJids;
+    static constexpr auto Values = makeValues<Muc::RoomConfig::WhoCanDiscoverJids>({
         { Moderators, u"moderators" },
         { Anyone, u"anyone" },
     });

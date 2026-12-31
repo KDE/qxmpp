@@ -5,7 +5,7 @@
 ///
 /// \example muc_create
 ///
-/// This example demonstrates the discovery and creation side of QXmppMucManagerV2:
+/// This example demonstrates the discovery and creation side of MucManager:
 /// finding the MUC services offered by a server, probing a JID to see whether it
 /// hosts a MUC room, and creating and configuring a new room.
 ///
@@ -38,7 +38,7 @@ public:
         m_client.logger()->setOutputMode(QXmppLogger::OutputMode::Pretty);
 
         m_client.addNewExtension<QXmppDiscoveryManager>();
-        m_muc = m_client.addNewExtension<QXmppMucManagerV2>();
+        m_muc = m_client.addNewExtension<MucManager>();
 
         connect(&m_client, &QXmppClient::disconnected, this, []() { QCoreApplication::quit(); });
 
@@ -107,7 +107,7 @@ private:
 
         // Without a room name, createRoom() asks the service for a unique localpart
         // (XEP-0307) and falls back to a generated UUID if that is unsupported.
-        m_muc->createRoom(m_serviceJid, QStringLiteral("owner")).then(this, [this](Result<QXmppMucRoomV2> result) {
+        m_muc->createRoom(m_serviceJid, QStringLiteral("owner")).then(this, [this](Result<Muc::Room> result) {
             if (const auto *error = std::get_if<QXmppError>(&result)) {
                 qWarning() << "Failed to create room:" << error->description;
                 m_client.disconnectFromServer();
@@ -115,7 +115,7 @@ private:
             }
 
             // The handle must be kept alive: a QBindable taken from it does not own the room.
-            m_room = std::get<QXmppMucRoomV2>(std::move(result));
+            m_room = std::get<Muc::Room>(std::move(result));
             qDebug() << "Created locked room" << m_room->jid();
 
             // addNotifier() only reports future changes, and joined() is already true by the
@@ -178,12 +178,12 @@ private:
 
 private:
     QXmppClient m_client;
-    QXmppMucManagerV2 *m_muc;
+    MucManager *m_muc;
     QString m_probeJid;
     QString m_serviceJid;
 
-    // QXmppMucRoomV2 has no default constructor, so the handle is held in an optional.
-    std::optional<QXmppMucRoomV2> m_room;
+    // Muc::Room has no default constructor, so the handle is held in an optional.
+    std::optional<Muc::Room> m_room;
 
     // Notifier handles unsubscribe in their destructor and must outlive the observation.
     QPropertyNotifier m_joinedNotifier;

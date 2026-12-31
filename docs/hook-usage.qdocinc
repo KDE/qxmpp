@@ -49,6 +49,7 @@ Run by:
 
 Handlers are added by:
 \list
+\li QXmpp::MucManager
 \li QXmppBlockingManager
 \li QXmppBookmarkManager
 \li QXmppCallManager
@@ -56,7 +57,6 @@ Handlers are added by:
 \li QXmppDiscoveryManager
 \li QXmppMixManager
 \li QXmppMucManager
-\li QXmppMucManagerV2
 \li QXmppOmemoManager
 \li QXmppRosterManager
 \li QXmppUploadRequestManager
@@ -72,11 +72,11 @@ Run by:
 
 Handlers are added by:
 \list
+\li QXmpp::MucManager
 \li QXmpp::OmemoManager
 \li QXmppBookmarkManager
 \li QXmppCarbonManagerV2
 \li QXmppMovedManager
-\li QXmppMucManagerV2
 \li QXmppPepBookmarkManager
 \li QXmppRegistrationManager
 \li QXmppRosterManager
@@ -119,6 +119,7 @@ Run by:
 
 Handlers are added by:
 \list
+\li QXmpp::MucManager
 \li QXmpp::OmemoManager
 \li QXmppArchiveManager
 \li QXmppAttentionManager
@@ -135,7 +136,6 @@ Handlers are added by:
 \li QXmppMixManager
 \li QXmppMovedManager
 \li QXmppMucManager
-\li QXmppMucManagerV2
 \li QXmppOmemoManager
 \li QXmppPepBookmarkManager
 \li QXmppPubSubManager
@@ -191,8 +191,8 @@ Run by:
 
 Handlers are added by:
 \list
+\li QXmpp::MucManager
 \li QXmppMixManager
-\li QXmppMucManagerV2
 \endlist
 
 //! [QXmpp::Messages::ConfirmDelivery]
@@ -205,8 +205,8 @@ Run by:
 
 Handlers are added by:
 \list
+\li QXmpp::MucManager
 \li QXmppMixManager
-\li QXmppMucManagerV2
 \endlist
 
 //! [QXmpp::Messages::Prepare]
@@ -227,11 +227,11 @@ Run by:
 
 Handlers are added by:
 \list
+\li QXmpp::MucManager
 \li QXmppAtmManager
 \li QXmppCallInviteManager
 \li QXmppJingleMessageInitiationManager
 \li QXmppMessageReceiptManager
-\li QXmppMucManagerV2
 \endlist
 
 //! [QXmpp::Messages::Received]
@@ -244,8 +244,8 @@ Run by:
 
 Handlers are added by:
 \list
+\li QXmpp::MucManager
 \li QXmppMixManager
-\li QXmppMucManagerV2
 \endlist
 
 //! [QXmpp::Messages::ResolveRecipients]
@@ -258,8 +258,8 @@ Run by:
 
 Handlers are added by:
 \list
+\li QXmpp::MucManager
 \li QXmppMixManager
-\li QXmppMucManagerV2
 \endlist
 
 //! [QXmpp::Messages::ResolveSender]
@@ -271,6 +271,23 @@ Run by:
 \endlist
 
 //! [QXmpp::Messages::SelectEncryption]
+
+//! [QXmpp::MucManager]
+\section1 Hooks
+
+Adds handlers to the hooks:
+\list
+\li QXmpp::Connection::SessionEnded
+\li QXmpp::Connection::SessionStarted
+\li QXmpp::Disco::CollectInfo
+\li QXmpp::Messages::ConfirmDelivery
+\li QXmpp::Messages::Prepare
+\li QXmpp::Messages::Received
+\li QXmpp::Messages::ResolveRecipients
+\li QXmpp::Messages::ResolveSender
+\endlist
+
+//! [QXmpp::MucManager]
 
 //! [QXmpp::OmemoManager]
 \section1 Hooks
@@ -573,23 +590,6 @@ Adds handlers to the hooks:
 \endlist
 
 //! [QXmppMucManager]
-
-//! [QXmppMucManagerV2]
-\section1 Hooks
-
-Adds handlers to the hooks:
-\list
-\li QXmpp::Connection::SessionEnded
-\li QXmpp::Connection::SessionStarted
-\li QXmpp::Disco::CollectInfo
-\li QXmpp::Messages::ConfirmDelivery
-\li QXmpp::Messages::Prepare
-\li QXmpp::Messages::Received
-\li QXmpp::Messages::ResolveRecipients
-\li QXmpp::Messages::ResolveSender
-\endlist
-
-//! [QXmppMucManagerV2]
 
 //! [QXmppOmemoManager]
 \section1 Hooks

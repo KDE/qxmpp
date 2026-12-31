@@ -2056,7 +2056,7 @@ void tst_QXmppMixManager::testMucRoomWithChannelJid()
 {
     EncryptionTester tester;
     auto &client = tester.client;
-    auto *muc = client.addNewExtension<QXmppMucManagerV2>();
+    auto *muc = client.addNewExtension<QXmpp::MucManager>();
 
     // a service provides a MUC room and a MIX channel with the same JID, the room is joined
     auto joinTask = muc->joinRoom(u"coven@mix.shakespeare.example"_s, u"thirdwitch"_s);
@@ -2076,7 +2076,7 @@ void tst_QXmppMixManager::testMucRoomWithChannelJid()
                               "</x></presence>");
     client.injectPresence(selfPresence);
     client.injectMessage(u"<message from='coven@mix.shakespeare.example' type='groupchat'><subject>Test</subject></message>"_s);
-    auto room = expectFutureVariant<QXmppMucRoomV2>(joinTask);
+    auto room = expectFutureVariant<QXmpp::Muc::Room>(joinTask);
     QXmppPresence occupant;
     parsePacket(occupant, "<presence from='coven@mix.shakespeare.example/firstwitch'>"
                           "<x xmlns='http://jabber.org/protocol/muc#user'>"

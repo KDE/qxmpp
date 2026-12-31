@@ -65,7 +65,7 @@ public:
     void setQueryId(const QString &id) { m_queryId = id; }
 
     // Real JID of the sender as reported by a MUC archive (XEP-0313), std::nullopt if there is none,
-    // more than one or it is invalid. Not checked against the room, see QXmppMucManagerV2.
+    // more than one or it is invalid. Not checked against the room, see QXmpp::MucManager.
     const std::optional<Jid> &occupantJid() const { return m_occupantJid; }
     void setOccupantJid(std::optional<Jid> jid) { m_occupantJid = std::move(jid); }
 

@@ -285,7 +285,7 @@ static QXmppTask<Result<MixData>> exportMixData(QXmppMixManager *manager, QXmppT
 
     The real JID of the sender of a received channel message is taken from the stamp of the
     channel, but only for channels in the roster. If a MUC room with the same JID is joined via
-    QXmppMucManagerV2 (e.g., of a service providing both), its messages are handled by the MUC
+    QXmpp::MucManager (e.g., of a service providing both), its messages are handled by the MUC
     manager.
 
     Channels are recognized by the \xep{0405}{Mediated Information eXchange (MIX): Participant
@@ -745,7 +745,7 @@ QList<QXmppMixManager::Service> QXmppMixManager::services() const
 
     The task resolves to \c false for other entities, e.g. MUC rooms, and for channels that do
     not exist. Other errors, e.g. timeouts, resolve to a QXmppError. Together with
-    QXmppMucManagerV2::isMucRoom(), it tells whether a JID can be joined at all.
+    QXmpp::MucManager::isMucRoom(), it tells whether a JID can be joined at all.
 
     \since QXmpp 1.18
 */
@@ -1764,7 +1764,7 @@ void QXmppMixManagerPrivate::finishPendingMessage(const QString &originId, Resul
 }
 
 // Whether the own account is a participant of the MIX channel \a jid, i.e., it is in the roster.
-// A MUC room joined by this client is handled by QXmppMucManagerV2 instead, even if the account is
+// A MUC room joined by this client is handled by MucManager instead, even if the account is
 // also a participant of a MIX channel with the same JID (e.g., of a service providing both).
 QXmppTask<bool> QXmppMixManagerPrivate::isJoinedChannel(QString jid)
 {
@@ -1795,7 +1795,7 @@ QXmppTask<bool> QXmppMixManagerPrivate::isJoinedChannel(QString jid)
 
 bool QXmppMixManagerPrivate::isJoinedMucRoom(const QString &jid) const
 {
-    if (auto *mucManager = client ? client->findExtension<QXmppMucManagerV2>() : nullptr) {
+    if (auto *mucManager = client ? client->findExtension<MucManager>() : nullptr) {
         // a handle of a left room may still exist
         if (auto room = mucManager->findRoom(jid); room && (room->joined().value() || room->joining().value())) {
             return true;

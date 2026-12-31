@@ -221,7 +221,7 @@ private:
     \brief A \xep{0045}{Multi-User Chat} room item carrying role and/or affiliation data.
 
     Used as a typed, modern replacement for QXmppMucItem in the V2 API.
-    Items are returned from QXmppMucRoomV2::requestAffiliationList() and
+    Items are returned from QXmpp::Muc::Room::requestAffiliationList() and
     can represent any combination of JID, nickname, role, affiliation,
     reason, and actor.
 
@@ -311,7 +311,7 @@ enum class RoomRequirement {
 
     \brief Options for joining a \xep{0045}{Multi-User Chat} room.
 
-    \sa QXmppMucManagerV2::joinRoom()
+    \sa QXmpp::MucManager::joinRoom()
     \since QXmpp 1.18
 */
 struct JoinOptions {
@@ -330,7 +330,7 @@ struct JoinOptions {
 
     \brief Error of joining a room that does not meet all requirements.
 
-    It is contained in the QXmppError of QXmppMucManagerV2::joinRoom().
+    It is contained in the QXmppError of QXmpp::MucManager::joinRoom().
 
     \sa QXmpp::Muc::JoinOptions::requirements
     \since QXmpp 1.18
@@ -345,7 +345,7 @@ struct UnmetRequirementsError {
     \inmodule QXmpp
     \inheaderfile QXmppMucData.h
 
-    \brief Errors of QXmppMucManagerV2 that are not reported by the service.
+    \brief Errors of QXmpp::MucManager that are not reported by the service.
 
     They are contained in the QXmppError of the tasks:
 
@@ -387,7 +387,7 @@ enum class Error {
 
     \brief Member, admin or owner of a \xep{0045}{Multi-User Chat} room.
 
-    \sa QXmppMucRoomV2::watchMembers()
+    \sa QXmpp::Muc::Room::watchMembers()
     \since QXmpp 1.18
 */
 struct Member {
@@ -435,7 +435,7 @@ struct QXMPP_EXPORT Subject {
         The occupant ID (\xep{0421}{Anonymous unique occupant identifiers for MUCs}) of the occupant
         who set the subject, if the room provides it. Unlike the nickname, it stays the same when
         the occupant changes their nickname, so it can be used to find the current participant,
-        see QXmppMucParticipant::occupantId().
+        see QXmpp::Muc::Occupant::occupantId().
     */
     QString occupantId;
     /*!

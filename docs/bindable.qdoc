@@ -10,7 +10,7 @@ Selected QXmpp APIs expose observable state via QBindable<T>, backed by the Qt b
 property system around QProperty. Instead of a signal per value, the state is a property you
 can read, observe, or use as an input to another property.
 
-QXmppMucManagerV2 and QXmppMucRoomV2 are the primary examples: discovered MUC services, room
+QXmpp::MucManager and QXmpp::Muc::Room are the primary examples: discovered MUC services, room
 subject, room info, room configuration, participant roles and derived permissions such as
 \c canSendMessages() are all bindable.
 
@@ -41,7 +41,7 @@ room.subject().addNotifier([]() { qDebug() << "subject changed"; });
 class MyController : public QObject
 {
 public:
-    explicit MyController(QXmppMucRoomV2 room)
+    explicit MyController(QXmpp::Muc::Room room)
         : m_room(std::move(room))
     {
         m_subjectNotifier = m_room.subject().addNotifier([this]() {
@@ -50,7 +50,7 @@ public:
     }
 
 private:
-    QXmppMucRoomV2 m_room;
+    QXmpp::Muc::Room m_room;
     QPropertyNotifier m_subjectNotifier;
 };
 \endcode
@@ -59,8 +59,8 @@ private:
 
 \c addNotifier() only fires on \e future changes. It does not report the value the property
 already has. That matters whenever the interesting transition happens before you get a chance to
-observe it — for example QXmppMucRoomV2::joined(), which is already \c true by the time the
-QXmppMucManagerV2::joinRoom() task resolves.
+observe it — for example QXmpp::Muc::Room::joined(), which is already \c true by the time the
+QXmpp::MucManager::joinRoom() task resolves.
 
 The straightforward fix is to read the value once yourself and let the notifier report every
 later change:
@@ -106,18 +106,18 @@ m_servicesNotifier = m_services.addNotifier([this] {
 A QBindable is a non-owning pointer to the underlying QProperty. It does not keep the object
 that holds the property alive.
 
-For MUC this means the QXmppMucRoomV2 handle must outlive every QBindable and notifier taken
+For MUC this means the QXmpp::Muc::Room handle must outlive every QBindable and notifier taken
 from it. The handle owns a strong reference to the room state, so keeping the handle is enough;
-keeping only the QBindable is not. The same applies to QXmppMucParticipant.
+keeping only the QBindable is not. The same applies to QXmpp::Muc::Occupant.
 
-The handles can outlive the QXmppMucManagerV2. They contain the last known state then.
+The handles can outlive the QXmpp::MucManager. They contain the last known state then.
 
 \section1 When a property is populated
 
 Bindable state is filled in from the server, so it is empty until the relevant data arrives.
 
 Service discovery in particular runs after the client has connected and authenticated, so
-the services of QXmppMucManagerV2::watchServices() are empty before that. Check the state of the
+the services of QXmpp::MucManager::watchServices() are empty before that. Check the state of the
 watch to tell "no services discovered yet" apart from "this server has no MUC service":
 
 \code
@@ -135,5 +135,5 @@ m_stateNotifier = m_servicesWatch.state().addNotifier([this]() {
 
 The \c muc_create and \c muc_bot programs in the \c examples directory apply all of this.
 
-\sa QXmppMucManagerV2, QXmppMucRoomV2
+\sa QXmpp::MucManager, QXmpp::Muc::Room
 */

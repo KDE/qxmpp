@@ -30,13 +30,16 @@ class QXmppMessageReaction;
 class QXmppMessageRetraction;
 class QXmppMessageRetracted;
 class QXmppMixInvitation;
-class QXmppMucVoiceRequest;
 #ifdef BUILD_OMEMO
 class QXmppOmemoElement;
 #endif
 class QXmppTrustMessageElement;
 class QXmppOutOfBandUrl;
 class QXmppCallInviteElement;
+
+namespace QXmpp::Muc {
+class VoiceRequest;
+}
 
 namespace QXmpp {
 
@@ -233,8 +236,8 @@ public:
     // XEP-0045: Multi-User Chat (since QXmpp 1.16)
     QList<uint32_t> mucStatusCodes() const;
     void setMucStatusCodes(const QList<uint32_t> &codes);
-    std::optional<QXmppMucVoiceRequest> mucVoiceRequest() const;
-    void setMucVoiceRequest(std::optional<QXmppMucVoiceRequest> request);
+    std::optional<QXmpp::Muc::VoiceRequest> mucVoiceRequest() const;
+    void setMucVoiceRequest(std::optional<QXmpp::Muc::VoiceRequest> request);
     std::optional<QXmpp::Muc::UserQuery> mucUserQuery() const;
     void setMucUserQuery(std::optional<QXmpp::Muc::UserQuery> element);
 

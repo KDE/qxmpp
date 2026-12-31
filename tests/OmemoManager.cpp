@@ -70,7 +70,7 @@ struct OmemoUser {
     QXmppLogger logger;
     QXmppOmemoManager *manager = nullptr;
     QXmppCarbonManagerV2 *carbonManager = nullptr;
-    QXmppMucManagerV2 *mucManager = nullptr;
+    MucManager *mucManager = nullptr;
     QXmppDiscoveryManager *discoveryManager = nullptr;
     QXmppPubSubManager *pubSubManager = nullptr;
     std::unique_ptr<QXmppOmemoMemoryStorage> omemoStorage;
@@ -208,7 +208,7 @@ void tst_QXmppOmemoManager::initOmemoUser(OmemoUser &omemoUser)
     omemoUser.carbonManager = new QXmppCarbonManagerV2;
     omemoUser.client.addExtension(omemoUser.carbonManager);
 
-    omemoUser.mucManager = new QXmppMucManagerV2;
+    omemoUser.mucManager = new MucManager;
     omemoUser.client.addExtension(omemoUser.mucManager);
 
     omemoUser.logger.setLoggingType(QXmppLogger::SignalLogging);
@@ -514,10 +514,10 @@ void tst_QXmppOmemoManager::testMucMessage()
 
     // non-anonymous and members-only room, as recommended for OMEMO
     auto created = awaitTask(m_alice1.mucManager->createRoom(mucService, u"alice"_s, QXmppUtils::generateStanzaUuid().toLower()));
-    auto room = expectVariant<QXmppMucRoomV2>(std::move(created));
+    auto room = expectVariant<Muc::Room>(std::move(created));
     QTRY_VERIFY_WITH_TIMEOUT(room.roomConfig().value().has_value(), 20'000);
     auto config = *room.roomConfig().value();
-    config.setWhoCanDiscoverJids(QXmppMucRoomConfig::WhoCanDiscoverJids::Anyone);
+    config.setWhoCanDiscoverJids(Muc::RoomConfig::WhoCanDiscoverJids::Anyone);
     config.setMembersOnly(true);
     expectVariant<QXmpp::Success>(awaitTask(room.setRoomConfig(config)));
     auto cleanup = qScopeGuard([&] { awaitTask(room.destroyRoom()); });
@@ -526,8 +526,8 @@ void tst_QXmppOmemoManager::testMucMessage()
     member.setAffiliation(QXmpp::Muc::Affiliation::Member);
     expectVariant<QXmpp::Success>(awaitTask(room.setAffiliations({ member })));
 
-    auto bobRoom = expectVariant<QXmppMucRoomV2>(awaitTask(m_bob.mucManager->joinRoom(room.jid(), u"bob"_s)));
-    QTRY_VERIFY_WITH_TIMEOUT(room.participants().size() >= 2, 20'000);
+    auto bobRoom = expectVariant<Muc::Room>(awaitTask(m_bob.mucManager->joinRoom(room.jid(), u"bob"_s)));
+    QTRY_VERIFY_WITH_TIMEOUT(room.occupants().size() >= 2, 20'000);
 
     // the sender is resolved before the decryption
     QStringList bobSenders;

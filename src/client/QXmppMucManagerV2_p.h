@@ -40,10 +40,9 @@ constexpr int MucSelfPingMaxRetries = 4;
 constexpr auto MucSelfPingTimeout = std::chrono::seconds(60);
 // a joined room removing us because of a technical problem is only rejoined once in this interval
 constexpr auto MucTechnicalRemovalRejoinInterval = std::chrono::minutes(1);
-}  // namespace QXmpp::Private
 
-struct QXmppMucManagerV2Private {
-    QXmppMucManagerV2 *q = nullptr;
+struct MucManagerPrivate {
+    QXmpp::MucManager *q = nullptr;
     std::unordered_map<QString, std::shared_ptr<QXmpp::Private::MucRoomData>> activeRooms;
     std::unordered_map<QString, std::weak_ptr<QXmpp::Private::MucRoomData>> inactiveRooms;
     std::chrono::milliseconds timeout { QXmpp::Private::MucJoinTimeout };
@@ -62,7 +61,7 @@ struct QXmppMucManagerV2Private {
     std::chrono::milliseconds selfPingSilenceThreshold { QXmpp::Private::MucSelfPingDefaultThreshold };
     std::chrono::milliseconds selfPingTimeout { QXmpp::Private::MucSelfPingTimeout };
 
-    QXmppMucManagerV2Private(QXmppMucManagerV2 *manager);
+    MucManagerPrivate(QXmpp::MucManager *manager);
 
     void handleInvitation(const QXmppMessage &message);
     QXmppDiscoveryManager *disco();
@@ -96,8 +95,8 @@ struct QXmppMucManagerV2Private {
     void throwRoomError(const QString &roomJid, QXmppError &&error, std::optional<QXmpp::Muc::LeaveReason> rejoinReason = {});
     void sendJoinPresence(QXmpp::Private::MucRoomData &data);
     void startJoinTimer(QXmpp::Private::MucRoomData &data);
-    QXmpp::Result<QXmppMucRoomV2> checkRequirements(const std::shared_ptr<QXmpp::Private::MucRoomData> &data, const QList<QXmpp::Muc::RoomRequirement> &requirements);
-    QXmppTask<QXmpp::Result<QXmppMucRoomV2>> checkRequirements(QXmppTask<QXmpp::Result<QXmppMucRoomV2>> join, std::shared_ptr<QXmpp::Private::MucRoomData> data, QList<QXmpp::Muc::RoomRequirement> requirements);
+    QXmpp::Result<QXmpp::Muc::Room> checkRequirements(const std::shared_ptr<QXmpp::Private::MucRoomData> &data, const QList<QXmpp::Muc::RoomRequirement> &requirements);
+    QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> checkRequirements(QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> join, std::shared_ptr<QXmpp::Private::MucRoomData> data, QList<QXmpp::Muc::RoomRequirement> requirements);
     void handleJoinTimeout(const QString &roomJid);
     void handleHistoryIdleTimeout(const QString &roomJid);
     void finishRoomHistory(const QString &roomJid, QXmpp::Private::MucRoomData &data);
@@ -135,5 +134,7 @@ struct QXmppMucManagerV2Private {
     void testForceDueForSelfPing(const QString &roomJid);
     std::chrono::steady_clock::time_point testLastActivity(const QString &roomJid) const;
 };
+
+}  // namespace QXmpp::Private
 
 #endif  // QXMPPMUCMANAGERV2_P_H

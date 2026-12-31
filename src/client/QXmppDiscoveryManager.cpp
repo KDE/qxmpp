@@ -441,7 +441,7 @@ QBindable<std::optional<QXmppDiscoInfo>> QXmppDiscoInfoWatch::info() const
 
     If changes are tracked, the information is requested again whenever it changes, so
     information in the state Loaded stays up to date. This is the case for MUC rooms that have
-    been joined using QXmppMucManagerV2 and for available entities that announce
+    been joined using QXmpp::MucManager and for available entities that announce
     \xep{0115}{Entity Capabilities} in their presence.
 
     The information of full JIDs is dropped when the entity becomes unavailable or available

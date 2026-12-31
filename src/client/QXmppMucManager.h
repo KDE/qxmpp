@@ -39,7 +39,7 @@ class QXmppMucRoomPrivate;
     room->join();
     \endcode
 
-    \note This manager is going to be replaced with the QXmppMucManagerV2 in the future.
+    \note This manager is going to be replaced with the QXmpp::MucManager in the future.
 
     \include hook-usage.qdocinc QXmppMucManager
 

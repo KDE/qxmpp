@@ -208,7 +208,7 @@ namespace QXmpp::Messages {
     Without confirmation, the result is the one of the stream (see QXmppClient::send()). If the
     stream reports an error, sending fails without waiting for the handlers.
 
-    QXmppMucManagerV2 waits for the reflection of messages sent to joined rooms.
+    QXmpp::MucManager waits for the reflection of messages sent to joined rooms.
 
     \include hook-usage.qdocinc QXmpp::Messages::ConfirmDelivery
 */
@@ -224,7 +224,7 @@ namespace QXmpp::Messages {
     add recipients, e.g. the members of a MUC, and may wait for them to be retrieved. Handlers
     can make sending fail with QXmpp::Messages::OutgoingMessage::setError().
 
-    QXmppMucManagerV2 encrypts messages to joined rooms for the real JIDs of the occupants. In
+    QXmpp::MucManager encrypts messages to joined rooms for the real JIDs of the occupants. In
     members-only rooms, all members, admins and owners are added, also if they are offline
     (\xep{0384}{OMEMO Encryption}). The lists are retrieved before the first encrypted message
     after joining and are kept up to date afterwards. Messages to anonymous rooms can not be
@@ -463,7 +463,7 @@ void Context::setSenderJid(std::optional<Jid> jid)
     \c std::nullopt if the message has no valid one.
 
     For private messages of MUC rooms, it is the occupant JID (room\@service/nick), see
-    QXmppMucManagerV2.
+    QXmpp::MucManager.
 */
 const std::optional<Jid> &Context::conversationJid() const
 {
@@ -784,7 +784,7 @@ std::any *Context::attachInternal(std::type_index type, std::any &&value)
 
     Returns the real JID of the sender as reported by a MUC archive (\xep{0313}{Message Archive
     Management}). It is \c std::nullopt if there is none, more than one or it is invalid. It is
-    not checked against the room, see QXmppMucManagerV2.
+    not checked against the room, see QXmpp::MucManager.
 */
 
 /*!

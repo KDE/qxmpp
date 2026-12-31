@@ -7,17 +7,23 @@
 
 #include "QXmppDataFormBase.h"
 
-struct QXmppMucRoomInfoPrivate;
+namespace QXmpp::Private {
+struct MucRoomConfigPrivate;
+struct MucRoomInfoPrivate;
+struct MucVoiceRequestPrivate;
+}  // namespace QXmpp::Private
 
-class QXMPP_EXPORT QXmppMucRoomInfo : public QXmppExtensibleDataFormBase
+namespace QXmpp::Muc {
+
+class QXMPP_EXPORT RoomInfo : public QXmppExtensibleDataFormBase
 {
 public:
     /*! FORM_TYPE of this data form */
     static constexpr QStringView DataFormType = QXmpp::Private::ns_muc_roominfo;
-    static std::optional<QXmppMucRoomInfo> fromDataForm(const QXmppDataForm &);
+    static std::optional<RoomInfo> fromDataForm(const QXmppDataForm &);
 
-    QXmppMucRoomInfo();
-    QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(QXmppMucRoomInfo)
+    RoomInfo();
+    QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(RoomInfo)
 
     std::optional<bool> subjectChangeable() const;
     void setSubjectChangeable(std::optional<bool> newSubjectChangeable);
@@ -49,7 +55,7 @@ public:
     std::optional<bool> canMembersInvite() const;
     void setCanMembersInvite(std::optional<bool> value);
 
-    bool operator==(const QXmppMucRoomInfo &other) const;
+    bool operator==(const RoomInfo &other) const;
 
 protected:
     QString formType() const override;
@@ -57,20 +63,18 @@ protected:
     void serializeForm(QXmppDataForm &) const override;
 
 private:
-    QSharedDataPointer<QXmppMucRoomInfoPrivate> d;
+    QSharedDataPointer<Private::MucRoomInfoPrivate> d;
 };
 
-struct QXmppMucVoiceRequestPrivate;
-
-class QXMPP_EXPORT QXmppMucVoiceRequest : public QXmppExtensibleDataFormBase
+class QXMPP_EXPORT VoiceRequest : public QXmppExtensibleDataFormBase
 {
 public:
     /*! FORM_TYPE of this data form */
     static constexpr QStringView DataFormType = QXmpp::Private::ns_muc_request;
-    static std::optional<QXmppMucVoiceRequest> fromDataForm(const QXmppDataForm &);
+    static std::optional<VoiceRequest> fromDataForm(const QXmppDataForm &);
 
-    QXmppMucVoiceRequest();
-    QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(QXmppMucVoiceRequest)
+    VoiceRequest();
+    QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(VoiceRequest)
 
     QString jid() const;
     void setJid(const QString &jid);
@@ -89,16 +93,14 @@ protected:
     void serializeForm(QXmppDataForm &) const override;
 
 private:
-    QSharedDataPointer<QXmppMucVoiceRequestPrivate> d;
+    QSharedDataPointer<Private::MucVoiceRequestPrivate> d;
 };
 
-struct QXmppMucRoomConfigPrivate;
-
-class QXMPP_EXPORT QXmppMucRoomConfig : public QXmppExtensibleDataFormBase
+class QXMPP_EXPORT RoomConfig : public QXmppExtensibleDataFormBase
 {
 public:
     /*!
-        \enum QXmppMucRoomConfig::AllowPrivateMessages
+        \enum QXmpp::Muc::RoomConfig::AllowPrivateMessages
 
         Controls who may send private messages inside the room (\c muc#roomconfig_allowpm).
 
@@ -115,7 +117,7 @@ public:
     };
 
     /*!
-        \enum QXmppMucRoomConfig::WhoCanDiscoverJids
+        \enum QXmpp::Muc::RoomConfig::WhoCanDiscoverJids
 
         Controls which occupants can discover the real JIDs of other occupants
         (\c muc#roomconfig_whois).
@@ -130,10 +132,10 @@ public:
 
     /*! FORM_TYPE of this data form */
     static constexpr QStringView DataFormType = QXmpp::Private::ns_muc_roomconfig;
-    static std::optional<QXmppMucRoomConfig> fromDataForm(const QXmppDataForm &);
+    static std::optional<RoomConfig> fromDataForm(const QXmppDataForm &);
 
-    QXmppMucRoomConfig();
-    QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(QXmppMucRoomConfig)
+    RoomConfig();
+    QXMPP_PRIVATE_DECLARE_RULE_OF_SIX(RoomConfig)
 
     std::optional<QString> name() const;
     void setName(const std::optional<QString> &name);
@@ -196,10 +198,18 @@ protected:
 
 private:
     bool hasOfferedFields() const;
-    void setOfferedFields(const QXmppMucRoomConfig &serviceConfig);
+    void setOfferedFields(const RoomConfig &serviceConfig);
 
-    friend class QXmppMucRoomV2;
-    QSharedDataPointer<QXmppMucRoomConfigPrivate> d;
+    friend class Room;
+    QSharedDataPointer<Private::MucRoomConfigPrivate> d;
 };
+
+}  // namespace QXmpp::Muc
+
+#if QXMPP_DEPRECATED_SINCE(1, 18)
+using QXmppMucRoomInfo [[deprecated("Use QXmpp::Muc::RoomInfo")]] = QXmpp::Muc::RoomInfo;
+using QXmppMucRoomConfig [[deprecated("Use QXmpp::Muc::RoomConfig")]] = QXmpp::Muc::RoomConfig;
+using QXmppMucVoiceRequest [[deprecated("Use QXmpp::Muc::VoiceRequest")]] = QXmpp::Muc::VoiceRequest;
+#endif
 
 #endif  // QXMPPMUCFORMS_H

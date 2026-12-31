@@ -51,6 +51,7 @@ CLASS_OF_FILE = {
     "src/client/QXmppIncomingMessages.cpp": "QXmppClient",
     "src/client/QXmppIqHandling.cpp": "QXmppClient",
     "src/client/QXmppOutgoingMessages.cpp": "QXmppClient",
+    "src/client/QXmppMucManagerV2.cpp": "QXmpp::MucManager",
     "src/client/compat/removed_api.cpp": None,
     "src/omemo/OmemoManager.cpp": "QXmpp::OmemoManager",
 }

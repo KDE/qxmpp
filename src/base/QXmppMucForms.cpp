@@ -15,7 +15,7 @@ using namespace QXmpp;
 using namespace QXmpp::Private;
 
 /*!
-    \class QXmppMucRoomInfo
+    \class QXmpp::Muc::RoomInfo
     \inmodule QXmpp
     \inheaderfile QXmppMucForms.h
 
@@ -24,7 +24,7 @@ using namespace QXmpp::Private;
     \since QXmpp 1.13
 */
 
-struct QXmppMucRoomInfoPrivate : QSharedData {
+struct QXmpp::Private::MucRoomInfoPrivate : QSharedData {
     std::optional<quint32> maxHistoryFetch;
     QStringList contactJids;
     QString description;
@@ -37,10 +37,10 @@ struct QXmppMucRoomInfoPrivate : QSharedData {
     std::optional<bool> canMembersInvite;
 };
 
-/*! Tries to parse \a form into QXmppMucRoomInfo. */
-std::optional<QXmppMucRoomInfo> QXmppMucRoomInfo::fromDataForm(const QXmppDataForm &form)
+/*! Tries to parse \a form into QXmpp::Muc::RoomInfo. */
+std::optional<Muc::RoomInfo> Muc::RoomInfo::fromDataForm(const QXmppDataForm &form)
 {
-    if (auto parsed = QXmppMucRoomInfo();
+    if (auto parsed = Muc::RoomInfo();
         QXmppDataFormBase::fromDataForm(form, parsed)) {
         return parsed;
     }
@@ -48,19 +48,21 @@ std::optional<QXmppMucRoomInfo> QXmppMucRoomInfo::fromDataForm(const QXmppDataFo
 }
 
 /*! Constructs an empty room info form. */
-QXmppMucRoomInfo::QXmppMucRoomInfo()
-    : d(new QXmppMucRoomInfoPrivate {})
+Muc::RoomInfo::RoomInfo()
+    : d(new MucRoomInfoPrivate {})
 {
 }
 
-QXMPP_PRIVATE_DEFINE_RULE_OF_SIX(QXmppMucRoomInfo)
+namespace QXmpp::Muc {
+QXMPP_PRIVATE_DEFINE_RULE_OF_SIX(RoomInfo)
+}  // namespace QXmpp::Muc
 
-QString QXmppMucRoomInfo::formType() const
+QString Muc::RoomInfo::formType() const
 {
     return staticString(ns_muc_roominfo);
 }
 
-bool QXmppMucRoomInfo::parseField(const QXmppDataForm::Field &field)
+bool Muc::RoomInfo::parseField(const QXmppDataForm::Field &field)
 {
     // ignore hidden fields
     using Type = QXmppDataForm::Field::Type;
@@ -100,7 +102,7 @@ bool QXmppMucRoomInfo::parseField(const QXmppDataForm::Field &field)
     return true;
 }
 
-void QXmppMucRoomInfo::serializeForm(QXmppDataForm &f) const
+void Muc::RoomInfo::serializeForm(QXmppDataForm &f) const
 {
     using Type = QXmppDataForm::Field::Type;
     serializeOptionalNumber(f, Type::TextSingleField, u"muc#maxhistoryfetch", d->maxHistoryFetch);
@@ -116,7 +118,7 @@ void QXmppMucRoomInfo::serializeForm(QXmppDataForm &f) const
 }
 
 /*! Returns Maximum Number of History Messages Returned by Room */
-std::optional<quint32> QXmppMucRoomInfo::maxHistoryFetch() const
+std::optional<quint32> Muc::RoomInfo::maxHistoryFetch() const
 {
     return d->maxHistoryFetch;
 }
@@ -126,13 +128,13 @@ std::optional<quint32> QXmppMucRoomInfo::maxHistoryFetch() const
 
     \a newMaxHistoryFetch.
 */
-void QXmppMucRoomInfo::setMaxHistoryFetch(std::optional<quint32> newMaxHistoryFetch)
+void Muc::RoomInfo::setMaxHistoryFetch(std::optional<quint32> newMaxHistoryFetch)
 {
     d->maxHistoryFetch = newMaxHistoryFetch;
 }
 
 /*! Returns Contact Addresses (normally, room owner or owners) */
-QStringList QXmppMucRoomInfo::contactJids() const
+QStringList Muc::RoomInfo::contactJids() const
 {
     return d->contactJids;
 }
@@ -142,13 +144,13 @@ QStringList QXmppMucRoomInfo::contactJids() const
 
     \a newContactJids.
 */
-void QXmppMucRoomInfo::setContactJids(const QStringList &newContactJids)
+void Muc::RoomInfo::setContactJids(const QStringList &newContactJids)
 {
     d->contactJids = newContactJids;
 }
 
 /*! Returns Short Description of Room */
-QString QXmppMucRoomInfo::description() const
+QString Muc::RoomInfo::description() const
 {
     return d->description;
 }
@@ -158,13 +160,13 @@ QString QXmppMucRoomInfo::description() const
 
     \a newDescription.
 */
-void QXmppMucRoomInfo::setDescription(const QString &newDescription)
+void Muc::RoomInfo::setDescription(const QString &newDescription)
 {
     d->description = newDescription;
 }
 
 /*! Returns Natural Language for Room Discussions */
-QString QXmppMucRoomInfo::language() const
+QString Muc::RoomInfo::language() const
 {
     return d->language;
 }
@@ -174,13 +176,13 @@ QString QXmppMucRoomInfo::language() const
 
     \a newLanguage.
 */
-void QXmppMucRoomInfo::setLanguage(const QString &newLanguage)
+void Muc::RoomInfo::setLanguage(const QString &newLanguage)
 {
     d->language = newLanguage;
 }
 
 /*! Returns Current Number of Occupants in Room */
-std::optional<quint32> QXmppMucRoomInfo::occupants() const
+std::optional<quint32> Muc::RoomInfo::occupants() const
 {
     return d->occupants;
 }
@@ -190,13 +192,13 @@ std::optional<quint32> QXmppMucRoomInfo::occupants() const
 
     \a newOccupants.
 */
-void QXmppMucRoomInfo::setOccupants(std::optional<quint32> newOccupants)
+void Muc::RoomInfo::setOccupants(std::optional<quint32> newOccupants)
 {
     d->occupants = newOccupants;
 }
 
 /*! Returns Current Discussion Topic */
-QString QXmppMucRoomInfo::subject() const
+QString Muc::RoomInfo::subject() const
 {
     return d->subject;
 }
@@ -206,13 +208,13 @@ QString QXmppMucRoomInfo::subject() const
 
     \a newSubject.
 */
-void QXmppMucRoomInfo::setSubject(const QString &newSubject)
+void Muc::RoomInfo::setSubject(const QString &newSubject)
 {
     d->subject = newSubject;
 }
 
 /*! Returns whether the room subject can be modified by participants */
-std::optional<bool> QXmppMucRoomInfo::subjectChangeable() const
+std::optional<bool> Muc::RoomInfo::subjectChangeable() const
 {
     return d->subjectChangeable;
 }
@@ -222,19 +224,19 @@ std::optional<bool> QXmppMucRoomInfo::subjectChangeable() const
 
     \a newSubjectChangeable.
 */
-void QXmppMucRoomInfo::setSubjectChangeable(std::optional<bool> newSubjectChangeable)
+void Muc::RoomInfo::setSubjectChangeable(std::optional<bool> newSubjectChangeable)
 {
     d->subjectChangeable = newSubjectChangeable;
 }
 
 /*! Returns hashes of the vCard-temp avatar of this room. */
-QStringList QXmppMucRoomInfo::avatarHashes() const
+QStringList Muc::RoomInfo::avatarHashes() const
 {
     return d->avatarHashes;
 }
 
 /*! Sets \a hashes of the vCard-temp avatar of this room. */
-void QXmppMucRoomInfo::setAvatarHashes(const QStringList &hashes)
+void Muc::RoomInfo::setAvatarHashes(const QStringList &hashes)
 {
     d->avatarHashes = hashes;
 }
@@ -247,7 +249,7 @@ void QXmppMucRoomInfo::setAvatarHashes(const QStringList &hashes)
     \since QXmpp 1.16
 
 */
-std::optional<double> QXmppMucRoomInfo::messageActivity() const
+std::optional<double> Muc::RoomInfo::messageActivity() const
 {
     return d->messageActivity;
 }
@@ -260,7 +262,7 @@ std::optional<double> QXmppMucRoomInfo::messageActivity() const
     \since QXmpp 1.16
 
 */
-void QXmppMucRoomInfo::setMessageActivity(std::optional<double> messagesPerHour)
+void Muc::RoomInfo::setMessageActivity(std::optional<double> messagesPerHour)
 {
     d->messageActivity = messagesPerHour;
 }
@@ -274,7 +276,7 @@ void QXmppMucRoomInfo::setMessageActivity(std::optional<double> messagesPerHour)
 
     \since QXmpp 1.18
 */
-std::optional<bool> QXmppMucRoomInfo::canMembersInvite() const
+std::optional<bool> Muc::RoomInfo::canMembersInvite() const
 {
     return d->canMembersInvite;
 }
@@ -284,7 +286,7 @@ std::optional<bool> QXmppMucRoomInfo::canMembersInvite() const
 
     \since QXmpp 1.18
 */
-void QXmppMucRoomInfo::setCanMembersInvite(std::optional<bool> value)
+void Muc::RoomInfo::setCanMembersInvite(std::optional<bool> value)
 {
     d->canMembersInvite = value;
 }
@@ -292,7 +294,7 @@ void QXmppMucRoomInfo::setCanMembersInvite(std::optional<bool> value)
 /*!
     Returns whether this is equal to \a other.
 */
-bool QXmppMucRoomInfo::operator==(const QXmppMucRoomInfo &other) const
+bool Muc::RoomInfo::operator==(const Muc::RoomInfo &other) const
 {
     return d->maxHistoryFetch == other.d->maxHistoryFetch &&
         d->contactJids == other.d->contactJids &&
@@ -308,7 +310,7 @@ bool QXmppMucRoomInfo::operator==(const QXmppMucRoomInfo &other) const
 
 /*!
 
-    \class QXmppMucVoiceRequest
+    \class QXmpp::Muc::VoiceRequest
     \inmodule QXmpp
     \inheaderfile QXmppMucForms.h
 
@@ -321,18 +323,18 @@ bool QXmppMucRoomInfo::operator==(const QXmppMucRoomInfo &other) const
 
 */
 
-struct QXmppMucVoiceRequestPrivate : QSharedData {
+struct QXmpp::Private::MucVoiceRequestPrivate : QSharedData {
     QString jid;
     QString nick;
     std::optional<bool> requestAllow;
 };
 
 /*!
-    Tries to parse \a form into a QXmppMucVoiceRequest.
+    Tries to parse \a form into a QXmpp::Muc::VoiceRequest.
 */
-std::optional<QXmppMucVoiceRequest> QXmppMucVoiceRequest::fromDataForm(const QXmppDataForm &form)
+std::optional<Muc::VoiceRequest> Muc::VoiceRequest::fromDataForm(const QXmppDataForm &form)
 {
-    if (auto parsed = QXmppMucVoiceRequest();
+    if (auto parsed = Muc::VoiceRequest();
         QXmppDataFormBase::fromDataForm(form, parsed)) {
         return parsed;
     }
@@ -340,19 +342,21 @@ std::optional<QXmppMucVoiceRequest> QXmppMucVoiceRequest::fromDataForm(const QXm
 }
 
 /*! Constructs an empty voice request. */
-QXmppMucVoiceRequest::QXmppMucVoiceRequest()
-    : d(new QXmppMucVoiceRequestPrivate {})
+Muc::VoiceRequest::VoiceRequest()
+    : d(new MucVoiceRequestPrivate {})
 {
 }
 
-QXMPP_PRIVATE_DEFINE_RULE_OF_SIX(QXmppMucVoiceRequest)
+namespace QXmpp::Muc {
+QXMPP_PRIVATE_DEFINE_RULE_OF_SIX(VoiceRequest)
+}  // namespace QXmpp::Muc
 
-QString QXmppMucVoiceRequest::formType() const
+QString Muc::VoiceRequest::formType() const
 {
     return ns_muc_request.toString();
 }
 
-bool QXmppMucVoiceRequest::parseField(const QXmppDataForm::Field &field)
+bool Muc::VoiceRequest::parseField(const QXmppDataForm::Field &field)
 {
     using Type = QXmppDataForm::Field::Type;
     if (field.type() == Type::HiddenField) {
@@ -374,7 +378,7 @@ bool QXmppMucVoiceRequest::parseField(const QXmppDataForm::Field &field)
     return true;
 }
 
-void QXmppMucVoiceRequest::serializeForm(QXmppDataForm &f) const
+void Muc::VoiceRequest::serializeForm(QXmppDataForm &f) const
 {
     using Type = QXmppDataForm::Field::Type;
     // muc#role is always "participant" for voice requests
@@ -387,7 +391,7 @@ void QXmppMucVoiceRequest::serializeForm(QXmppDataForm &f) const
 /*!
     Serializes the voice request into a data form of type \c submit.
 */
-QXmppDataForm QXmppMucVoiceRequest::toDataForm() const
+QXmppDataForm Muc::VoiceRequest::toDataForm() const
 {
     auto form = QXmppDataFormBase::toDataForm();
     form.setType(QXmppDataForm::Submit);
@@ -401,7 +405,7 @@ QXmppDataForm QXmppMucVoiceRequest::toDataForm() const
     This is set by the room when forwarding the request to moderators.
 
 */
-QString QXmppMucVoiceRequest::jid() const
+QString Muc::VoiceRequest::jid() const
 {
     return d->jid;
 }
@@ -411,7 +415,7 @@ QString QXmppMucVoiceRequest::jid() const
     Sets the full \a jid of the user requesting voice.
 
 */
-void QXmppMucVoiceRequest::setJid(const QString &jid)
+void Muc::VoiceRequest::setJid(const QString &jid)
 {
     d->jid = jid;
 }
@@ -423,7 +427,7 @@ void QXmppMucVoiceRequest::setJid(const QString &jid)
     This is set by the room when forwarding the request to moderators.
 
 */
-QString QXmppMucVoiceRequest::nick() const
+QString Muc::VoiceRequest::nick() const
 {
     return d->nick;
 }
@@ -433,7 +437,7 @@ QString QXmppMucVoiceRequest::nick() const
     Sets the room \a nick of the user requesting voice.
 
 */
-void QXmppMucVoiceRequest::setNick(const QString &nick)
+void Muc::VoiceRequest::setNick(const QString &nick)
 {
     d->nick = nick;
 }
@@ -443,11 +447,11 @@ void QXmppMucVoiceRequest::setNick(const QString &nick)
     Returns whether voice is granted or denied.
 
     This is \c nullopt in incoming requests (before the moderator has responded).
-    When the moderator calls QXmppMucRoomV2::answerVoiceRequest(), this is set to
+    When the moderator calls QXmpp::Muc::Room::answerVoiceRequest(), this is set to
     \c true (approve) or \c false (deny).
 
 */
-std::optional<bool> QXmppMucVoiceRequest::requestAllow() const
+std::optional<bool> Muc::VoiceRequest::requestAllow() const
 {
     return d->requestAllow;
 }
@@ -457,25 +461,25 @@ std::optional<bool> QXmppMucVoiceRequest::requestAllow() const
     Sets whether the voice request is approved or denied via \a allow.
 
     Pass \c true to approve or \c false to deny. This is set internally by
-    QXmppMucRoomV2::answerVoiceRequest() before sending the response form.
+    QXmpp::Muc::Room::answerVoiceRequest() before sending the response form.
 
 */
-void QXmppMucVoiceRequest::setRequestAllow(std::optional<bool> allow)
+void Muc::VoiceRequest::setRequestAllow(std::optional<bool> allow)
 {
     d->requestAllow = allow;
 }
 
 /*!
 
-    \class QXmppMucRoomConfig
+    \class QXmpp::Muc::RoomConfig
     \inmodule QXmpp
     \inheaderfile QXmppMucForms.h
 
     \brief Represents the \c muc#roomconfig data form for configuring a MUC room.
 
     Used by room owners to set room properties during creation (reserved-room flow,
-    see QXmppMucManagerV2::createRoom()) and during subsequent reconfiguration
-    (see QXmppMucRoomV2::requestRoomConfig() / QXmppMucRoomV2::setRoomConfig()).
+    see QXmpp::MucManager::createRoom()) and during subsequent reconfiguration
+    (see QXmpp::Muc::Room::requestRoomConfig() / QXmpp::Muc::Room::setRoomConfig()).
 
     Fields that are \c std::nullopt are not offered by the service in configurations received from
     it, and are not submitted in other configurations. Empty values are submitted and clear the
@@ -486,7 +490,7 @@ void QXmppMucVoiceRequest::setRequestAllow(std::optional<bool> allow)
 
 */
 
-struct QXmppMucRoomConfigPrivate : QSharedData {
+struct QXmpp::Private::MucRoomConfigPrivate : QSharedData {
     std::optional<QString> name;
     std::optional<QString> description;
     std::optional<QString> language;
@@ -496,10 +500,10 @@ struct QXmppMucRoomConfigPrivate : QSharedData {
     std::optional<bool> isModerated;
     std::optional<bool> isPasswordProtected;
     std::optional<QString> password;
-    std::optional<QXmppMucRoomConfig::WhoCanDiscoverJids> whoCanDiscoverJids;
+    std::optional<Muc::RoomConfig::WhoCanDiscoverJids> whoCanDiscoverJids;
     std::optional<bool> canOccupantsChangeSubject;
     std::optional<bool> canMembersInvite;
-    std::optional<QXmppMucRoomConfig::AllowPrivateMessages> allowPrivateMessages;
+    std::optional<Muc::RoomConfig::AllowPrivateMessages> allowPrivateMessages;
     std::optional<bool> enableLogging;
     std::optional<bool> enableArchiving;
     std::optional<int> maxUsers;
@@ -510,15 +514,15 @@ struct QXmppMucRoomConfigPrivate : QSharedData {
 };
 
 /*!
-    Tries to parse \a form into a QXmppMucRoomConfig.
+    Tries to parse \a form into a QXmpp::Muc::RoomConfig.
 
     The parsed configuration only serializes the fields offered by \a form. Required and hidden fields
     of \a form are always serialized, with their original value if they are not set or unknown to
     QXmpp.
 */
-std::optional<QXmppMucRoomConfig> QXmppMucRoomConfig::fromDataForm(const QXmppDataForm &form)
+std::optional<Muc::RoomConfig> Muc::RoomConfig::fromDataForm(const QXmppDataForm &form)
 {
-    if (auto parsed = QXmppMucRoomConfig();
+    if (auto parsed = Muc::RoomConfig();
         QXmppDataFormBase::fromDataForm(form, parsed)) {
         parsed.d->offeredFields = form.constFields();
         return parsed;
@@ -527,31 +531,33 @@ std::optional<QXmppMucRoomConfig> QXmppMucRoomConfig::fromDataForm(const QXmppDa
 }
 
 // Whether the configuration has been parsed from the form of a service.
-bool QXmppMucRoomConfig::hasOfferedFields() const
+bool Muc::RoomConfig::hasOfferedFields() const
 {
     return d->offeredFields.has_value();
 }
 
 // Serializes only the fields offered by the service of serviceConfig.
-void QXmppMucRoomConfig::setOfferedFields(const QXmppMucRoomConfig &serviceConfig)
+void Muc::RoomConfig::setOfferedFields(const Muc::RoomConfig &serviceConfig)
 {
     d->offeredFields = serviceConfig.d->offeredFields;
 }
 
 /*! Constructs an empty room configuration. */
-QXmppMucRoomConfig::QXmppMucRoomConfig()
-    : d(new QXmppMucRoomConfigPrivate {})
+Muc::RoomConfig::RoomConfig()
+    : d(new MucRoomConfigPrivate {})
 {
 }
 
-QXMPP_PRIVATE_DEFINE_RULE_OF_SIX(QXmppMucRoomConfig)
+namespace QXmpp::Muc {
+QXMPP_PRIVATE_DEFINE_RULE_OF_SIX(RoomConfig)
+}  // namespace QXmpp::Muc
 
-QString QXmppMucRoomConfig::formType() const
+QString Muc::RoomConfig::formType() const
 {
     return ns_muc_roomconfig.toString();
 }
 
-bool QXmppMucRoomConfig::parseField(const QXmppDataForm::Field &field)
+bool Muc::RoomConfig::parseField(const QXmppDataForm::Field &field)
 {
     using Type = QXmppDataForm::Field::Type;
     if (field.type() == Type::HiddenField) {
@@ -616,7 +622,7 @@ bool QXmppMucRoomConfig::parseField(const QXmppDataForm::Field &field)
     return true;
 }
 
-void QXmppMucRoomConfig::serializeForm(QXmppDataForm &f) const
+void Muc::RoomConfig::serializeForm(QXmppDataForm &f) const
 {
     using Type = QXmppDataForm::Field::Type;
     serializeOptional(f, Type::TextSingleField, u"muc#roomconfig_roomname", d->name);
@@ -692,7 +698,7 @@ void QXmppMucRoomConfig::serializeForm(QXmppDataForm &f) const
 
 
 */
-std::optional<QString> QXmppMucRoomConfig::name() const
+std::optional<QString> Muc::RoomConfig::name() const
 {
     return d->name;
 }
@@ -703,7 +709,7 @@ std::optional<QString> QXmppMucRoomConfig::name() const
 
 
 */
-void QXmppMucRoomConfig::setName(const std::optional<QString> &name)
+void Muc::RoomConfig::setName(const std::optional<QString> &name)
 {
     d->name = name;
 }
@@ -716,7 +722,7 @@ void QXmppMucRoomConfig::setName(const std::optional<QString> &name)
 
 
 */
-std::optional<QString> QXmppMucRoomConfig::description() const
+std::optional<QString> Muc::RoomConfig::description() const
 {
     return d->description;
 }
@@ -727,7 +733,7 @@ std::optional<QString> QXmppMucRoomConfig::description() const
 
 
 */
-void QXmppMucRoomConfig::setDescription(const std::optional<QString> &description)
+void Muc::RoomConfig::setDescription(const std::optional<QString> &description)
 {
     d->description = description;
 }
@@ -740,7 +746,7 @@ void QXmppMucRoomConfig::setDescription(const std::optional<QString> &descriptio
 
 
 */
-std::optional<QString> QXmppMucRoomConfig::language() const
+std::optional<QString> Muc::RoomConfig::language() const
 {
     return d->language;
 }
@@ -751,7 +757,7 @@ std::optional<QString> QXmppMucRoomConfig::language() const
 
 
 */
-void QXmppMucRoomConfig::setLanguage(const std::optional<QString> &language)
+void Muc::RoomConfig::setLanguage(const std::optional<QString> &language)
 {
     d->language = language;
 }
@@ -765,7 +771,7 @@ void QXmppMucRoomConfig::setLanguage(const std::optional<QString> &language)
 
 
 */
-std::optional<bool> QXmppMucRoomConfig::isPublic() const
+std::optional<bool> Muc::RoomConfig::isPublic() const
 {
     return d->isPublic;
 }
@@ -776,7 +782,7 @@ std::optional<bool> QXmppMucRoomConfig::isPublic() const
 
 
 */
-void QXmppMucRoomConfig::setPublic(std::optional<bool> value)
+void Muc::RoomConfig::setPublic(std::optional<bool> value)
 {
     d->isPublic = value;
 }
@@ -790,7 +796,7 @@ void QXmppMucRoomConfig::setPublic(std::optional<bool> value)
 
 
 */
-std::optional<bool> QXmppMucRoomConfig::isPersistent() const
+std::optional<bool> Muc::RoomConfig::isPersistent() const
 {
     return d->isPersistent;
 }
@@ -801,7 +807,7 @@ std::optional<bool> QXmppMucRoomConfig::isPersistent() const
 
 
 */
-void QXmppMucRoomConfig::setPersistent(std::optional<bool> value)
+void Muc::RoomConfig::setPersistent(std::optional<bool> value)
 {
     d->isPersistent = value;
 }
@@ -814,7 +820,7 @@ void QXmppMucRoomConfig::setPersistent(std::optional<bool> value)
 
 
 */
-std::optional<bool> QXmppMucRoomConfig::isMembersOnly() const
+std::optional<bool> Muc::RoomConfig::isMembersOnly() const
 {
     return d->isMembersOnly;
 }
@@ -825,7 +831,7 @@ std::optional<bool> QXmppMucRoomConfig::isMembersOnly() const
 
 
 */
-void QXmppMucRoomConfig::setMembersOnly(std::optional<bool> value)
+void Muc::RoomConfig::setMembersOnly(std::optional<bool> value)
 {
     d->isMembersOnly = value;
 }
@@ -838,7 +844,7 @@ void QXmppMucRoomConfig::setMembersOnly(std::optional<bool> value)
 
 
 */
-std::optional<bool> QXmppMucRoomConfig::isModerated() const
+std::optional<bool> Muc::RoomConfig::isModerated() const
 {
     return d->isModerated;
 }
@@ -849,7 +855,7 @@ std::optional<bool> QXmppMucRoomConfig::isModerated() const
 
 
 */
-void QXmppMucRoomConfig::setModerated(std::optional<bool> value)
+void Muc::RoomConfig::setModerated(std::optional<bool> value)
 {
     d->isModerated = value;
 }
@@ -862,7 +868,7 @@ void QXmppMucRoomConfig::setModerated(std::optional<bool> value)
 
 
 */
-std::optional<bool> QXmppMucRoomConfig::isPasswordProtected() const
+std::optional<bool> Muc::RoomConfig::isPasswordProtected() const
 {
     return d->isPasswordProtected;
 }
@@ -875,7 +881,7 @@ std::optional<bool> QXmppMucRoomConfig::isPasswordProtected() const
 
 
 */
-void QXmppMucRoomConfig::setPasswordProtected(std::optional<bool> value)
+void Muc::RoomConfig::setPasswordProtected(std::optional<bool> value)
 {
     d->isPasswordProtected = value;
 }
@@ -889,7 +895,7 @@ void QXmppMucRoomConfig::setPasswordProtected(std::optional<bool> value)
 
 
 */
-std::optional<QString> QXmppMucRoomConfig::password() const
+std::optional<QString> Muc::RoomConfig::password() const
 {
     return d->password;
 }
@@ -900,7 +906,7 @@ std::optional<QString> QXmppMucRoomConfig::password() const
 
 
 */
-void QXmppMucRoomConfig::setPassword(const std::optional<QString> &password)
+void Muc::RoomConfig::setPassword(const std::optional<QString> &password)
 {
     d->password = password;
 }
@@ -915,7 +921,7 @@ void QXmppMucRoomConfig::setPassword(const std::optional<QString> &password)
 
 
 */
-std::optional<QXmppMucRoomConfig::WhoCanDiscoverJids> QXmppMucRoomConfig::whoCanDiscoverJids() const
+std::optional<Muc::RoomConfig::WhoCanDiscoverJids> Muc::RoomConfig::whoCanDiscoverJids() const
 {
     return d->whoCanDiscoverJids;
 }
@@ -926,7 +932,7 @@ std::optional<QXmppMucRoomConfig::WhoCanDiscoverJids> QXmppMucRoomConfig::whoCan
 
 
 */
-void QXmppMucRoomConfig::setWhoCanDiscoverJids(std::optional<WhoCanDiscoverJids> value)
+void Muc::RoomConfig::setWhoCanDiscoverJids(std::optional<WhoCanDiscoverJids> value)
 {
     d->whoCanDiscoverJids = value;
 }
@@ -939,7 +945,7 @@ void QXmppMucRoomConfig::setWhoCanDiscoverJids(std::optional<WhoCanDiscoverJids>
 
 
 */
-std::optional<bool> QXmppMucRoomConfig::canOccupantsChangeSubject() const
+std::optional<bool> Muc::RoomConfig::canOccupantsChangeSubject() const
 {
     return d->canOccupantsChangeSubject;
 }
@@ -950,7 +956,7 @@ std::optional<bool> QXmppMucRoomConfig::canOccupantsChangeSubject() const
 
 
 */
-void QXmppMucRoomConfig::setCanOccupantsChangeSubject(std::optional<bool> value)
+void Muc::RoomConfig::setCanOccupantsChangeSubject(std::optional<bool> value)
 {
     d->canOccupantsChangeSubject = value;
 }
@@ -963,7 +969,7 @@ void QXmppMucRoomConfig::setCanOccupantsChangeSubject(std::optional<bool> value)
 
 
 */
-std::optional<bool> QXmppMucRoomConfig::canMembersInvite() const
+std::optional<bool> Muc::RoomConfig::canMembersInvite() const
 {
     return d->canMembersInvite;
 }
@@ -974,7 +980,7 @@ std::optional<bool> QXmppMucRoomConfig::canMembersInvite() const
 
 
 */
-void QXmppMucRoomConfig::setCanMembersInvite(std::optional<bool> value)
+void Muc::RoomConfig::setCanMembersInvite(std::optional<bool> value)
 {
     d->canMembersInvite = value;
 }
@@ -987,7 +993,7 @@ void QXmppMucRoomConfig::setCanMembersInvite(std::optional<bool> value)
 
 
 */
-std::optional<QXmppMucRoomConfig::AllowPrivateMessages> QXmppMucRoomConfig::allowPrivateMessages() const
+std::optional<Muc::RoomConfig::AllowPrivateMessages> Muc::RoomConfig::allowPrivateMessages() const
 {
     return d->allowPrivateMessages;
 }
@@ -998,7 +1004,7 @@ std::optional<QXmppMucRoomConfig::AllowPrivateMessages> QXmppMucRoomConfig::allo
 
 
 */
-void QXmppMucRoomConfig::setAllowPrivateMessages(std::optional<AllowPrivateMessages> value)
+void Muc::RoomConfig::setAllowPrivateMessages(std::optional<AllowPrivateMessages> value)
 {
     d->allowPrivateMessages = value;
 }
@@ -1011,7 +1017,7 @@ void QXmppMucRoomConfig::setAllowPrivateMessages(std::optional<AllowPrivateMessa
 
 
 */
-std::optional<bool> QXmppMucRoomConfig::enableLogging() const
+std::optional<bool> Muc::RoomConfig::enableLogging() const
 {
     return d->enableLogging;
 }
@@ -1022,7 +1028,7 @@ std::optional<bool> QXmppMucRoomConfig::enableLogging() const
 
 
 */
-void QXmppMucRoomConfig::setEnableLogging(std::optional<bool> value)
+void Muc::RoomConfig::setEnableLogging(std::optional<bool> value)
 {
     d->enableLogging = value;
 }
@@ -1037,7 +1043,7 @@ void QXmppMucRoomConfig::setEnableLogging(std::optional<bool> value)
 
     \since QXmpp 1.18
 */
-std::optional<bool> QXmppMucRoomConfig::enableArchiving() const
+std::optional<bool> Muc::RoomConfig::enableArchiving() const
 {
     return d->enableArchiving;
 }
@@ -1047,7 +1053,7 @@ std::optional<bool> QXmppMucRoomConfig::enableArchiving() const
 
     \since QXmpp 1.18
 */
-void QXmppMucRoomConfig::setEnableArchiving(std::optional<bool> value)
+void Muc::RoomConfig::setEnableArchiving(std::optional<bool> value)
 {
     d->enableArchiving = value;
 }
@@ -1061,7 +1067,7 @@ void QXmppMucRoomConfig::setEnableArchiving(std::optional<bool> value)
 
 
 */
-std::optional<int> QXmppMucRoomConfig::maxUsers() const
+std::optional<int> Muc::RoomConfig::maxUsers() const
 {
     return d->maxUsers;
 }
@@ -1074,7 +1080,7 @@ std::optional<int> QXmppMucRoomConfig::maxUsers() const
 
 
 */
-void QXmppMucRoomConfig::setMaxUsers(std::optional<int> value)
+void Muc::RoomConfig::setMaxUsers(std::optional<int> value)
 {
     d->maxUsers = value;
 }
@@ -1087,7 +1093,7 @@ void QXmppMucRoomConfig::setMaxUsers(std::optional<int> value)
 
 
 */
-std::optional<QStringList> QXmppMucRoomConfig::owners() const
+std::optional<QStringList> Muc::RoomConfig::owners() const
 {
     return d->owners;
 }
@@ -1098,7 +1104,7 @@ std::optional<QStringList> QXmppMucRoomConfig::owners() const
 
 
 */
-void QXmppMucRoomConfig::setOwners(const std::optional<QStringList> &owners)
+void Muc::RoomConfig::setOwners(const std::optional<QStringList> &owners)
 {
     d->owners = owners;
 }
@@ -1111,7 +1117,7 @@ void QXmppMucRoomConfig::setOwners(const std::optional<QStringList> &owners)
 
 
 */
-std::optional<QStringList> QXmppMucRoomConfig::admins() const
+std::optional<QStringList> Muc::RoomConfig::admins() const
 {
     return d->admins;
 }
@@ -1122,7 +1128,7 @@ std::optional<QStringList> QXmppMucRoomConfig::admins() const
 
 
 */
-void QXmppMucRoomConfig::setAdmins(const std::optional<QStringList> &admins)
+void Muc::RoomConfig::setAdmins(const std::optional<QStringList> &admins)
 {
     d->admins = admins;
 }

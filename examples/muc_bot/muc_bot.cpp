@@ -5,7 +5,7 @@
 ///
 /// \example muc_bot
 ///
-/// This example demonstrates how to use QXmppMucManagerV2 to build a simple
+/// This example demonstrates how to use MucManager to build a simple
 /// MUC bot. It covers joining a room, sending and receiving messages, tracking
 /// participants, managing bookmarks, and observing room state via QBindable.
 ///
@@ -36,15 +36,15 @@ public:
         : QObject(parent), m_roomJid(roomJid), m_nick(nick)
     {
         m_client.addNewExtension<QXmppPubSubManager>();
-        m_muc = m_client.addNewExtension<QXmppMucManagerV2>();
+        m_muc = m_client.addNewExtension<MucManager>();
 
         connect(&m_client, &QXmppClient::connected, this, &MucBot::onConnected);
         connect(&m_client, &QXmppClient::disconnected, this, []() { QCoreApplication::quit(); });
 
         connect(&m_client, &QXmppClient::messageReceived, this, &MucBot::onMessage);
-        connect(m_muc, &QXmppMucManagerV2::participantJoined, this, &MucBot::onParticipantJoined);
-        connect(m_muc, &QXmppMucManagerV2::participantLeft, this, &MucBot::onParticipantLeft);
-        connect(m_muc, &QXmppMucManagerV2::removedFromRoom,
+        connect(m_muc, &MucManager::occupantJoined, this, &MucBot::onOccupantJoined);
+        connect(m_muc, &MucManager::occupantLeft, this, &MucBot::onOccupantLeft);
+        connect(m_muc, &MucManager::removedFromRoom,
                 this, [](const QString &roomJid, Muc::LeaveReason reason, const std::optional<Muc::Destroy> &) {
                     qWarning() << "Removed from room" << roomJid << "reason:" << int(reason);
                 });
@@ -57,17 +57,17 @@ private:
     {
         qDebug() << "Connected. Joining room" << m_roomJid;
 
-        m_muc->joinRoom(m_roomJid, m_nick).then(this, [this](Result<QXmppMucRoomV2> result) {
+        m_muc->joinRoom(m_roomJid, m_nick).then(this, [this](Result<Muc::Room> result) {
             if (const auto *error = std::get_if<QXmppError>(&result)) {
                 qWarning() << "Failed to join room:" << error->description;
                 return;
             }
-            auto room = std::get<QXmppMucRoomV2>(std::move(result));
+            auto room = std::get<Muc::Room>(std::move(result));
             qDebug() << "Joined room" << m_roomJid << "as" << room.nickname().value();
 
             // List participants already present
             qDebug() << "Current participants:";
-            for (const auto &p : room.participants()) {
+            for (const auto &p : room.occupants()) {
                 qDebug() << " -" << p.nickname().value();
             }
 
@@ -141,12 +141,12 @@ private:
         });
     }
 
-    void onParticipantJoined(const QString &roomJid, const QXmppMucParticipant &participant)
+    void onOccupantJoined(const QString &roomJid, const Muc::Occupant &participant)
     {
         qDebug() << participant.nickname().value() << "joined" << roomJid;
     }
 
-    void onParticipantLeft(const QString &roomJid, const QXmppMucParticipant &participant, Muc::LeaveReason reason)
+    void onOccupantLeft(const QString &roomJid, const Muc::Occupant &participant, Muc::LeaveReason reason)
     {
         Q_UNUSED(reason)
         qDebug() << participant.nickname().value() << "left" << roomJid;
@@ -154,7 +154,7 @@ private:
 
 private:
     QXmppClient m_client;
-    QXmppMucManagerV2 *m_muc;
+    MucManager *m_muc;
     QString m_roomJid;
     QString m_nick;
     QPropertyNotifier m_subjectNotifier;

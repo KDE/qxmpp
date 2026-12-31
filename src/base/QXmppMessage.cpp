@@ -247,7 +247,7 @@ public:
     QXmppBitsOfBinaryDataList bitsOfBinaryData;
 
     // XEP-0045: Multi-User Chat
-    std::optional<QXmppMucVoiceRequest> mucVoiceRequest;
+    std::optional<Muc::VoiceRequest> mucVoiceRequest;
     std::optional<Muc::UserQuery> mucUserQuery;
 
     // XEP-0249: Direct MUC Invitations
@@ -828,7 +828,7 @@ void QXmppMessage::setMucStatusCodes(const QList<uint32_t> &codes)
 
     \since QXmpp 1.16
 */
-std::optional<QXmppMucVoiceRequest> QXmppMessage::mucVoiceRequest() const
+std::optional<Muc::VoiceRequest> QXmppMessage::mucVoiceRequest() const
 {
     return d->mucVoiceRequest;
 }
@@ -838,11 +838,11 @@ std::optional<QXmppMucVoiceRequest> QXmppMessage::mucVoiceRequest() const
 
     This is primarily useful for constructing messages in tests or for forwarding stanzas.
     When responding to a received voice request as a moderator, use
-    QXmppMucRoomV2::answerVoiceRequest() instead.
+    QXmpp::Muc::Room::answerVoiceRequest() instead.
 
     \since QXmpp 1.16
 */
-void QXmppMessage::setMucVoiceRequest(std::optional<QXmppMucVoiceRequest> request)
+void QXmppMessage::setMucVoiceRequest(std::optional<Muc::VoiceRequest> request)
 {
     d->mucVoiceRequest = std::move(request);
 }
@@ -2194,7 +2194,7 @@ bool QXmppMessage::parseExtension(const QDomElement &element, QXmpp::SceMode sce
             if (element.namespaceURI() == ns_data) {
                 QXmppDataForm form;
                 form.parse(element);
-                if (auto voiceRequest = QXmppMucVoiceRequest::fromDataForm(form)) {
+                if (auto voiceRequest = Muc::VoiceRequest::fromDataForm(form)) {
                     d->mucVoiceRequest = std::move(voiceRequest);
                     return true;
                 }
