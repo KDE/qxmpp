@@ -459,10 +459,13 @@ struct MucRoomData {
     // Reset per-session state on leave. The occupants map is intentionally kept
     // as a frozen snapshot for caller handles; self (the "who am I"
     // pointer) is reset to null so permission bindings evaluate to false.
-    void resetSessionState()
+    void resetSessionState(Muc::RoomState newPublicState = Muc::RoomState::NotJoined)
     {
+        // observers may join or leave the room, so they are notified after everything is reset
+        const QScopedPropertyUpdateGroup updateGroup;
+
         state = MucRoomState::NotJoined;
-        publicState = Muc::RoomState::NotJoined;
+        publicState = newPublicState;
         self = nullptr;
         historyMessages.clear();
         roomInfoFetched = false;
@@ -1408,6 +1411,9 @@ QXmppTask<Result<Muc::Room>> MucManager::createRoomAtJid(const QString &requeste
     roomData->nickname = nickname;
     roomData->joinOptions = { nickname, {}, {}, {} };
     roomData->ownPresence.reset();
+    // of a former room with the same JID
+    roomData->roomConfig = std::nullopt;
+    roomData->lastMessageTime.reset();
 
     QXmppPromise<Result<Muc::Room>> promise;
     auto task = promise.task();
@@ -1778,7 +1784,9 @@ void MucManagerPrivate::handleSelfUnavailable(const QString &roomJid, MucRoomDat
         if (!data.technicalRemovalRejoin || now - *data.technicalRemovalRejoin > MucTechnicalRemovalRejoinInterval) {
             data.technicalRemovalRejoin = now;
             suspendRoom(data);
-            startRejoin(data);
+            if (auto itr = activeRooms.find(roomJid); itr != activeRooms.end() && itr->second->rejoin) {
+                startRejoin(*itr->second);
+            }
             rescheduleSelfPing();
             return;
         }
@@ -1960,7 +1968,8 @@ void MucManagerPrivate::handleRoomPresence(const QString &roomJid, QXmpp::Privat
 
                 // Re-key the occupant under the new nickname.
                 if (auto node = data.occupants.extract(nickname); !node.empty()) {
-                    auto updated = presence;
+                    // the occupant stays available, the new presence follows
+                    auto updated = node.mapped()->presence.value();
                     updated.setFrom(roomJid + u'/' + newNick);
                     node.mapped()->setPresence(updated);
                     node.key() = newNick;
@@ -2348,14 +2357,15 @@ void MucManagerPrivate::deactivateRoom(const QString &jid)
         DiscoInfoTracking::reset(q->client(), jid + u'/' + nickname);
     }
 
+    // Register a weak_ptr so subsequent join()/room() calls can revive the
+    // same MucRoomData instance as long as any caller handle is still holding it.
+    // Observers notified by the reset may already do that.
+    inactiveRooms[jid] = data;
+
     // Reset per-session state (promises, timers, state flags). Occupants and
     // permission bindings are intentionally preserved — they serve as a frozen
     // snapshot for caller handles and are cleared on the next join instead.
     data->resetSessionState();
-
-    // Register a weak_ptr so subsequent join()/room() calls can revive the
-    // same MucRoomData instance as long as any caller handle is still holding it.
-    inactiveRooms[jid] = data;
 
     requests.finish();
 
@@ -2382,9 +2392,11 @@ void MucManagerPrivate::handleConnectionLost()
     deactivateAllRooms({ u"Disconnected from server."_s, SendError::Disconnected });
 }
 
-// Prepares a joined room for rejoining it: the session ends, but the room stays tracked.
+// Prepares a joined room for rejoining it: the session ends, but the room stays tracked, unless an
+// observer leaves it.
 void MucManagerPrivate::suspendRoom(MucRoomData &data)
 {
+    const auto keepAlive = activeRooms.at(data.roomJid);
     if (data.rejoin) {
         // lost again while rejoining
         data.occupants = data.rejoin->previousOccupants;
@@ -2394,8 +2406,7 @@ void MucManagerPrivate::suspendRoom(MucRoomData &data)
     DiscoInfoTracking::setTracked(q->client(), data.roomJid, false);
 
     MucSessionRequests requests(data);
-    data.resetSessionState();
-    data.publicState = Muc::RoomState::Rejoining;
+    data.resetSessionState(Muc::RoomState::Rejoining);
     requests.finish();
 }
 
@@ -3379,7 +3390,8 @@ QXmppTask<Result<>> MucManagerPrivate::grantMembership(std::shared_ptr<MucRoomDa
     co_return Success();
 }
 
-// Whether a user is banned. If the outcasts may not be retrieved, the user is treated as not banned.
+// Whether a user is banned. If the user is not allowed to retrieve the outcasts, the invitee is
+// treated as not banned.
 QXmppTask<Result<bool>> MucManagerPrivate::isBanned(std::shared_ptr<MucRoomData> data, QString jid)
 {
     Muc::Item query;
@@ -3388,8 +3400,14 @@ QXmppTask<Result<bool>> MucManagerPrivate::isBanned(std::shared_ptr<MucRoomData>
     if (!isJoined(*data)) {
         co_return QXmppError { u"The room has been left"_s, SendError::Disconnected };
     }
-    auto *adminQuery = std::get_if<MucAdminQuery>(&outcasts);
-    co_return adminQuery &&std::ranges::any_of(adminQuery->items, [&](const auto &item) { return jidBare(item.jid()) == jid; });
+    if (auto *error = std::get_if<QXmppError>(&outcasts)) {
+        const auto stanzaError = error->value<QXmppStanza::Error>();
+        if (stanzaError && (stanzaError->condition() == QXmppStanza::Error::Forbidden || stanzaError->condition() == QXmppStanza::Error::NotAllowed)) {
+            co_return false;
+        }
+        co_return QXmppError { u"Could not check whether the invitee is banned: "_s + error->description, std::move(error->error) };
+    }
+    co_return std::ranges::any_of(std::get<MucAdminQuery>(outcasts).items, [&](const auto &item) { return jidBare(item.jid()) == jid; });
 }
 
 // Grants membership of members-only rooms, unbans invitees of open rooms.
@@ -3431,7 +3449,8 @@ QXmppTask<Result<QXmppMessage>> MucManagerPrivate::sendDirectInvitation(const Mu
 {
     invitation.setJid(data.roomJid);
     // a password entered for a room without one could be the one of another room
-    if (invitation.password().isEmpty() && data.isPasswordProtected.value()) {
+    const auto featuresKnown = !data.features.isEmpty();
+    if (invitation.password().isEmpty() && (data.isPasswordProtected.value() || !featuresKnown)) {
         invitation.setPassword(data.joinOptions.password);
     }
     message.setTo(to);
@@ -5213,8 +5232,9 @@ QXmppTask<Result<Muc::RoomConfig>> Muc::Room::requestRoomConfig() const
     info has been received, like QXmpp::Muc::Room::join(), and joined() is \c true. In the \c
     Joined state this updates an existing room's configuration.
 
-    Fields the service does not offer are left out. If the configuration form has not been
-    retrieved yet, it is requested first.
+    Fields the service does not offer are left out. If \a config has not been received from the
+    service, the current configuration form is requested first, unless the configuration is watched
+    (see watchConfig()) or the room is being created.
 
     \since QXmpp 1.16
 */
@@ -5234,19 +5254,16 @@ QXmppTask<Result<>> Muc::Room::setRoomConfig(const Muc::RoomConfig &config) cons
 
     // configurations not received from the service get its offered fields
     if (!submittedConfig.hasOfferedFields()) {
-        if (!data->roomConfig.value()) {
-            auto formResult = co_await data->manager->d->sendOwnerFormRequest(data->roomJid).withContext(data->manager);
-            if (auto *error = std::get_if<QXmppError>(&formResult)) {
-                co_return std::move(*error);
-            }
-            if (data->sessionId != sessionId) {
-                co_return QXmppError { u"The room has been left"_s, SendError::Disconnected };
-            }
-            if (const auto &form = std::get<MucOwnerQuery>(formResult).form) {
-                data->roomConfig = Muc::RoomConfig::fromDataForm(*form);
-            }
+        // The values of required fields are submitted, too. They must be up to date.
+        auto formResult = co_await requestRoomConfig().withContext(data->manager);
+        if (data->sessionId != sessionId) {
+            co_return QXmppError { u"The room has been left"_s, SendError::Disconnected };
         }
-        if (const auto &serviceConfig = data->roomConfig.value()) {
+        // without a usable form, the configuration is submitted as it is
+        if (auto *error = std::get_if<QXmppError>(&formResult); error && error->value<Muc::Error>() != Muc::Error::ProtocolViolation) {
+            co_return std::move(*error);
+        }
+        if (auto *serviceConfig = std::get_if<Muc::RoomConfig>(&formResult)) {
             submittedConfig.setOfferedFields(*serviceConfig);
         }
     }

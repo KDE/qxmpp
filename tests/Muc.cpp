@@ -223,6 +223,7 @@ private:
     Q_SLOT void directInvitationReceived();
     Q_SLOT void sendDirectInvitation();
     Q_SLOT void sendDirectInvitationUnprotectedRoom();
+    Q_SLOT void sendDirectInvitationFeaturesUnknown();
     Q_SLOT void sendDirectInvitationMembersOnly();
     Q_SLOT void sendDirectInvitationListsForbidden();
     Q_SLOT void sendDirectInvitationNotAllowed();
@@ -233,6 +234,7 @@ private:
     Q_SLOT void invitePasswordUnknown();
     Q_SLOT void invitePasswordFromRoomConfig();
     Q_SLOT void inviteBanned();
+    Q_SLOT void inviteBansUnknown();
     Q_SLOT void affiliationChanged();
     Q_SLOT void members();
     Q_SLOT void membersRejoin();
@@ -250,6 +252,7 @@ private:
     Q_SLOT void createRoom();
     Q_SLOT void createRoomConfigured();
     Q_SLOT void createRoomConfigFailed();
+    Q_SLOT void createRoomFormerConfig();
     Q_SLOT void createRoomAlreadyExists();
     Q_SLOT void createRoomNotAllowed();
     Q_SLOT void createRoomOccupantId_data();
@@ -263,6 +266,7 @@ private:
     Q_SLOT void cancelRoomCreation();
     Q_SLOT void cancelRoomCreationDestroyPresence();
     Q_SLOT void reconfigureRoom();
+    Q_SLOT void setRoomConfigCurrentForm();
     Q_SLOT void destroyRoom();
     Q_SLOT void destroyRoomWithoutReason();
     Q_SLOT void destroyRoomFromTemporaryHandle();
@@ -296,6 +300,8 @@ private:
     // Shared-ownership lifetime safety
     Q_SLOT void handleSurvivesLeave();
     Q_SLOT void rejoinRevivesHandle();
+    Q_SLOT void joinInStateObserver();
+    Q_SLOT void stateWhenSuspended();
     Q_SLOT void handleSurvivesManager_data();
     Q_SLOT void handleSurvivesManager();
     Q_SLOT void handleIdentity();
@@ -3330,6 +3336,8 @@ void tst_QXmppMuc::participantNicknameChange()
                 "</x>"
                 "</presence>");
     test.injectPresence(nickUnavailable);
+    QCOMPARE(participant->nickname().value(), u"witch1"_s);
+    QCOMPARE(participant->presence().value().type(), QXmppPresence::Available);
 
     // Then available with new nickname
     QXmppPresence nickAvailable;
@@ -6305,6 +6313,44 @@ void tst_QXmppMuc::reconfigureRoom()
     QVERIFY(room.joined().value());  // still joined after reconfig
 }
 
+void tst_QXmppMuc::setRoomConfigCurrentForm()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<MucManager>();
+    auto room = joinedRoom(test, muc);
+
+    auto formResult = [](const QString &maxUsers) {
+        return u"<iq id='qx1' type='result'><query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='form'>"
+               u"<field type='hidden' var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field>"
+               u"<field type='text-single' var='muc#roomconfig_roomname'><value/></field>"
+               u"<field type='list-single' var='muc#roomconfig_maxusers'><required/><value>"_s +
+            maxUsers + u"</value></field></x></query></iq>"_s;
+    };
+    auto requestTask = room.requestRoomConfig();
+    test.expect(roomConfigRequestXml());
+    test.inject(formResult(u"10"_s));
+
+    // changed by another owner meanwhile
+    Muc::RoomConfig config;
+    config.setName(u"Coven"_s);
+    auto task = room.setRoomConfig(config);
+    test.expect(roomConfigRequestXml());
+    test.inject(formResult(u"20"_s));
+    const auto submitted = test.takePacket();
+    QVERIFY2(submitted.contains(u"<value>Coven</value>"_s) && submitted.contains(u"<value>20</value>"_s), qPrintable(submitted));
+    test.inject(u"<iq id='qx1' type='result'/>"_s);
+    expectFutureVariant<QXmpp::Success>(task);
+
+    // up to date while watching
+    auto watch = room.watchConfig();
+    test.expect(roomConfigRequestXml());
+    test.inject(formResult(u"30"_s));
+    task = room.setRoomConfig(config);
+    QVERIFY(test.takePacket().contains(u"<value>30</value>"_s));
+}
+
 void tst_QXmppMuc::destroyRoom()
 {
     TestClient test(true);
@@ -7062,6 +7108,28 @@ void tst_QXmppMuc::watchConfigFetch()
     QCOMPARE(copy.config().value()->name(), u"New Name"_s);
 }
 
+void tst_QXmppMuc::createRoomFormerConfig()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<MucManager>();
+    const auto roomJid = u"newroom@chat.shakespeare.lit"_s;
+
+    auto room = joinedRoom(test, muc, roomJid);
+    auto requestTask = room.requestRoomConfig();
+    test.expect(roomConfigRequestXml(roomJid));
+    test.inject(roomConfigResultXml(u"Old Name"_s));
+    QVERIFY(room.roomConfig().value());
+    simulateLeave(test, room, roomJid, u"thirdwitch"_s);
+
+    // the service sends no form for the new room
+    auto newRoom = createdRoom(test, muc, roomJid, u"thirdwitch"_s,
+                               u"<iq id='qx1' type='result'><query xmlns='http://jabber.org/protocol/muc#owner'/></iq>"_s);
+    QVERIFY(newRoom == room);
+    QVERIFY(!room.roomConfig().value());
+}
+
 void tst_QXmppMuc::rewatchRoomConfigStaleCache()
 {
     // Regression test: re-enabling watch after it was disabled must not serve
@@ -7610,6 +7678,33 @@ void tst_QXmppMuc::sendDirectInvitationUnprotectedRoom()
                            u"</message>"_s);
 }
 
+void tst_QXmppMuc::sendDirectInvitationFeaturesUnknown()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<MucManager>();
+
+    auto joinTask = startJoin(muc, u"coven@chat.shakespeare.lit"_s, u"thirdwitch"_s, { .password = u"cauldronburn"_s });
+    test.ignore();  // presence
+    test.ignore();  // disco#info
+    QXmppPresence selfPresence;
+    parsePacket(selfPresence,
+                "<presence from='coven@chat.shakespeare.lit/thirdwitch'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'><item affiliation='none' role='participant'/><status code='110'/></x>"
+                "</presence>");
+    test.injectPresence(selfPresence);
+    QXmppMessage subject;
+    parsePacket(subject, "<message from='coven@chat.shakespeare.lit' type='groupchat'><subject>Test</subject></message>");
+    handleMessage(muc, subject);
+    test.inject(u"<iq id='qx1' type='error' from='coven@chat.shakespeare.lit'>"
+                "<error type='cancel'><internal-server-error xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s);
+    auto room = expectFutureVariant<Muc::Room>(joinTask);
+
+    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    QVERIFY(test.takePacket().contains(u"password=\"cauldronburn\""_s));
+}
+
 void tst_QXmppMuc::sendDirectInvitationMembersOnly()
 {
     TestClient test(true);
@@ -7855,6 +7950,7 @@ void tst_QXmppMuc::invitePasswordFromRoomConfig()
     config = {};
     config.setPasswordProtected(false);
     configTask = room.setRoomConfig(config);
+    injectForm(u"newsecret"_s);
     answerIq(test, u"muc#roomconfig_passwordprotectedroom"_s);
     expectFutureVariant<QXmpp::Success>(configTask);
     task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
@@ -7910,6 +8006,36 @@ void tst_QXmppMuc::inviteBanned()
     task = room2.invite(u"hecate@shakespeare.lit"_s, { .reason = u"Hi"_s });
     expectInvitation(test2, directInvitation);
     test2.expectNoPacket();
+}
+
+void tst_QXmppMuc::inviteBansUnknown()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<MucManager>();
+    auto room = joinRoomAs(test, muc, u"admin"_s, u"<feature var='muc_semianonymous'/><feature var='muc_membersonly'/>"_s);
+
+    auto failOutcasts = [&](const QString &error) {
+        static const QRegularExpression idRegex(uR"(id=["']([^"']+)["'])"_s);
+        const auto request = test.takePacket();
+        QVERIFY2(request.contains(u"<item affiliation=\"outcast\"/>"_s), qPrintable(request));
+        test.inject(u"<iq id='"_s + idRegex.match(request).captured(1) + u"' from='coven@chat.shakespeare.lit' type='error'>"_s + error + u"</iq>"_s);
+    };
+
+    // granting membership could remove a ban
+    auto task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    answerAffiliationLists(test, {});
+    failOutcasts(u"<error type='wait'><resource-constraint xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"_s);
+    expectFutureVariant<QXmppError>(task);
+    test.expectNoPacket();
+
+    // not allowed to see bans
+    task = room.sendDirectInvitation(u"hecate@shakespeare.lit"_s);
+    failOutcasts(u"<error type='auth'><forbidden xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error>"_s);
+    answerIq(test, grantHecateMembership);
+    QVERIFY(test.takePacket().contains(u"jabber:x:conference"_s));
+    test.expectNoPacket();
 }
 
 void tst_QXmppMuc::affiliationChanged()
@@ -8711,6 +8837,59 @@ void tst_QXmppMuc::rejoinRevivesHandle()
     // Both handles point to the same underlying data.
     QCOMPARE(room.jid(), room2.jid());
     QCOMPARE(room.joined().value(), room2.joined().value());
+}
+
+void tst_QXmppMuc::joinInStateObserver()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<MucManager>();
+    auto room = joinedRoom(test, muc);
+
+    std::optional<QXmppTask<Result<>>> joinTask;
+    auto notifier = room.state().addNotifier([&]() {
+        if (!joinTask && room.state().value() == Muc::RoomState::NotJoined) {
+            joinTask = muc->room(room.jid())->join(u"thirdwitch"_s);
+        }
+    });
+
+    QXmppPresence kicked;
+    parsePacket(kicked,
+                "<presence from='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'><item affiliation='none' role='none'/><status code='110'/><status code='307'/></x>"
+                "</presence>");
+    test.injectPresence(kicked);
+
+    // the handle belongs to the new session
+    QVERIFY(joinTask);
+    QVERIFY(!joinTask->isFinished());
+    QCOMPARE(room.state().value(), Muc::RoomState::Joining);
+    QVERIFY(muc->room(room.jid()) == room);
+}
+
+void tst_QXmppMuc::stateWhenSuspended()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<MucManager>();
+    connectWithoutServices(test);
+    auto room = joinedRoom(test, muc);
+    test.setStreamManagementState(QXmppClient::NoStreamManagement);
+
+    QList<Muc::RoomState> states;
+    auto notifier = room.state().addNotifier([&]() {
+        states << room.state().value();
+        if (room.state().value() == Muc::RoomState::Rejoining) {
+            room.leave();
+        }
+    });
+    test.simulateDisconnected();
+
+    QCOMPARE(states, QList { Muc::RoomState::Rejoining });
+    QCOMPARE(room.state().value(), Muc::RoomState::NotJoined);
+    QVERIFY(!muc->d->testHasRoom(room.jid()));
 }
 
 void tst_QXmppMuc::participantSnapshotAfterLeave()
