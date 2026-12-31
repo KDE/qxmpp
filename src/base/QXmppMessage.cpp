@@ -13,6 +13,7 @@
 #include "QXmppDataForm.h"
 #include "QXmppFallback.h"
 #include "QXmppFileShare.h"
+#include "QXmppIqStanza.h"
 #include "QXmppJid_p.h"
 #include "QXmppJingleData.h"
 #include "QXmppMessageReaction.h"
@@ -233,7 +234,7 @@ public:
     // XEP-0091: Legacy Delayed Delivery | XEP-0203: Delayed Delivery
     QDateTime stamp;
     StampType stampType = DelayedDelivery;
-    Jid stampBy;
+    std::optional<Jid> stampBy;
 
     // XEP-0184: Message Delivery Receipts
     QString receiptId;
@@ -605,12 +606,12 @@ void QXmppMessage::setStamp(const QDateTime &stamp)
     message while the recipient was offline or the MUC room that sent it from its history
     (\c from attribute of \xep{0203}{Delayed Delivery} or \xep{0091}{Legacy Delayed Delivery}).
 
-    The JID is null if the attribute is missing or invalid.
+    Returns \c std::nullopt if the attribute is missing or invalid.
 
     \sa stamp()
     \since QXmpp 1.18
 */
-Jid QXmppMessage::stampBy() const
+std::optional<Jid> QXmppMessage::stampBy() const
 {
     return d->stampBy;
 }
@@ -622,7 +623,7 @@ Jid QXmppMessage::stampBy() const
 
     \since QXmpp 1.18
 */
-void QXmppMessage::setStampBy(const Jid &by)
+void QXmppMessage::setStampBy(const std::optional<Jid> &by)
 {
     d->stampBy = by;
 }
@@ -2334,7 +2335,7 @@ bool QXmppMessage::parseExtension(const QDomElement &element, QXmpp::SceMode sce
         d->stamp = QXmppUtils::datetimeFromString(
             element.attribute(u"stamp"_s));
         d->stampType = DelayedDelivery;
-        d->stampBy = jidOrNull(element.attribute(u"from"_s));
+        d->stampBy = Jid::fromString(element.attribute(u"from"_s));
         return true;
     }
     if (element.tagName() == u"x") {
@@ -2352,7 +2353,7 @@ bool QXmppMessage::parseExtension(const QDomElement &element, QXmpp::SceMode sce
                 d->stamp.setTimeZone(QTimeZone(0));
 #endif
                 d->stampType = LegacyDelayedDelivery;
-                d->stampBy = jidOrNull(element.attribute(u"from"_s));
+                d->stampBy = Jid::fromString(element.attribute(u"from"_s));
             }
             return true;
         }
@@ -2498,14 +2499,14 @@ void QXmppMessage::serializeExtensions(QXmlStreamWriter *writer, QXmpp::SceMode 
                 // XEP-0203: Delayed Delivery
                 w.write(Element {
                     { u"delay", ns_delayed_delivery },
-                    OptionalAttribute { u"from", d->stampBy.toString() },
+                    OptionalAttribute { u"from", jidToString(d->stampBy) },
                     Attribute { u"stamp", utcStamp },
                 });
             } else {
                 // XEP-0091: Legacy Delayed Delivery
                 w.write(Element {
                     { u"x", ns_legacy_delayed_delivery },
-                    OptionalAttribute { u"from", d->stampBy.toString() },
+                    OptionalAttribute { u"from", jidToString(d->stampBy) },
                     Attribute { u"stamp", utcStamp.toString(u"yyyyMMddThh:mm:ss") },
                 });
             }

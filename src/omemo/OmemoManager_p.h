@@ -30,7 +30,7 @@ class QXmppTrustManager;
 namespace QXmpp::Omemo {
 
 struct DeviceWatch::Data {
-    QString jid;
+    std::optional<Jid> jid;
     std::function<void()> release;
     QProperty<DeviceWatch::State> state { DeviceWatch::State::Loading };
     QProperty<QList<Device>> devices;
@@ -175,7 +175,7 @@ public:
     QXmppTask<void> login();
     void resume();
     void disconnected();
-    DeviceWatch watch(const QString &jid);
+    DeviceWatch watch(const Jid &bareJid);
     QXmppTask<void> startWatch(QString jid);
     QXmppTask<void> refreshWatch(QString jid);
     QXmppTask<bool> refreshWatchedDeviceList(Version version, QString jid, bool subscribe);

@@ -36,8 +36,6 @@ struct QXMPP_EXPORT JidParsingError {
 class QXMPP_EXPORT Jid
 {
 public:
-    Jid() = default;
-
     static std::variant<Jid, JidParsingError> parse(QStringView jid);
     static std::optional<Jid> fromString(QStringView jid);
     static std::variant<Jid, JidParsingError> fromParts(QStringView localpart, QStringView domain, QStringView resource = {});
@@ -46,10 +44,9 @@ public:
     static QString escapeLocalpart(QStringView localpart);
     static QString unescapeLocalpart(QStringView localpart);
 
-    bool isNull() const { return m_jid.isEmpty(); }
-    bool isBare() const { return !isNull() && m_slashPos < 0; }
+    bool isBare() const { return m_slashPos < 0; }
     bool isFull() const { return m_slashPos >= 0; }
-    bool isDomain() const { return !isNull() && m_atPos < 0 && m_slashPos < 0; }
+    bool isDomain() const { return m_atPos < 0 && m_slashPos < 0; }
     bool hasLocalpart() const { return m_atPos >= 0; }
     bool hasResource() const { return m_slashPos >= 0; }
 

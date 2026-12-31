@@ -17,6 +17,7 @@
 #include "QXmppE2eeProvider.h"
 #include "QXmppEntityTimeManager.h"
 #include "QXmppIqHandling.h"
+#include "QXmppJid_p.h"
 #include "QXmppLogger.h"
 #include "QXmppMessage.h"
 #include "QXmppMessages.h"
@@ -103,6 +104,11 @@ void QXmppClientPrivate::addProperCapability(QXmppPresence &presence)
 }
 
 namespace QXmpp::Private {
+
+std::optional<Jid> ownBareJid(QXmppClient *client)
+{
+    return parseBareJid(client->configuration().jidBare());
+}
 
 std::chrono::milliseconds reconnectionDelay(int tries, bool resumable)
 {

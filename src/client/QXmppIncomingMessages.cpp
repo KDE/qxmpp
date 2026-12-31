@@ -4,6 +4,7 @@
 
 #include "QXmppClient.h"
 #include "QXmppClientExtension.h"
+#include "QXmppClient_p.h"
 #include "QXmppE2eeExtension.h"
 #include "QXmppE2eeProvider.h"
 #include "QXmppFallback.h"
@@ -84,21 +85,27 @@ static void applyDecrypted(Context &context, E2ee::Decrypted &&decrypted, const 
     // The affixes of XEP-0420 bind the content to the sender and the recipient. In MUCs, the
     // sender is the real JID resolved by ResolveSender and the recipient is the room. Otherwise
     // the recipient is the addressee, i.e. this account or for sent carbons the contact.
-    if (!decrypted.sceFrom().isNull() && decrypted.sceFrom() != d.senderJid) {
+    if (decrypted.sceFrom() && decrypted.sceFrom() != d.senderJid) {
         fail(context, DecryptionState::Failed, u"The sender of the encrypted content does not match the sender of the message"_s);
         return;
     }
     // The affix is the bare JID of the recipient of the stanza (XEP-0420 §3), for private messages
     // in MUCs (the conversation is the occupant JID) the room.
     const auto isGroupChat = message.type() == QXmppMessage::GroupChat;
-    const auto expectedRecipient = isGroupChat || d.conversationJid.hasResource() ? d.conversationJid.bare() : jidOrNull(message.to()).bare();
-    if (!decrypted.sceTo().isNull() && decrypted.sceTo() != expectedRecipient) {
+    auto expectedRecipient = parseBareJid(message.to());
+    if (d.conversationJid && (isGroupChat || d.conversationJid->hasResource())) {
+        expectedRecipient = d.conversationJid->bare();
+    } else if (isGroupChat) {
+        // without a room, the affix must not be compared with the own JID
+        expectedRecipient.reset();
+    }
+    if (decrypted.sceTo() && decrypted.sceTo() != expectedRecipient) {
         fail(context, DecryptionState::Failed, u"The recipient of the encrypted content does not match the recipient of the message"_s);
         return;
     }
     // The recipient is required in group chats (XEP-0384), otherwise a server could turn a private
     // message of a client omitting it into a group chat message.
-    if (isGroupChat && decrypted.sceTo().isNull() && !decrypted.content().isNull() &&
+    if (isGroupChat && !decrypted.sceTo() && !decrypted.content().isNull() &&
         decrypted.metadata().contentEncryption() == E2ee::ContentEncryption::Sce) {
         fail(context, DecryptionState::Failed, u"The encrypted content of the group chat message has no recipient"_s);
         return;
@@ -175,8 +182,8 @@ void IncomingMessages::processElement(const QDomElement &element, QXmppE2eeExten
     auto parsed = parse(element, legacyEncryption);
     Context context(std::move(parsed.message), Origin::Stream);
     // Stanzas without 'from' are sent by the server on behalf of the account (RFC 6120 §8.1.2.1).
-    if (context.senderJid().isNull()) {
-        context.setSenderJid(jidOrNull(m_client->configuration().jidBare()));
+    if (!context.senderJid()) {
+        context.setSenderJid(ownBareJid(m_client));
     }
     process(std::move(context), parsed.encryption, {});
 }
@@ -205,7 +212,7 @@ void IncomingMessages::process(Context &&context, QStringView encryption, std::o
 
     // The queue is chosen before ResolveSender. Its handlers may set the conversation, but the
     // order is kept per JID of the unwrapped message (e.g. the room).
-    const auto conversationJid = context.conversationJid();
+    const auto conversationJid = jidToString(context.conversationJid());
     auto &queue = m_queues[conversationJid];
     queue.push_back(Pending { std::move(context), encryption, std::move(result) });
     auto *pending = &queue.back();
@@ -267,11 +274,12 @@ QXmppTask<Context> IncomingMessages::decrypt(Context context, QStringView encryp
         co_return context;
     }
 
-    E2ee::DecryptRequest request;
-    request.setMessage(context.message());
-    request.setSenderJid(context.senderJid());
+    if (!context.senderJid()) {
+        fail(context, DecryptionState::Failed, u"The encrypted message has no valid sender"_s, encryption);
+        co_return context;
+    }
 
-    auto result = co_await provider->decryptMessage(std::move(request)).withContext(m_client);
+    auto result = co_await provider->decryptMessage(E2ee::DecryptRequest(context.message(), *context.senderJid())).withContext(m_client);
     if (auto *decrypted = std::get_if<E2ee::Decrypted>(&result)) {
         auto metadata = decrypted->metadata();
         if (metadata.encryption() == NoEncryption) {

@@ -379,7 +379,7 @@ struct QXMPP_EXPORT Subject {
         The real bare JID of the occupant who set the subject, if known, e.g. in non-anonymous
         rooms while the occupant is in the room.
     */
-    QXmpp::Jid jid;
+    std::optional<QXmpp::Jid> jid;
     /*!
         When the subject was set: the time announced by the room while joining (\xep{0203}{Delayed
         Delivery}), otherwise the time it has been received.

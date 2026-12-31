@@ -478,13 +478,13 @@ QXmppTask<void> QXmppRosterManager::initRosterFromCacheAndSync()
     Q_EMIT rosterReceived();
 }
 
-std::variant<Success, QXmppStanza::Error> QXmppRosterManager::handlePush(const QString &from, bool encrypted, const QList<QXmppRosterIq::Item> &items, const QString &newVersion)
+std::variant<Success, QXmppStanza::Error> QXmppRosterManager::handlePush(const std::optional<Jid> &from, bool encrypted, const QList<QXmppRosterIq::Item> &items, const QString &newVersion)
 {
     using Error = QXmppStanza::Error;
 
     // Security check: only the server sends roster pushes, 'from' is either empty or the bare
     // JID of the user (RFC 6121, 2.1.6), not a full JID, e.g. of another client of the account.
-    if (encrypted || (!from.isEmpty() && !jidsEqual(from, client()->configuration().jidBare()))) {
+    if (encrypted || (from && from != ownBareJid(client()))) {
         return Error(Error::Cancel, Error::ServiceUnavailable);
     }
 

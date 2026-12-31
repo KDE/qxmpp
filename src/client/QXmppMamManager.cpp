@@ -45,7 +45,7 @@ auto sum(const T &c)
 // XEP-0203: Delayed Delivery of the forwarded message, added by the archive
 struct MamDelay {
     QDateTime stamp;
-    Jid from;
+    std::optional<Jid> from;
 
     void apply(QXmppMessage &message) const
     {
@@ -98,7 +98,7 @@ std::optional<std::tuple<MamMessage, QString>> parseMamMessageResult(const QDomE
         if (!delayEl.isNull()) {
             return MamDelay {
                 QXmppUtils::datetimeFromString(delayEl.attribute(u"stamp"_s)),
-                jidOrNull(delayEl.attribute(u"from"_s)),
+                Jid::fromString(delayEl.attribute(u"from"_s)),
             };
         }
         return {};
@@ -109,7 +109,7 @@ std::optional<std::tuple<MamMessage, QString>> parseMamMessageResult(const QDomE
 
 // Real JID of the sender reported by a MUC archive (XEP-0313). Only used if there is exactly one,
 // as a sender could add such an element to its message.
-static Jid occupantJid(const QDomElement &messageElement)
+static std::optional<Jid> occupantJid(const QDomElement &messageElement)
 {
     QString jid;
     int count = 0;
@@ -121,27 +121,25 @@ static Jid occupantJid(const QDomElement &messageElement)
             }
         }
     }
-    return count == 1 ? jidOrNull(jid) : Jid();
+    return count == 1 ? Jid::fromString(jid) : std::nullopt;
 }
 
 struct RetrieveRequestState {
-    QXmppPromise<Mam::RetrieveResult> promise;
-    Mam::QueryResult result;
-    // bare JID of the queried archive
-    Jid archiveJid;
     // JID the query has been sent to, the results must be sent from it
     Jid queriedJid;
+    // the messages have been requested in reverse order
+    bool flipPage = false;
+    QXmppPromise<Mam::RetrieveResult> promise = {};
+    Mam::QueryResult result = {};
     // processed messages in the order of the archive, empty for dropped or consumed messages and
     // messages still being processed
-    std::vector<std::optional<Context>> messages;
+    std::vector<std::optional<Context>> messages = {};
     // messages still being processed by the message pipeline
     uint runningJobs = 0;
     // the result IQ has been received
     bool resultReceived = false;
-    // the messages have been requested in reverse order
-    bool flipPage = false;
     // archive ID of the first message received
-    QString firstResultId;
+    QString firstResultId = {};
 
     void finish()
     {
@@ -201,7 +199,7 @@ public:
 /*!
     \variable QXmpp::Mam::Query::to
 
-    The archive to query, null for the archive of the own account.
+    The archive to query, the one of the own account if not set.
 */
 
 /*!
@@ -463,8 +461,8 @@ static QXmppDataForm buildForm(const Mam::Query &query)
     };
 
     addField(QXmppDataForm::Field::HiddenField, u"FORM_TYPE"_s, staticString(ns_mam));
-    if (!query.with.isNull()) {
-        addField(QXmppDataForm::Field::JidSingleField, u"with"_s, query.with.toString());
+    if (query.with) {
+        addField(QXmppDataForm::Field::JidSingleField, u"with"_s, query.with->toString());
     }
     if (query.start.isValid()) {
         addField(QXmppDataForm::Field::TextSingleField, u"start"_s, QXmppUtils::datetimeToString(query.start));
@@ -529,16 +527,22 @@ QString QXmppMamManager::retrieveArchivedMessages(const QString &to,
         return queryId;
     }
 
+    const auto queriedJid = toJid ? toJid : ownBareJid(client());
+    if (!queriedJid) {
+        warning(u"MAM query failed: The account JID is invalid"_s);
+        return queryId;
+    }
+
     Iq::Set<Mam::QueryRequest> request {
-        .to = toJid.value_or(Jid()),
+        .to = toJid,
         .payload = Mam::QueryRequest {
             .queryId = queryId,
             .node = node,
-            .form = buildForm(Mam::Query { .with = withJid.value_or(Jid()), .start = start, .end = end }),
+            .form = buildForm(Mam::Query { .with = withJid, .start = start, .end = end }),
             .resultSetQuery = resultSetQuery,
         },
     };
-    d->signalQueries.insert({ queryId.toStdString(), toJid ? *toJid : jidOrNull(client()->configuration().jidBare()) });
+    d->signalQueries.insert({ queryId.toStdString(), *queriedJid });
     client()->sendIq(std::move(request)).then(this, [this, queryId](Result<Mam::QueryResult> &&result) {
         d->signalQueries.erase(queryId.toStdString());
         if (hasError(result)) {
@@ -576,15 +580,15 @@ QT_WARNING_PUSH
 QT_WARNING_DISABLE_DEPRECATED
 QXmppTask<QXmppMamManager::RetrieveResult> QXmppMamManager::retrieveMessages(const QString &to, const QString &node, const QString &jid, const QDateTime &start, const QDateTime &end, const QXmppResultSetQuery &resultSetQuery)
 {
-    auto toJid = to.isEmpty() ? Jid() : parseJidArgument(to);
-    auto withJid = jid.isEmpty() ? Jid() : parseJidArgument(jid);
+    auto toJid = parseOptionalJidArgument(to);
+    auto withJid = parseOptionalJidArgument(jid);
     for (const auto *parsed : { &toJid, &withJid }) {
         if (const auto *error = std::get_if<QXmppError>(parsed)) {
             return makeReadyTask<RetrieveResult>(*error);
         }
     }
 
-    return retrieve(Mam::Query { .to = std::get<Jid>(toJid), .node = node, .with = std::get<Jid>(withJid), .start = start, .end = end, .resultSetQuery = resultSetQuery }).then(this, [](Mam::RetrieveResult &&result) -> RetrieveResult {
+    return retrieve(Mam::Query { .to = std::get<std::optional<Jid>>(toJid), .node = node, .with = std::get<std::optional<Jid>>(withJid), .start = start, .end = end, .resultSetQuery = resultSetQuery }).then(this, [](Mam::RetrieveResult &&result) -> RetrieveResult {
         if (auto *error = std::get_if<QXmppError>(&result)) {
             return std::move(*error);
         }
@@ -621,14 +625,16 @@ QT_WARNING_POP
 */
 QXmppTask<Mam::RetrieveResult> QXmppMamManager::retrieve(const Mam::Query &query)
 {
+    const auto queriedJid = query.to ? query.to : ownBareJid(client());
+    if (!queriedJid) {
+        return makeReadyTask<Mam::RetrieveResult>(QXmppError { u"The account JID is invalid"_s, {} });
+    }
+
     // random, so other entities can't guess it and inject results
     auto queryId = QXmppUtils::generateStanzaUuid();
 
-    auto [itr, inserted] = d->ongoingRequests.insert({ queryId.toStdString(), RetrieveRequestState() });
+    auto [itr, inserted] = d->ongoingRequests.insert({ queryId.toStdString(), RetrieveRequestState { .queriedJid = *queriedJid, .flipPage = query.flipPage } });
     Q_ASSERT(inserted);
-    itr->second.queriedJid = query.to.isNull() ? jidOrNull(client()->configuration().jidBare()).bare() : query.to;
-    itr->second.archiveJid = itr->second.queriedJid.bare();
-    itr->second.flipPage = query.flipPage;
 
     // create task here; promise could finish immediately after client()->sendIq()
     auto task = itr->second.promise.task();
@@ -675,12 +681,12 @@ QXmppTask<Mam::RetrieveResult> QXmppMamManager::retrieve(const Mam::Query &query
     Besides the fields defined by \xep{0313}{Message Archive Management}, the form may contain
     fields specific to the server. They can be used via QXmpp::Mam::Query::additionalFields.
 
-    \a to is the archive to query, null for the archive of the own account. \a node is the
-    PubSub node to query, usually empty.
+    \a to is the archive to query, the one of the own account if not set. \a node is the PubSub
+    node to query, usually empty.
 
     \since QXmpp 1.18
 */
-QXmppTask<Result<QXmppDataForm>> QXmppMamManager::requestQueryForm(const Jid &to, const QString &node)
+QXmppTask<Result<QXmppDataForm>> QXmppMamManager::requestQueryForm(const std::optional<Jid> &to, const QString &node)
 {
     co_return mapSuccess(
         co_await client()->sendIq(Iq::Get<Mam::QueryRequest> { .to = to, .payload = { .node = node } }).withContext(this),
@@ -692,11 +698,11 @@ QXmppTask<Result<QXmppDataForm>> QXmppMamManager::requestQueryForm(const Jid &to
 
     This requires the archive to support QXmpp::Namespace::Mam2Extended.
 
-    \a to is the archive to query, null for the archive of the own account.
+    \a to is the archive to query, the one of the own account if not set.
 
     \since QXmpp 1.18
 */
-QXmppTask<Result<Mam::ArchiveMetadata>> QXmppMamManager::requestMetadata(const Jid &to)
+QXmppTask<Result<Mam::ArchiveMetadata>> QXmppMamManager::requestMetadata(const std::optional<Jid> &to)
 {
     return client()->sendIq(Iq::Get<Mam::ArchiveMetadata> { .to = to });
 }
@@ -706,7 +712,7 @@ QXmppTask<Result<Mam::ArchiveMetadata>> QXmppMamManager::requestMetadata(const J
 bool QXmppMamManagerPrivate::isFromQueriedJid(const Jid &queriedJid, const QString &from) const
 {
     // without 'from', sent by the server on behalf of the own account
-    return Jid::fromString(from.isEmpty() ? q->client()->configuration().jidBare() : from) == queriedJid;
+    return (from.isEmpty() ? ownBareJid(q->client()) : Jid::fromString(from)) == queriedJid;
 }
 
 // Processes a message of a task-based query in the message pipeline, it may be decrypted
@@ -729,12 +735,11 @@ void QXmppMamManagerPrivate::processMessage(const QString &queryId, RetrieveRequ
     }
 
     Context context(std::move(parsed.message), Origin::Mam);
-    if (context.senderJid() == jidOrNull(client->configuration().jidBare())) {
+    if (context.senderJid() && context.senderJid() == ownBareJid(client)) {
         // sent by this account
-        context.setConversationJid(jidOrNull(context.message().to()).bare());
+        context.setConversationJid(parseBareJid(context.message().to()));
     }
-    ArchiveInfo info;
-    info.setArchiveJid(state.archiveJid);
+    ArchiveInfo info(state.queriedJid.bare());
     info.setId(message.id);
     info.setQueryId(queryId);
     info.setOccupantJid(occupantJid(message.element));

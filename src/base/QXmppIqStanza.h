@@ -65,12 +65,14 @@ QXMPP_EXPORT void writeIqStart(QXmlStreamWriter *writer, Iq::Type type, const QS
 QXMPP_EXPORT void writeIqEnd(QXmlStreamWriter *writer);
 QXMPP_EXPORT bool isIq(const QDomElement &element, Iq::Type type);
 
+inline QString jidToString(const std::optional<Jid> &jid) { return jid ? jid->toString() : QString(); }
+
 struct StanzaAddresses {
-    Jid from;
-    Jid to;
+    std::optional<Jid> from;
+    std::optional<Jid> to;
 };
 
-// Parses 'from' and 'to', missing addresses are null. Returns nothing if one is invalid.
+// Parses 'from' and 'to'. Returns nothing if one of them is present and invalid.
 QXMPP_EXPORT std::optional<StanzaAddresses> parseStanzaAddresses(const QDomElement &stanza);
 
 // Writes payloads that are only serializable with the internal XmlWriter.
@@ -191,10 +193,10 @@ struct Stanza {
 
     /*! Id of the IQ, required for serialization */
     QString id;
-    /*! JID of the sender */
-    Jid from;
-    /*! JID of the recipient */
-    Jid to;
+    /*! JID of the sender, usually not set in requests from the own server on behalf of the account */
+    std::optional<Jid> from;
+    /*! JID of the recipient, the own account if not set */
+    std::optional<Jid> to;
     /*! Language of the IQ (xml:lang) */
     QString lang;
     /*! Payload of the IQ */
@@ -232,7 +234,7 @@ struct Stanza {
     /*! Serializes the IQ to \a writer. */
     void toXml(QXmlStreamWriter *writer) const
     {
-        Private::writeIqStart(writer, T, id, from, to, lang);
+        Private::writeIqStart(writer, T, id, Private::jidToString(from), Private::jidToString(to), lang);
         Private::writeIqPayload(writer, payload);
         Private::writeIqEnd(writer);
     }
@@ -241,8 +243,8 @@ struct Stanza {
 template<typename Payload>
 struct Stanza<Type::Result, Payload> {
     QString id;
-    Jid from;
-    Jid to;
+    std::optional<Jid> from;
+    std::optional<Jid> to;
     QString lang;
     std::conditional_t<std::is_void_v<Payload>, std::monostate, Payload> payload;
 
@@ -269,7 +271,7 @@ struct Stanza<Type::Result, Payload> {
 
     void toXml(QXmlStreamWriter *writer) const
     {
-        Private::writeIqStart(writer, Type::Result, id, from, to, lang);
+        Private::writeIqStart(writer, Type::Result, id, Private::jidToString(from), Private::jidToString(to), lang);
         Private::writeIqPayload(writer, payload);
         Private::writeIqEnd(writer);
     }
@@ -278,8 +280,8 @@ struct Stanza<Type::Result, Payload> {
 template<typename Payload>
 struct Stanza<Type::Error, Payload> {
     QString id;
-    Jid from;
-    Jid to;
+    std::optional<Jid> from;
+    std::optional<Jid> to;
     QString lang;
     std::conditional_t<std::is_void_v<Payload>, std::monostate, std::optional<Payload>> payload;
     QXmppStanza::Error error;
@@ -316,7 +318,7 @@ struct Stanza<Type::Error, Payload> {
 
     void toXml(QXmlStreamWriter *writer) const
     {
-        Private::writeIqStart(writer, Type::Error, id, from, to, lang);
+        Private::writeIqStart(writer, Type::Error, id, Private::jidToString(from), Private::jidToString(to), lang);
         Private::writeIqPayload(writer, payload);
         error.toXml(writer);
         Private::writeIqEnd(writer);

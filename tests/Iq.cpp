@@ -170,8 +170,8 @@ void tst_QXmppIq::stanzaRequest()
     auto set = Iq::Set<TestPayload>::fromDom(xmlToDom(u"<iq id='q2' type='set'><query xmlns='urn:test' value='y'/></iq>"_s));
     QVERIFY(set);
     QCOMPARE(set->payload.value, u"y"_s);
-    QVERIFY(set->from.isNull());
-    QVERIFY(set->to.isNull());
+    QVERIFY(!set->from);
+    QVERIFY(!set->to);
 }
 
 void tst_QXmppIq::stanzaRequestInvalid_data()

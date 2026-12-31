@@ -8,7 +8,7 @@ QXmpp 1.18.0 (UNRELEASED)
 -------------------------
 
  - Allow setting up `QXmppDiscoIdentity` with `QXmpp::Disco::Category` and `QXmpp::Disco::Type` (@lnj, !889)
- - Add `QXmpp::Jid` for parsing, validating and comparing JIDs according to RFC 7622 (PRECIS, IDNA2008), with access to localpart, domainpart and resourcepart, XEP-0106: JID Escaping and `fromUserInput()` for JIDs entered by users (@lnj, !857)
+ - Add `QXmpp::Jid` for parsing, validating and comparing JIDs according to RFC 7622 (PRECIS, IDNA2008), with access to localpart, domainpart and resourcepart, XEP-0106: JID Escaping and `fromUserInput()` for JIDs entered by users; a `QXmpp::Jid` is always valid, `std::optional<QXmpp::Jid>` is used where the JID may be missing (@lnj, !857, !910)
  - Compare JIDs according to RFC 7622 when checking senders and recipients (IQ responses, carbon copies, roster pushes, SCE affixes, MUC, Jingle, file transfers) (@lnj, !857)
  - Ignore received stanzas with malformed `from` or `to` addresses (@lnj, !857)
  - JIDs determined by QXmpp (e.g. `QXmpp::Messages::Context::senderJid()`, `QXmppConfiguration::user()` and `domain()` after `setJid()`) are in canonical form now (@lnj, !857)

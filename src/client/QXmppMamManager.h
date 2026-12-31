@@ -28,9 +28,9 @@ class QXmppMamManagerPrivate;
 namespace QXmpp::Mam {
 
 struct Query {
-    Jid to {};
+    std::optional<Jid> to {};
     QString node {};
-    Jid with {};
+    std::optional<Jid> with {};
     QDateTime start {};
     QDateTime end {};
     QString beforeId {};
@@ -120,8 +120,8 @@ public:
     QT_WARNING_POP
 #endif
     QXmppTask<QXmpp::Mam::RetrieveResult> retrieve(const QXmpp::Mam::Query &query);
-    QXmppTask<QXmpp::Result<QXmppDataForm>> requestQueryForm(const QXmpp::Jid &to = {}, const QString &node = {});
-    QXmppTask<QXmpp::Result<QXmpp::Mam::ArchiveMetadata>> requestMetadata(const QXmpp::Jid &to = {});
+    QXmppTask<QXmpp::Result<QXmppDataForm>> requestQueryForm(const std::optional<QXmpp::Jid> &to = {}, const QString &node = {});
+    QXmppTask<QXmpp::Result<QXmpp::Mam::ArchiveMetadata>> requestMetadata(const std::optional<QXmpp::Jid> &to = {});
 
     QXmppDiscoFeatureWatch watchAccountSupport() const;
 

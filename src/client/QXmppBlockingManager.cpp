@@ -4,6 +4,7 @@
 
 #include "QXmppBlockingManager.h"
 
+#include "QXmppClient_p.h"
 #include "QXmppConstants_p.h"
 #include "QXmppDiscoveryManager.h"
 #include "QXmppDiscoveryManager_p.h"
@@ -380,13 +381,13 @@ QXmppDiscoFeatureWatch QXmppBlockingManager::watchReportingSupport() const
     return watchServerFeature(client(), QXmpp::Namespace::Reporting1);
 }
 
-std::variant<Success, QXmppStanza::Error> QXmppBlockingManager::handlePush(const QString &from, bool encrypted, const QList<QString> &jids, bool block)
+std::variant<Success, QXmppStanza::Error> QXmppBlockingManager::handlePush(const std::optional<Jid> &from, bool encrypted, const QList<QString> &jids, bool block)
 {
     // only the own server sends blocklist pushes, they are never end-to-end encrypted
     if (encrypted) {
         return *Iq::Reply::encryptionNotSupported().error();
     }
-    if (!from.isEmpty() && from != client()->configuration().jidBare()) {
+    if (from && from != ownBareJid(client())) {
         return StanzaError {
             StanzaError::Cancel,
             StanzaError::Forbidden,

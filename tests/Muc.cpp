@@ -124,6 +124,7 @@ private:
     Q_SLOT void changeNicknameTimeout();
     Q_SLOT void changeNicknamePresenceError();
     Q_SLOT void participantNicknameChange();
+    Q_SLOT void selfNicknameChangeInvalid();
     Q_SLOT void participantJoinLeave();
     Q_SLOT void participantsList();
     Q_SLOT void roomPresenceIgnored();
@@ -1778,8 +1779,8 @@ void tst_QXmppMuc::resolveSender()
     QStringList senders;
     QStringList conversations;
     test.hooks(&owner).add<QXmpp::Messages::Received>([&](QXmpp::Messages::Context &context) {
-        senders << context.senderJid();
-        conversations << context.conversationJid();
+        senders << jidString(context.senderJid());
+        conversations << jidString(context.conversationJid());
         return QXmpp::HookResult::Continue;
     });
 
@@ -1835,7 +1836,7 @@ void tst_QXmppMuc::resolveSenderOccupantId()
     QObject owner;
     QStringList senders;
     test.hooks(&owner).add<QXmpp::Messages::Received>([&](QXmpp::Messages::Context &context) {
-        senders << context.senderJid();
+        senders << jidString(context.senderJid());
         return QXmpp::HookResult::Continue;
     });
 
@@ -2997,8 +2998,8 @@ void tst_QXmppMuc::receivePrivateMessage()
     QStringList senders;
     QStringList conversations;
     test.hooks(&owner).add<QXmpp::Messages::Received>([&](QXmpp::Messages::Context &context) {
-        senders << context.senderJid();
-        conversations << context.conversationJid();
+        senders << jidString(context.senderJid());
+        conversations << jidString(context.conversationJid());
         return QXmpp::HookResult::Continue;
     });
 
@@ -3141,7 +3142,7 @@ void tst_QXmppMuc::subjectAuthor()
     QCOMPARE(subject.text, u"Spells"_s);
     QVERIFY(subject.occupantId.isEmpty());
     QVERIFY(subject.nickname.isEmpty());
-    QVERIFY(subject.jid.isNull());
+    QVERIFY(!subject.jid);
     QVERIFY(subject.stamp >= before);
 }
 
@@ -3314,6 +3315,51 @@ void tst_QXmppMuc::participantNicknameChange()
 
     // Same participant handle, new nickname
     QCOMPARE(participant->nickname().value(), u"witch1"_s);
+    QCOMPARE(participant->occupantJid(), u"coven@chat.shakespeare.lit/witch1"_jid);
+
+    // the service announces a nickname that is not valid in a JID
+    QSignalSpy leftSpy(muc, &QXmppMucManagerV2::participantLeft);
+    QSignalSpy joinedSpy(muc, &QXmppMucManagerV2::participantJoined);
+    QXmppPresence invalidNickname;
+    parsePacket(invalidNickname,
+                "<presence from='coven@chat.shakespeare.lit/witch1' type='unavailable'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item affiliation='member' role='participant' nick='witch&#x9;1'/>"
+                "<status code='303'/>"
+                "</x>"
+                "</presence>");
+    test.injectPresence(invalidNickname);
+    QCOMPARE(leftSpy.size(), 1);
+
+    // someone else uses the old nickname
+    test.injectPresence(nickAvailable);
+    QCOMPARE(joinedSpy.size(), 1);
+}
+
+void tst_QXmppMuc::selfNicknameChangeInvalid()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<QXmppMucManagerV2>();
+    auto room = joinedRoom(test, muc);
+    QSignalSpy removedSpy(muc, &QXmppMucManagerV2::removedFromRoom);
+
+    QXmppPresence nickChange;
+    parsePacket(nickChange,
+                "<presence from='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'>"
+                "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                "<item affiliation='member' role='participant' nick='witch&#x9;1'/>"
+                "<status code='303'/>"
+                "<status code='110'/>"
+                "</x>"
+                "</presence>");
+    test.injectPresence(nickChange);
+
+    test.expect(u"<presence to='coven@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
+    QCOMPARE(removedSpy.size(), 1);
+    QCOMPARE(removedSpy.at(0).at(1).value<Muc::LeaveReason>(), Muc::LeaveReason::Error);
+    QVERIFY(!room.joined().value());
 }
 
 void tst_QXmppMuc::participantJoinLeave()
@@ -7863,7 +7909,7 @@ void tst_QXmppMuc::occupantIdMessageBeforeRoomInfo()
     QObject owner;
     QStringList senders;
     test.hooks(&owner).add<QXmpp::Messages::Received>([&](QXmpp::Messages::Context &context) {
-        senders << context.senderJid();
+        senders << jidString(context.senderJid());
         return QXmpp::HookResult::Continue;
     });
     QList<QXmppMessage> history;

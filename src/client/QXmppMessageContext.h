@@ -37,15 +37,16 @@ public:
 
     Origin origin() const;
 
-    // Bare JID of the real sender. Defaults to the bare 'from' (own JID for CarbonSent).
+    // Bare JID of the real sender, std::nullopt if it is missing or invalid. Defaults to the bare
+    // 'from' (own JID for CarbonSent).
     // Set by the ResolveSender hook, e.g. by MUC from the occupant ID. Decryption uses it.
-    const Jid &senderJid() const;
-    void setSenderJid(Jid jid);
+    const std::optional<Jid> &senderJid() const;
+    void setSenderJid(std::optional<Jid> jid);
 
-    // Bare JID of the conversation (contact or room). Messages of one conversation are
-    // processed in order, also across the async decryption.
-    const Jid &conversationJid() const;
-    void setConversationJid(Jid jid);
+    // Bare JID of the conversation (contact or room), std::nullopt if it is missing or invalid.
+    // Messages of one conversation are processed in order, also across the async decryption.
+    const std::optional<Jid> &conversationJid() const;
+    void setConversationJid(std::optional<Jid> jid);
 
     // Set by the pipeline.
     DecryptionState decryptionState() const;

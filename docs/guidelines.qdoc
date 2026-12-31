@@ -43,7 +43,9 @@ Keeping the entry points in \c QXmpp keeps those types short.
 \li QXmpp::Iq::Stanza with payload structs instead of QXmppIq subclasses
 \li QXmppTask<QXmpp::Result<T>> instead of signals for results
 \li QBindable for observable state
-\li QXmpp::Jid instead of QString
+\li QXmpp::Jid instead of QString. A QXmpp::Jid is always valid, \c std::optional<QXmpp::Jid> is
+    used where the JID may be missing or invalid. Sender checks must not pass because both JIDs are
+    missing.
 \li \c u""_s for string literals, QStringView for string parameters that are only read
 \endlist
 

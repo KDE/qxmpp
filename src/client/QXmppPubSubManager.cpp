@@ -8,6 +8,7 @@
 
 #include "QXmppAccountMigrationManager.h"
 #include "QXmppClient.h"
+#include "QXmppClient_p.h"
 #include "QXmppConstants_p.h"
 #include "QXmppDataForm.h"
 #include "QXmppDiscoveryManager.h"
@@ -1530,15 +1531,15 @@ bool QXmppPubSubManager::handleIncomingStanza(const QDomElement &element)
     if (!event.isNull()) {
         // without 'from', the event is from the own account (RFC 6120, section 8.1.2.1)
         const auto from = element.attribute(u"from"_s);
-        const auto service = jidOrNull(from.isEmpty() ? client()->configuration().jidBare() : from);
+        const auto service = from.isEmpty() ? ownBareJid(client()) : Jid::fromString(from);
         // PubSub services and PEP nodes have bare JIDs. Others could send events from their full
         // JIDs, e.g. occupants of MUC rooms in the name of the room.
-        if (service.isNull() || !service.isBare()) {
+        if (!service || !service->isBare()) {
             return false;
         }
         const auto node = event.firstChildElement().attribute(u"node"_s);
 
-        if (hooks().run<PubSub::EventReceived>(node, element, service, node) == HookResult::Stop) {
+        if (hooks().run<PubSub::EventReceived>(node, element, *service, node) == HookResult::Stop) {
             return true;
         }
 
@@ -1547,7 +1548,7 @@ bool QXmppPubSubManager::handleIncomingStanza(const QDomElement &element)
         const auto extensions = client()->extensions();
         for (auto *extension : extensions) {
             if (auto *eventHandler = dynamic_cast<QXmppPubSubEventHandler *>(extension)) {
-                if (eventHandler->handlePubSubEvent(element, service, node)) {
+                if (eventHandler->handlePubSubEvent(element, *service, node)) {
                     return true;
                 }
             }

@@ -498,7 +498,7 @@ QXmppTask<Result<DeviceSelection>> OmemoManagerPrivate::selectDevices(QList<Vers
 
 Device OmemoManagerPrivate::publicDevice(Version version, const QString &jid, uint32_t deviceId, TrustLevel trustLevel)
 {
-    Device device { .version = version, .jid = jidOrNull(jid), .id = deviceId, .trustLevel = trustLevel };
+    Device device { .version = version, .jid = Jid::fromString(jid).value(), .id = deviceId, .trustLevel = trustLevel };
     if (const auto *stored = storedDevice(version, jid, deviceId)) {
         device.label = verifiedLabel(version, *stored);
         device.key = stored->key;
@@ -894,9 +894,9 @@ static QXmppTask<E2ee::DecryptResult> decryptSce(OmemoManagerPrivate *d, QXmppOm
     metadata.setSceTimestamp(reader.timestamp());
     result.setContent(reader.contentElement());
     result.setMetadata(metadata);
-    auto sceFrom = QXmpp::Private::jidOrNull(reader.from());
-    auto sceTo = QXmpp::Private::jidOrNull(reader.to());
-    if ((!reader.from().isEmpty() && sceFrom.isNull()) || (!reader.to().isEmpty() && sceTo.isNull())) {
+    auto sceFrom = Jid::fromString(reader.from());
+    auto sceTo = Jid::fromString(reader.to());
+    if ((!reader.from().isEmpty() && !sceFrom) || (!reader.to().isEmpty() && !sceTo)) {
         co_return QXmppError { u"The SCE envelope contains an invalid JID"_s, {} };
     }
     result.setSceFrom(std::move(sceFrom));

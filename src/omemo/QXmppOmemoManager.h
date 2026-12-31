@@ -188,7 +188,7 @@ inline constexpr QStringView Automatic = u"org.qxmpp.omemo-auto";
 
 struct Device {
     Version version = Version::Omemo2;
-    QXmpp::Jid jid {};
+    QXmpp::Jid jid;
     uint32_t id = 0;
     QString label {};
     QByteArray key {};
@@ -224,7 +224,7 @@ struct EncryptionInfo {
     };
 
     struct SkippedDevice {
-        Device device {};
+        Device device;
         SkipReason reason = SkipReason::NoSession;
 
         bool operator==(const SkippedDevice &) const = default;
@@ -246,7 +246,7 @@ public:
 
     DeviceWatch();
 
-    QXmpp::Jid jid() const;
+    std::optional<QXmpp::Jid> jid() const;
     QBindable<State> state() const;
     QBindable<QList<Device>> devices() const;
     QBindable<QList<Version>> supportedVersions() const;

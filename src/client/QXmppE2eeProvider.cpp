@@ -152,6 +152,12 @@ std::optional<Provider> Providers::find(QStringView encryption) const
 */
 
 /*!
+    \fn QXmpp::E2ee::DecryptRequest::DecryptRequest(QXmppMessage message, QXmpp::Jid senderJid)
+
+    Constructs a request for decrypting \a message from the real sender \a senderJid.
+*/
+
+/*!
     \fn const QXmppMessage &QXmpp::E2ee::DecryptRequest::message() const
 
     Returns the received message.
@@ -212,27 +218,29 @@ std::optional<Provider> Providers::find(QStringView encryption) const
 */
 
 /*!
-    \fn const QXmpp::Jid &QXmpp::E2ee::Decrypted::sceFrom() const
+    \fn const std::optional<QXmpp::Jid> &QXmpp::E2ee::Decrypted::sceFrom() const
 
     Returns the 'from' affix of \xep{0420}{Stanza Content Encryption}, checked by the pipeline
-    against the sender. It is null if the encryption uses no SCE (OMEMO 0).
+    against the sender. It is \c std::nullopt if the encryption uses no SCE (OMEMO 0). Providers must
+    fail if the affix is invalid, otherwise it would not be checked.
 */
 
 /*!
-    \fn void QXmpp::E2ee::Decrypted::setSceFrom(QXmpp::Jid jid)
+    \fn void QXmpp::E2ee::Decrypted::setSceFrom(std::optional<QXmpp::Jid> jid)
 
     Sets the 'from' affix to \a jid.
 */
 
 /*!
-    \fn const QXmpp::Jid &QXmpp::E2ee::Decrypted::sceTo() const
+    \fn const std::optional<QXmpp::Jid> &QXmpp::E2ee::Decrypted::sceTo() const
 
     Returns the 'to' affix of \xep{0420}{Stanza Content Encryption}, checked by the pipeline
-    against the recipient. It is null if the encryption uses no SCE (OMEMO 0).
+    against the recipient. It is \c std::nullopt if the encryption uses no SCE (OMEMO 0). Providers
+    must fail if the affix is invalid, otherwise it would not be checked.
 */
 
 /*!
-    \fn void QXmpp::E2ee::Decrypted::setSceTo(QXmpp::Jid jid)
+    \fn void QXmpp::E2ee::Decrypted::setSceTo(std::optional<QXmpp::Jid> jid)
 
     Sets the 'to' affix to \a jid.
 */
@@ -428,6 +436,12 @@ std::optional<Provider> Providers::find(QStringView encryption) const
 */
 
 /*!
+    \fn QXmpp::E2ee::EncryptIqRequest::EncryptIqRequest(QXmpp::Jid to)
+
+    Constructs a request for encrypting an IQ to \a to.
+*/
+
+/*!
     \fn const QXmpp::Jid &QXmpp::E2ee::EncryptIqRequest::to() const
 
     Returns the JID of the recipient of the IQ, the own bare JID for IQs to the own account.
@@ -496,6 +510,12 @@ std::optional<Provider> Providers::find(QStringView encryption) const
     IQ to be decrypted by QXmpp::E2ee::Provider::decryptIq.
 
     \since QXmpp 1.18
+*/
+
+/*!
+    \fn QXmpp::E2ee::DecryptIqRequest::DecryptIqRequest(QDomElement iq, QXmpp::Jid senderJid)
+
+    Constructs a request for decrypting \a iq from the bare JID \a senderJid.
 */
 
 /*!

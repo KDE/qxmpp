@@ -85,19 +85,14 @@ void writeIqStart(QXmlStreamWriter *writer, Iq::Type type, const QString &id, co
 
 std::optional<StanzaAddresses> parseStanzaAddresses(const QDomElement &stanza)
 {
-    auto parse = [&](const QString &name) -> std::optional<Jid> {
-        auto address = stanza.attribute(name);
-        if (address.isEmpty()) {
-            return Jid();
-        }
-        return Jid::fromString(address);
-    };
-    auto from = parse(u"from"_s);
-    auto to = parse(u"to"_s);
-    if (!from || !to) {
+    const auto fromAttribute = stanza.attribute(u"from"_s);
+    const auto toAttribute = stanza.attribute(u"to"_s);
+    auto from = Jid::fromString(fromAttribute);
+    auto to = Jid::fromString(toAttribute);
+    if ((!from && !fromAttribute.isEmpty()) || (!to && !toAttribute.isEmpty())) {
         return {};
     }
-    return StanzaAddresses { std::move(*from), std::move(*to) };
+    return StanzaAddresses { std::move(from), std::move(to) };
 }
 
 void writeIqEnd(QXmlStreamWriter *writer)

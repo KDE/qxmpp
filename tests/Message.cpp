@@ -375,14 +375,14 @@ void tst_QXmppMessage::testDelay()
     QXmppMessage message;
     parsePacket(message, xml);
     QCOMPARE(message.stamp(), stamp);
-    QCOMPARE(message.stampBy().toString(), from);
+    QCOMPARE(message.stampBy(), QXmpp::Jid::fromString(from));
     serializePacket(message, xml);
 
     // added by the server, so also in the public part of encrypted messages
     QXmppMessage publicPart;
     publicPart.parse(xmlToDom(xml), QXmpp::ScePublic);
     QCOMPARE(publicPart.stamp(), stamp);
-    QCOMPARE(publicPart.stampBy().toString(), from);
+    QCOMPARE(publicPart.stampBy(), QXmpp::Jid::fromString(from));
 }
 
 void tst_QXmppMessage::testMucUserPublic()

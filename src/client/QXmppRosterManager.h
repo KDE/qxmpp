@@ -188,7 +188,7 @@ protected:
     void onUnregistered(QXmppClient *client) override;
 
 private:
-    std::variant<QXmpp::Success, QXmppStanza::Error> handlePush(const QString &from, bool encrypted, const QList<QXmppRosterIq::Item> &items, const QString &version);
+    std::variant<QXmpp::Success, QXmppStanza::Error> handlePush(const std::optional<QXmpp::Jid> &from, bool encrypted, const QList<QXmppRosterIq::Item> &items, const QString &version);
     using RosterResult = std::variant<QXmppRosterIq, QXmppError>;
 
     Q_SLOT void _q_presenceReceived(const QXmppPresence &);

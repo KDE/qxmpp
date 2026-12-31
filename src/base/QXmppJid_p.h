@@ -37,12 +37,18 @@ QXMPP_PRIVATE_EXPORT QString jidLocalpart(QStringView jid);
 QXMPP_PRIVATE_EXPORT QString jidDomain(QStringView jid);
 QXMPP_PRIVATE_EXPORT QString jidResource(QStringView jid);
 
-// The parsed JID, null if it is invalid.
-inline Jid jidOrNull(QStringView jid) { return Jid::fromString(jid).value_or(Jid()); }
+// The bare JID of a JID string, std::nullopt if it is empty or invalid.
+inline std::optional<Jid> parseBareJid(QStringView jid)
+{
+    auto parsed = Jid::fromString(jid);
+    return parsed ? std::optional(parsed->bare()) : std::nullopt;
+}
 
-// Parses a JID passed as QString to the API, empty strings result in a null JID. Invalid JIDs
-// result in a jid-malformed error, like the server would reply with.
+// Parses a JID passed as QString to the API. Empty and invalid JIDs result in a jid-malformed
+// error, like the server would reply with.
 QXMPP_PRIVATE_EXPORT std::variant<Jid, QXmppError> parseJidArgument(QStringView jid);
+// Like parseJidArgument(), but empty strings result in std::nullopt.
+QXMPP_PRIVATE_EXPORT std::variant<std::optional<Jid>, QXmppError> parseOptionalJidArgument(QStringView jid);
 // Parses JIDs passed as QString to the API and returns their bare JIDs.
 QXMPP_PRIVATE_EXPORT std::variant<QList<Jid>, QXmppError> parseBareJidArguments(const QList<QString> &jids);
 

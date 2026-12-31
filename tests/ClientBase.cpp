@@ -4163,6 +4163,7 @@ private:
 
 void tst_QXmppRosterManager::initTestCase()
 {
+    client.configuration().setJid(u"juliet@capulet.lit"_s);
     logger.setLoggingType(QXmppLogger::SignalLogging);
     client.setLogger(&logger);
 
@@ -6467,7 +6468,7 @@ static E2ee::Encrypted encrypted(const QString &data)
     return result;
 }
 
-static E2ee::Decrypted decrypted(const QString &body, const Jid &from, const Jid &to)
+static E2ee::Decrypted decrypted(const QString &body, const std::optional<Jid> &from, const std::optional<Jid> &to)
 {
     E2ee::Decrypted result;
     result.setContent(xmlToDom(u"<content xmlns='urn:xmpp:sce:1'><body xmlns='jabber:client'>"_s + body + u"</body></content>"_s));
@@ -6566,6 +6567,7 @@ private:
     Q_SLOT void messagesDecryptSenderMismatch();
     Q_SLOT void messagesDecryptFailed();
     Q_SLOT void messagesDecryptWithoutFrom();
+    Q_SLOT void messagesDecryptMissingJids();
     Q_SLOT void messagesNoEnvelope();
     Q_SLOT void messagesDecryptRecipientMismatch();
     Q_SLOT void messagesDecryptGroupChatWithoutRecipient();
@@ -6638,8 +6640,8 @@ void tst_QXmppMessages::messagesUnencrypted()
     std::optional<DecryptionState> state;
     client.hooks(&owner).add<ResolveSender>([&](Context &context) {
         origin = context.origin();
-        senderJid = context.senderJid();
-        conversationJid = context.conversationJid();
+        senderJid = jidString(context.senderJid());
+        conversationJid = jidString(context.conversationJid());
         calls << u"resolve"_s;
         return HookResult::Continue;
     });
@@ -6700,7 +6702,7 @@ void tst_QXmppMessages::messagesResolveSenderAsync()
     });
     QStringList received;
     client.hooks(&owner).add<Received>([&](Context &context) {
-        received << context.message().id() + u':' + context.senderJid();
+        received << context.message().id() + u':' + jidString(context.senderJid());
         return HookResult::Continue;
     });
 
@@ -6845,6 +6847,48 @@ void tst_QXmppMessages::messagesDecryptWithoutFrom()
 
     QCOMPARE(spy.size(), 1);
     QCOMPARE(spy.at(0).at(0).value<QXmppMessage>().body(), u"secret"_s);
+}
+
+// Missing JIDs must not pass the checks of the sender and the recipient.
+void tst_QXmppMessages::messagesDecryptMissingJids()
+{
+    TestClient client;
+    client.configuration().setJid(u"me@example.org/res"_s);
+    auto *e2ee = client.addNewExtension<TestE2eeManager>();
+    QObject owner;
+
+    bool unknownSender = false;
+    client.hooks(&owner).add<ResolveSender>([&](Context &context) {
+        if (unknownSender) {
+            context.setSenderJid({});
+        }
+        return HookResult::Continue;
+    });
+    std::optional<DecryptionState> state;
+    client.hooks(&owner).add<Received>([&](Context &context) {
+        state = context.decryptionState();
+        return HookResult::Continue;
+    });
+
+    // no recipient to compare the affix with
+    client.injectMessage(encryptedMessage(u"alice@example.org/phone"_s, u"1"_s).replace(u" to='me@example.org/res'"_s, QString()));
+    e2ee->promises.at(0).finish(decrypted(u"secret"_s, u"alice@example.org"_jid, u"me@example.org"_jid));
+    QCOMPARE(state, DecryptionState::Failed);
+
+    // group chat message without a room, the affix is the own JID
+    state.reset();
+    client.injectMessage(u"<message to='me@example.org/res' type='groupchat' id='2'>"
+                         "<encrypted xmlns='urn:test:e2ee' data='x'/>"
+                         "</message>"_s);
+    e2ee->promises.at(1).finish(decrypted(u"secret"_s, u"me@example.org"_jid, u"me@example.org"_jid));
+    QCOMPARE(state, DecryptionState::Failed);
+
+    // not decrypted without a sender
+    state.reset();
+    unknownSender = true;
+    client.injectMessage(encryptedMessage(u"alice@example.org/phone"_s, u"3"_s));
+    QCOMPARE(state, DecryptionState::Failed);
+    QCOMPARE(e2ee->requests.size(), 2);
 }
 
 void tst_QXmppMessages::messagesNoEnvelope()

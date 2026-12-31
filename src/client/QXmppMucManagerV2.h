@@ -192,7 +192,7 @@ protected:
     void onUnregistered(QXmppClient *client) override;
 
 private:
-    bool handleMessage(const QXmppMessage &, bool encrypted = false, const QXmpp::Jid &senderJid = {});
+    bool handleMessage(const QXmppMessage &, bool encrypted = false, const std::optional<QXmpp::Jid> &senderJid = {});
     QXmppTask<QXmpp::Result<QString>> requestUniqueRoomId(QString serviceJid);
     QXmppTask<QXmpp::Result<QXmppMucRoomV2>> createRoomAtJid(const QString &roomJid, const QString &nickname);
 

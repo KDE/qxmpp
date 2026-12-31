@@ -520,8 +520,8 @@ private:
             QXmpp::Private::OutgoingIq {
                 T,
                 validIqId(std::move(iq.id)),
-                std::move(iq.from),
-                std::move(iq.to),
+                QXmpp::Private::jidToString(iq.from),
+                QXmpp::Private::jidToString(iq.to),
                 std::move(iq.lang),
                 QXmpp::Private::makeIqPayloadWriter(std::move(iq.payload)),
                 {},

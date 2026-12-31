@@ -1612,7 +1612,7 @@ QXmppTask<void> QXmppMixManagerPrivate::resolveRecipients(Messages::OutgoingMess
     }
     const auto channelJid = jidBare(message.to());
     // recipients set by the sender are kept
-    if (outgoing.recipientJids() != QList<Jid> { jidOrNull(channelJid) }) {
+    if (const auto channel = Jid::fromString(channelJid); !channel || outgoing.recipientJids() != QList<Jid> { *channel }) {
         co_return;
     }
     const auto joined = co_await isJoinedChannel(channelJid).withContext(q);
@@ -1627,16 +1627,16 @@ QXmppTask<void> QXmppMixManagerPrivate::resolveRecipients(Messages::OutgoingMess
         co_return;
     }
 
-    const auto ownJid = jidOrNull(client->configuration().jidBare());
+    const auto ownJid = ownBareJid(client);
     QList<Jid> recipients;
     for (const auto &participantJid : std::get<QList<QString>>(result)) {
-        const auto jid = jidOrNull(participantJid).bare();
-        if (jid.isNull()) {
+        const auto jid = parseBareJid(participantJid);
+        if (!jid) {
             outgoing.setError(QXmppError { u"Messages to channels hiding the JIDs of their participants cannot be encrypted"_s, SendError::EncryptionError });
             co_return;
         }
-        if (jid != ownJid && !recipients.contains(jid)) {
-            recipients.append(jid);
+        if (jid != ownJid && !recipients.contains(*jid)) {
+            recipients.append(*jid);
         }
     }
     outgoing.recipientJids() = recipients;
@@ -1680,7 +1680,7 @@ QXmppTask<HookResult> QXmppMixManagerPrivate::resolveSender(Messages::Context &c
     if (!joined) {
         co_return HookResult::Continue;
     }
-    if (const auto sender = jidOrNull(senderJid); !sender.isNull()) {
+    if (const auto sender = Jid::fromString(senderJid)) {
         context.setSenderJid(sender);
     }
 

@@ -194,6 +194,7 @@ private:
     Q_SLOT void retrieveError();
     Q_SLOT void retrieveExtended();
     Q_SLOT void retrieveUnexpectedSender();
+    Q_SLOT void retrieveMissingJids();
     Q_SLOT void requestQueryForm();
     Q_SLOT void requestMetadata();
 
@@ -536,8 +537,8 @@ void tst_QXmppMamManager::retrieveMessagesUnencrypted()
     auto retrieved = expectFutureVariant<QXmppMamManager::RetrievedMessages>(task);
     QCOMPARE(retrieved.messages.size(), 2);
     QCOMPARE(retrieved.messages.at(0).body(), "Call me but love, and I'll be new baptized; Henceforth I never will be Romeo.");
-    QCOMPARE(retrieved.messages.at(0).stampBy().toString(), u"capulet.lit"_s);
-    QVERIFY(retrieved.messages.at(1).stampBy().isNull());
+    QCOMPARE(retrieved.messages.at(0).stampBy(), u"capulet.lit"_jid);
+    QVERIFY(!retrieved.messages.at(1).stampBy());
     QCOMPARE(retrieved.messages.at(1).body(), "What man art thou that thus bescreen'd in night so stumblest on my counsel?");
     QCOMPARE(retrieved.result.resultSetReply().first(), "28482-98726-73623");
 }
@@ -600,8 +601,8 @@ void tst_QXmppMamManager::retrieveMessagesEncrypted()
     auto retrieved = expectFutureVariant<QXmppMamManager::RetrievedMessages>(task);
     QCOMPARE(retrieved.messages.size(), 2);
     QCOMPARE(retrieved.messages.at(0).body(), "Call me but love, and I'll be new baptized; Henceforth I never will be Romeo.");
-    QCOMPARE(retrieved.messages.at(0).stampBy().toString(), u"capulet.lit"_s);
-    QVERIFY(retrieved.messages.at(1).stampBy().isNull());
+    QCOMPARE(retrieved.messages.at(0).stampBy(), u"capulet.lit"_jid);
+    QVERIFY(!retrieved.messages.at(1).stampBy());
     QCOMPARE(retrieved.messages.at(1).body(), "What man art thou that thus bescreen'd in night so stumblest on my counsel?");
     QCOMPARE(retrieved.result.resultSetReply().first(), "28482-98726-73623");
 }
@@ -639,7 +640,7 @@ void tst_QXmppMamManager::retrieveMessagesPipeline()
     QCOMPARE(retrieved.messages.at(0).body(), u"secret"_s);
     QCOMPARE(retrieved.messages.at(0).e2eeMetadata()->encryptionNamespace(), MamTestEncryption);
     QCOMPARE(retrieved.messages.at(0).stamp(), QDateTime(QDate(2010, 7, 10), QTime(23, 8, 25), QTimeZone::UTC));
-    QCOMPARE(retrieved.messages.at(0).stampBy().toString(), u"capulet.lit"_s);
+    QCOMPARE(retrieved.messages.at(0).stampBy(), u"capulet.lit"_jid);
     QCOMPARE(retrieved.messages.at(1).body(), u"sent"_s);
 
     // archived messages are neither passed to Received nor delivered as live messages
@@ -665,7 +666,7 @@ void tst_QXmppMamManager::retrieve()
     QStringList processed;
     test.hooks(&owner).add<QXmpp::Mam::MessageReceived>([&](Context &context) {
         const auto *archive = context.attachment<ArchiveInfo>();
-        processed << (context.origin() == Origin::Mam && archive ? archive->queryId() + u' ' + archive->archiveJid() + u' ' + archive->id() + u' ' + context.conversationJid() : u"no archive"_s);
+        processed << (context.origin() == Origin::Mam && archive ? archive->queryId() + u' ' + archive->archiveJid() + u' ' + archive->id() + u' ' + jidString(context.conversationJid()) : u"no archive"_s);
         // consumed by an extension
         return context.message().body() == u"consumed" ? QXmpp::HookResult::Stop : QXmpp::HookResult::Continue;
     });
@@ -870,6 +871,40 @@ void tst_QXmppMamManager::retrieveExtended()
     QCOMPARE(page.messages.size(), 2);
     QCOMPARE(page.messages.at(0).message().body(), u"older"_s);
     QCOMPARE(page.messages.at(1).message().body(), u"newer"_s);
+}
+
+// Missing JIDs must not be mistaken for the own one.
+void tst_QXmppMamManager::retrieveMissingJids()
+{
+    TestClient test;
+    auto *mam = test.addNewExtension<QXmppMamManager>();
+
+    // the own archive is unknown
+    auto ownArchive = mam->retrieve({});
+    QVERIFY(ownArchive.isFinished());
+    expectVariant<QXmppError>(ownArchive.takeResult());
+
+    auto result = [](const QString &id, const QString &from) -> QString {
+        return u"<message from='coven@chat.shakespeare.lit'><result xmlns='urn:xmpp:mam:2' queryid='QUERYID' id='"_s + id +
+            u"'><forwarded xmlns='urn:xmpp:forward:0'>"
+            u"<message xmlns='jabber:client' to='juliet@capulet.lit'"_s +
+            from + u" type='chat'><body>Hi</body></message></forwarded></result></message>"_s;
+    };
+
+    // the sender is not the own account, even if both are unknown
+    auto task = mam->retrieve({ .to = u"coven@chat.shakespeare.lit"_jid });
+    auto queryId = takeQueryId(test);
+    handleMamResult(mam, queryId, result(u"1"_s, {}));
+    handleMamResult(mam, queryId, result(u"2"_s, u" from='@invalid'"_s));
+    test.inject(u"<iq type='result' id='qx1' from='coven@chat.shakespeare.lit'><fin xmlns='urn:xmpp:mam:2' complete='true'/></iq>"_s);
+
+    auto page = expectVariant<QXmpp::Mam::Page>(task.takeResult());
+    QCOMPARE(page.messages.size(), 2);
+    for (const auto &message : std::as_const(page.messages)) {
+        QVERIFY(!message.senderJid());
+        QVERIFY(!message.conversationJid());
+        QCOMPARE(message.attachment<QXmpp::Messages::ArchiveInfo>()->archiveJid(), u"coven@chat.shakespeare.lit"_jid);
+    }
 }
 
 void tst_QXmppMamManager::retrieveUnexpectedSender()
@@ -1422,7 +1457,7 @@ void tst_QXmppCarbonManager::pipeline()
     QObject owner;
     QStringList received;
     test.hooks(&owner).add<Received>([&](Context &context) {
-        received << QString::number(int(context.origin())) + u' ' + context.senderJid() + u' ' + context.conversationJid() + u' ' + context.message().body();
+        received << QString::number(int(context.origin())) + u' ' + jidString(context.senderJid()) + u' ' + jidString(context.conversationJid()) + u' ' + context.message().body();
         return QXmpp::HookResult::Continue;
     });
 

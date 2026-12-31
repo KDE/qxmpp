@@ -255,7 +255,11 @@ PartResult prepareDomain(QStringView domain)
     Note that this also means that the original case of the localpart and domainpart is not
     preserved: \c{Juliet@Example.com} becomes \c{juliet@example.com}.
 
-    A Jid can only be created from valid input; a default-constructed Jid is null.
+    A Jid can only be created from valid input, so it is always a valid JID. Where a JID may be
+    missing or invalid, \c{std::optional<QXmpp::Jid>} is used. Note that two missing JIDs are
+    equal, so check that there is one before comparing it, e.g. with an expected sender.
+
+    A Jid must not be used after it has been moved from, except for assigning another one.
 
     \code
     auto jid = QXmpp::Jid::fromString(u"Juliet@Example.com/Balcony");
@@ -263,13 +267,32 @@ PartResult prepareDomain(QStringView domain)
     jid->bare();       // juliet@example.com
     \endcode
 
+    \section2 Usage in types used by Qt
+
+    A Jid has no default constructor, so a type with a Jid member has none either unless it
+    initializes the member. Qt requires one for the types of properties and of values returned to
+    QML, and for functions such as QVariant::value() and QList::value(). Using a type without a
+    default constructor there may only fail at runtime.
+
+    Such types can store a \c{std::optional<QXmpp::Jid>} and still return a Jid to C++ code:
+
+    \code
+    class Contact { Q_GADGET
+        Q_PROPERTY(QString jid READ jidString)
+
+    public:
+        Contact() = default;  // only for Qt
+        explicit Contact(QXmpp::Jid jid) : m_jid(std::move(jid)) { }
+
+        const QXmpp::Jid &jid() const { return m_jid.value(); }
+        QString jidString() const { return m_jid ? m_jid->toString() : QString(); }
+
+    private:
+        std::optional<QXmpp::Jid> m_jid;
+    };
+    \endcode
+
     \since QXmpp 1.18
-*/
-
-/*!
-    \fn QXmpp::Jid::Jid()
-
-    Constructs a null Jid.
 */
 
 Jid::Jid(QString jid, qsizetype atPos, qsizetype slashPos)
@@ -450,15 +473,9 @@ std::variant<Jid, JidParsingError> Jid::build(std::optional<QStringView> localpa
 }
 
 /*!
-    \fn bool QXmpp::Jid::isNull() const
-
-    Returns true if this is a default-constructed Jid.
-*/
-
-/*!
     \fn bool QXmpp::Jid::isBare() const
 
-    Returns true if the Jid is not null and has no resourcepart.
+    Returns true if the Jid has no resourcepart.
 */
 
 /*!
@@ -553,22 +570,16 @@ Jid Jid::bare() const
 */
 Jid Jid::domainJid() const
 {
-    if (isNull()) {
-        return {};
-    }
     return Jid(domain().toString(), -1, -1);
 }
 
 /*!
     Returns a copy of the bare Jid with \a resource as resourcepart.
 
-    Returns an error if this Jid is null or \a resource is not a valid resourcepart.
+    Returns an error if \a resource is not a valid resourcepart.
 */
 std::variant<Jid, JidParsingError> Jid::withResource(QStringView resource) const
 {
-    if (isNull()) {
-        return error(JidParsingError::Empty, u"JID is empty."_s);
-    }
     if (resource.isEmpty()) {
         return error(JidParsingError::InvalidResourcepart, u"Resourcepart: String is empty."_s);
     }
@@ -790,15 +801,24 @@ QString jidResource(QStringView jid)
 
 std::variant<Jid, QXmppError> parseJidArgument(QStringView jid)
 {
-    if (jid.isEmpty()) {
-        return Jid();
-    }
     auto result = Jid::parse(jid);
     if (auto *error = std::get_if<JidParsingError>(&result)) {
         auto text = u"Invalid JID '%1': %2"_s.arg(jid, error->description);
         return QXmppError { text, QXmppStanza::Error(QXmppStanza::Error::Modify, QXmppStanza::Error::JidMalformed, text) };
     }
     return std::get<Jid>(std::move(result));
+}
+
+std::variant<std::optional<Jid>, QXmppError> parseOptionalJidArgument(QStringView jid)
+{
+    if (jid.isEmpty()) {
+        return std::optional<Jid>();
+    }
+    auto result = parseJidArgument(jid);
+    if (auto *error = std::get_if<QXmppError>(&result)) {
+        return std::move(*error);
+    }
+    return std::optional(std::get<Jid>(std::move(result)));
 }
 
 std::variant<QList<Jid>, QXmppError> parseBareJidArguments(const QList<QString> &jids)

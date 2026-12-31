@@ -29,6 +29,11 @@ namespace QXmpp::E2ee {
 class DecryptRequest
 {
 public:
+    DecryptRequest(QXmppMessage message, Jid senderJid)
+        : m_message(std::move(message)), m_senderJid(std::move(senderJid))
+    {
+    }
+
     const QXmppMessage &message() const { return m_message; }
     void setMessage(QXmppMessage message) { m_message = std::move(message); }
 
@@ -53,17 +58,17 @@ public:
     void setMetadata(QXmppE2eeMetadata metadata) { m_metadata = std::move(metadata); }
 
     // SCE affixes, checked by the pipeline against the sender and the recipient;
-    // null if the method has no SCE (OMEMO 0)
-    const Jid &sceFrom() const { return m_sceFrom; }
-    void setSceFrom(Jid jid) { m_sceFrom = std::move(jid); }
-    const Jid &sceTo() const { return m_sceTo; }
-    void setSceTo(Jid jid) { m_sceTo = std::move(jid); }
+    // std::nullopt if the method has no SCE (OMEMO 0). Providers must fail if they are invalid.
+    const std::optional<Jid> &sceFrom() const { return m_sceFrom; }
+    void setSceFrom(std::optional<Jid> jid) { m_sceFrom = std::move(jid); }
+    const std::optional<Jid> &sceTo() const { return m_sceTo; }
+    void setSceTo(std::optional<Jid> jid) { m_sceTo = std::move(jid); }
 
 private:
     QDomElement m_content;
     QXmppE2eeMetadata m_metadata;
-    Jid m_sceFrom;
-    Jid m_sceTo;
+    std::optional<Jid> m_sceFrom;
+    std::optional<Jid> m_sceTo;
 };
 
 // The message is encrypted, but not for this device.
@@ -146,6 +151,8 @@ using EncryptResult = std::variant<Encrypted, QXmppError>;
 class EncryptIqRequest
 {
 public:
+    explicit EncryptIqRequest(Jid to) : m_to(std::move(to)) { }
+
     // JID of the recipient of the IQ, the own bare JID for IQs to the own account
     const Jid &to() const { return m_to; }
     void setTo(Jid to) { m_to = std::move(to); }
@@ -187,6 +194,11 @@ private:
 class DecryptIqRequest
 {
 public:
+    DecryptIqRequest(QDomElement iq, Jid senderJid)
+        : m_iq(std::move(iq)), m_senderJid(std::move(senderJid))
+    {
+    }
+
     // the encrypted IQ
     const QDomElement &iq() const { return m_iq; }
     void setIq(QDomElement iq) { m_iq = std::move(iq); }

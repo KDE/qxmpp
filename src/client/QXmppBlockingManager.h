@@ -8,8 +8,10 @@
 #include "QXmppClientExtension.h"
 #include "QXmppDiscoveryManager.h"
 #include "QXmppError.h"
+#include "QXmppJid.h"
 #include "QXmppTask.h"
 
+#include <optional>
 #include <variant>
 
 #include <QList>
@@ -94,7 +96,7 @@ public:
     Q_SIGNAL void unblocked(const QList<QString> &jids);
 
 private:
-    std::variant<QXmpp::Success, QXmppStanza::Error> handlePush(const QString &from, bool encrypted, const QList<QString> &jids, bool block);
+    std::variant<QXmpp::Success, QXmppStanza::Error> handlePush(const std::optional<QXmpp::Jid> &from, bool encrypted, const QList<QString> &jids, bool block);
     void onSessionEnded();
 
     std::unique_ptr<QXmppBlockingManagerPrivate> d;

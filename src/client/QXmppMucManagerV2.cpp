@@ -6,6 +6,7 @@
 
 #include "QXmppAsync_p.h"
 #include "QXmppClient.h"
+#include "QXmppClient_p.h"
 #include "QXmppDiscoveryManager.h"
 #include "QXmppDiscoveryManager_p.h"
 #include "QXmppIqStanza.h"
@@ -126,14 +127,13 @@ static bool isSubjectChange(const QXmppMessage &message)
 }
 
 // The subject announced by a message, the sender JID is resolved by resolveSender().
-static Muc::Subject subjectFromMessage(const QXmppMessage &message, const Jid &senderJid)
+static Muc::Subject subjectFromMessage(const QXmppMessage &message, const std::optional<Jid> &senderJid)
 {
-    const auto roomJid = jidBare(message.from());
     return Muc::Subject {
         .text = message.subject(),
         .occupantId = message.mucOccupantId(),
         .nickname = jidResource(message.from()),
-        .jid = senderJid.isNull() || senderJid == jidOrNull(roomJid) ? Jid() : senderJid,
+        .jid = senderJid == parseBareJid(message.from()) ? std::nullopt : senderJid,
         .stamp = message.stamp().isValid() ? message.stamp() : QDateTime::currentDateTimeUtc(),
     };
 }
@@ -211,6 +211,8 @@ static bool isMemberAffiliation(Muc::Affiliation affiliation)
 
 struct MucRoomData {
     QXmppMucManagerV2 *manager = nullptr;
+    // the bare JID of the room, also as string for lookups and signals
+    Jid jid;
     QString roomJid;
     MucRoomState state = MucRoomState::NotJoined;
     QProperty<Muc::Subject> subject;
@@ -325,7 +327,8 @@ struct MucRoomData {
     QProperty<bool> canConfigureRoom;
     QProperty<bool> canModerateMessages;
 
-    MucRoomData()
+    explicit MucRoomData(const Jid &roomJid)
+        : jid(roomJid), roomJid(roomJid.toString())
     {
         subjectChangeable.setBinding([this]() -> bool {
             const auto &info = roomInfo.value();
@@ -521,8 +524,8 @@ struct MucRoomData {
         } else if (affiliations) {
             QList<Muc::Member> members;
             for (const auto &[jid, affiliation] : *affiliations) {
-                if (isMemberAffiliation(affiliation)) {
-                    members.append({ jidOrNull(jid), affiliation });
+                if (auto memberJid = Jid::fromString(jid); memberJid && isMemberAffiliation(affiliation)) {
+                    members.append({ std::move(*memberJid), affiliation });
                 }
             }
             std::ranges::sort(members, {}, &Muc::Member::jid);
@@ -1246,7 +1249,7 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::joinRoom(const QString &req
     }
 
     // Create or revive the room (cached server state carries over a leave/rejoin cycle).
-    auto roomData = d->createOrReviveRoom(jid);
+    auto roomData = d->createOrReviveRoom(std::get<Jid>(parsedJid));
     roomData->nickname = nickname;
     roomData->joinOptions = { nickname, options.history, options.password, options.requirements };
     roomData->lastMessageTime.reset();
@@ -1322,7 +1325,7 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoomAtJid(const QStri
         return makeReadyTask<Result<QXmppMucRoomV2>>(QXmppError { u"Room is already tracked (join or create already in progress)."_s });
     }
 
-    auto roomData = d->createOrReviveRoom(jid);
+    auto roomData = d->createOrReviveRoom(std::get<Jid>(parsedJid));
     roomData->state = MucRoomState::JoiningOccupantPresences;
     roomData->joining = true;
     roomData->nickname = nickname;
@@ -1353,7 +1356,7 @@ QXmppTask<Result<QXmppMucRoomV2>> QXmppMucManagerV2::createRoomAtJid(const QStri
 
 // Room-authoritative elements, like the subject and status codes, are not accepted from end-to-end
 // encrypted messages: they may come from the encrypted content, which the room can not check.
-bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool encrypted, const Jid &senderJid)
+bool QXmppMucManagerV2::handleMessage(const QXmppMessage &uncheckedMessage, bool encrypted, const std::optional<Jid> &senderJid)
 {
     const auto type = uncheckedMessage.type();
     auto bareFrom = jidBare(uncheckedMessage.from());
@@ -1751,7 +1754,7 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
                         // Send cancel IQ to destroy the locked room and fail the join.
                         QXmppDataForm cancelForm;
                         cancelForm.setType(QXmppDataForm::Cancel);
-                        q->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = jidOrNull(roomJid), .payload = MucOwnerQuery { .form = std::move(cancelForm) } });
+                        q->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = data.jid, .payload = MucOwnerQuery { .form = std::move(cancelForm) } });
                         throwRoomError(roomJid, QXmppError { u"Room does not exist."_s }, Muc::LeaveReason::RoomDestroyed);
                     }
                 } else {
@@ -1795,26 +1798,41 @@ void QXmppMucManagerV2Private::handleRoomPresence(const QString &roomJid, QXmpp:
     case Joined:
         if (presence.type() == QXmppPresence::Unavailable && presence.mucStatusCodes().contains(303)) {
             // Nickname change (XEP-0045 §7.6): unavailable with 303 + new nick in item
-            auto newNick = presence.mucParticipantItem().nick().value_or(QString());
-            auto isSelf = isSelfPresence(presence, data);
+            if (const auto newNick = presence.mucParticipantItem().nick().value_or(QString()); !newNick.isEmpty()) {
+                const auto isSelf = isSelfPresence(presence, data);
+                const auto newJid = Jid::fromString(QString(roomJid + u'/' + newNick));
 
-            if (isSelf && !newNick.isEmpty()) {
-                data.nickname = newNick;
-                if (data.nickChangePromise) {
-                    auto promise = std::move(*data.nickChangePromise);
-                    data.nickChangePromise.reset();
-                    data.nickChangeTimer.reset();
-                    // XEP-0410 §4.1: nick change complete — the room can be self-pinged again.
-                    rescheduleSelfPing();
-                    promise.finish(Success());
+                // The nickname is only checked as part of the address of stanzas, not here. The old
+                // address may be used by someone else from now on and the new one cannot be used.
+                if (!newJid) {
+                    if (isSelf) {
+                        sendLeavePresence(roomJid, nickname);
+                        if (data.joined) {
+                            Q_EMIT q->removedFromRoom(roomJid, Muc::LeaveReason::Error, std::nullopt);
+                        }
+                        throwRoomError(roomJid, QXmppError { u"MUC changed the nickname to an invalid one."_s });
+                    } else if (auto node = data.participants.extract(nickname); !node.empty()) {
+                        Q_EMIT q->participantLeft(roomJid, QXmppMucParticipant(node.mapped()), leaveReasonFromPresence(presence));
+                    }
+                    return;
                 }
-            }
 
-            // Re-key the participant under the new nickname.
-            if (!newNick.isEmpty()) {
+                if (isSelf) {
+                    data.nickname = newNick;
+                    if (data.nickChangePromise) {
+                        auto promise = std::move(*data.nickChangePromise);
+                        data.nickChangePromise.reset();
+                        data.nickChangeTimer.reset();
+                        // XEP-0410 §4.1: nick change complete — the room can be self-pinged again.
+                        rescheduleSelfPing();
+                        promise.finish(Success());
+                    }
+                }
+
+                // Re-key the participant under the new nickname.
                 if (auto node = data.participants.extract(nickname); !node.empty()) {
                     auto updated = presence;
-                    updated.setFrom(roomJid + u'/' + newNick);
+                    updated.setFrom(newJid->toString());
                     node.mapped()->setPresence(updated);
                     node.key() = newNick;
                     auto result = data.participants.insert(std::move(node));
@@ -1998,7 +2016,7 @@ void QXmppMucManagerV2Private::runSelfPing(const QString &roomJid)
     // occupant that is gone
     QTimer::singleShot(selfPingTimeout, q, [finish]() { finish(SelfPingOutcome::Inconclusive); });
 
-    q->client()->sendIq(Iq::Get<Ping> { .to = jidOrNull(occupantJid) }).then(q, [finish](Result<> &&result) {
+    q->client()->sendIq(Iq::Get<Ping> { .to = Jid::fromString(occupantJid) }).then(q, [finish](Result<> &&result) {
         using Cond = QXmppStanza::Error::Condition;
         auto outcome = SelfPingOutcome::Inconclusive;
         if (std::holds_alternative<Success>(result)) {
@@ -2129,8 +2147,9 @@ std::shared_ptr<MucRoomData> QXmppMucManagerV2Private::lookupRoom(const QString 
     return nullptr;
 }
 
-std::shared_ptr<MucRoomData> QXmppMucManagerV2Private::createOrReviveRoom(const QString &jid)
+std::shared_ptr<MucRoomData> QXmppMucManagerV2Private::createOrReviveRoom(const Jid &roomJid)
 {
+    const auto jid = roomJid.toString();
     if (auto itr = activeRooms.find(jid); itr != activeRooms.end()) {
         return itr->second;  // caller is responsible for detecting duplicate join
     }
@@ -2150,9 +2169,8 @@ std::shared_ptr<MucRoomData> QXmppMucManagerV2Private::createOrReviveRoom(const 
     }
     // not make_shared(): the weak_ptr in inactiveRooms would keep the memory of destroyed rooms
     // allocated, so that the address sanitizer couldn't detect uses after the destruction
-    auto data = std::shared_ptr<MucRoomData>(new MucRoomData());
+    auto data = std::shared_ptr<MucRoomData>(new MucRoomData(roomJid));
     data->manager = q;
-    data->roomJid = jid;
     activeRooms[jid] = data;
     return data;
 }
@@ -2647,7 +2665,7 @@ void QXmppMucManagerV2Private::fetchAvatar(const QString &roomJid)
 
 QXmppTask<Result<MucOwnerQuery>> QXmppMucManagerV2Private::sendOwnerFormRequest(const QString &roomJid)
 {
-    return q->client()->sendIq(Iq::Get<MucOwnerQuery> { .to = jidOrNull(roomJid) });
+    return q->client()->sendIq(Iq::Get<MucOwnerQuery> { .to = Jid::fromString(roomJid) });
 }
 
 void QXmppMucManagerV2Private::fetchConfigForm(const QString &roomJid)
@@ -2859,9 +2877,9 @@ QXmppTask<HookResult> QXmppMucManagerV2Private::resolveSender(Messages::Context 
     // room and of the own account are trusted.
     if (context.origin() == Messages::Origin::Mam) {
         const auto *archive = context.attachment<Messages::ArchiveInfo>();
-        const auto ownJid = jidOrNull(q->client()->configuration().jidBare());
+        const auto ownJid = ownBareJid(q->client());
         if (!archive ||
-            !(archive->archiveJid() == jidOrNull(roomJid) || archive->archiveJid().isNull() || archive->archiveJid() == ownJid)) {
+            !(archive->archiveJid() == roomItr->second->jid || archive->archiveJid() == ownJid)) {
             co_return Continue;
         }
     }
@@ -2911,7 +2929,7 @@ QXmppTask<HookResult> QXmppMucManagerV2Private::resolveSender(Messages::Context 
     if (message.type() != QXmppMessage::GroupChat) {
         co_return Continue;
     }
-    context.setConversationJid(jidOrNull(roomJid));
+    context.setConversationJid(data->jid);
 
     // The occupant of the message is looked up now: the occupants may change until the
     // disco#info result tells whether occupant IDs are valid.
@@ -2961,17 +2979,17 @@ QXmppTask<HookResult> QXmppMucManagerV2Private::resolveSender(Messages::Context 
         // The archive of the room reports the real JID in non-anonymous rooms (XEP-0313), also of
         // occupants that have left. Only the room itself can be trusted for this.
         const auto *archive = context.attachment<Messages::ArchiveInfo>();
-        if (context.origin() == Messages::Origin::Mam && archive && archive->archiveJid() == jidOrNull(roomJid) &&
-            data->isNonAnonymous.value() && !archive->occupantJid().isNull()) {
-            context.setSenderJid(archive->occupantJid().bare());
+        if (context.origin() == Messages::Origin::Mam && archive && archive->archiveJid() == data->jid &&
+            data->isNonAnonymous.value() && archive->occupantJid()) {
+            context.setSenderJid(archive->occupantJid()->bare());
         }
         co_return Continue;
     }
 
     if (participant == data->selfParticipant.value()) {
-        context.setSenderJid(jidOrNull(q->client()->configuration().jidBare()));
-    } else if (const auto jid = participant->jid.value(); !jid.isEmpty()) {
-        context.setSenderJid(jidOrNull(jid).bare());
+        context.setSenderJid(ownBareJid(q->client()));
+    } else if (auto jid = parseBareJid(participant->jid.value())) {
+        context.setSenderJid(std::move(jid));
     }
     co_return Continue;
 }
@@ -2982,21 +3000,21 @@ QXmppTask<HookResult> QXmppMucManagerV2Private::resolveSender(Messages::Context 
 void QXmppMucManagerV2Private::resolvePrivateMessage(Messages::Context &context)
 {
     const auto &message = context.message();
-    const auto ownJid = jidOrNull(q->client()->configuration().jidBare());
+    const auto ownJid = ownBareJid(q->client());
     // messages sent by other devices: carbons and the own archive
-    const auto sent = context.origin() == Messages::Origin::CarbonSent || jidOrNull(message.from()).bare() == ownJid;
-    const auto occupantJid = jidOrNull(sent ? message.to() : message.from());
-    if (!occupantJid.hasResource()) {
+    const auto sent = context.origin() == Messages::Origin::CarbonSent || (ownJid && parseBareJid(message.from()) == ownJid);
+    const auto occupantJid = Jid::fromString(sent ? message.to() : message.from());
+    if (!occupantJid || !occupantJid->hasResource()) {
         return;
     }
-    auto roomItr = activeRooms.find(occupantJid.bare().toString());
+    auto roomItr = activeRooms.find(occupantJid->bare().toString());
     if (roomItr == activeRooms.end()) {
         return;
     }
     // private messages are only in the own archive, any other could claim to be from the room
     if (context.origin() == Messages::Origin::Mam) {
         const auto *archive = context.attachment<Messages::ArchiveInfo>();
-        if (!archive || !(archive->archiveJid().isNull() || archive->archiveJid() == ownJid)) {
+        if (!archive || archive->archiveJid() != ownJid) {
             return;
         }
     }
@@ -3006,7 +3024,7 @@ void QXmppMucManagerV2Private::resolvePrivateMessage(Messages::Context &context)
     }
 
     const auto &data = *roomItr->second;
-    const auto nickname = occupantJid.resource().toString();
+    const auto nickname = occupantJid->resource().toString();
     std::shared_ptr<MucParticipantData> participant;
     if (data.stripOccupantIds()) {
         context.message().setMucOccupantId({});
@@ -3024,8 +3042,8 @@ void QXmppMucManagerV2Private::resolvePrivateMessage(Messages::Context &context)
     }
     if (participant == data.selfParticipant.value()) {
         context.setSenderJid(ownJid);
-    } else if (const auto jid = participant->jid.value(); !jid.isEmpty()) {
-        context.setSenderJid(jidOrNull(jid).bare());
+    } else if (auto jid = parseBareJid(participant->jid.value())) {
+        context.setSenderJid(std::move(jid));
     }
 }
 
@@ -3105,7 +3123,7 @@ QXmppTask<void> QXmppMucManagerV2Private::resolveRecipients(Messages::OutgoingMe
 
     auto *data = sendingRoom(outgoing.message());
     // recipients set by the sender are kept
-    if (!data || outgoing.recipientJids() != QList<Jid> { jidOrNull(data->roomJid) }) {
+    if (!data || outgoing.recipientJids() != QList<Jid> { data->jid }) {
         co_return;
     }
     if (data->state != MucRoomState::Joined) {
@@ -3143,12 +3161,12 @@ QXmppTask<void> QXmppMucManagerV2Private::resolveRecipients(Messages::OutgoingMe
     }
     data = itr->second.get();
 
-    const auto ownJid = jidOrNull(q->client()->configuration().jidBare());
+    const auto ownJid = ownBareJid(q->client());
     QList<Jid> recipients;
     auto add = [&](const QString &jidString) {
-        const auto jid = jidOrNull(jidString).bare();
-        if (!jid.isNull() && jid != ownJid && !recipients.contains(jid)) {
-            recipients.append(jid);
+        const auto jid = parseBareJid(jidString);
+        if (jid && jid != ownJid && !recipients.contains(*jid)) {
+            recipients.append(*jid);
         }
     };
     if (data->affiliations) {
@@ -3198,7 +3216,7 @@ QXmppTask<Result<>> QXmppMucManagerV2Private::grantMembership(std::shared_ptr<Mu
     Muc::Item item;
     item.setJid(inviteeJid);
     item.setAffiliation(Muc::Affiliation::Member);
-    auto result = co_await q->client()->sendIq(Iq::Set<MucAdminQuery> { .to = jidOrNull(data->roomJid), .payload = MucAdminQuery { .items = { item } } }).withContext(q);
+    auto result = co_await q->client()->sendIq(Iq::Set<MucAdminQuery> { .to = data->jid, .payload = MucAdminQuery { .items = { item } } }).withContext(q);
     if (auto *error = std::get_if<QXmppError>(&result)) {
         co_return QXmppError { u"Could not grant membership of the room: "_s + error->description, std::move(error->error) };
     }
@@ -3222,7 +3240,7 @@ QXmppTask<Result<>> QXmppMucManagerV2Private::admitInvitee(std::shared_ptr<MucRo
 
     Muc::Item query;
     query.setAffiliation(Muc::Affiliation::Outcast);
-    auto outcasts = co_await q->client()->sendIq(Iq::Get<MucAdminQuery> { .to = jidOrNull(data->roomJid), .payload = MucAdminQuery { .items = { query } } }).withContext(q);
+    auto outcasts = co_await q->client()->sendIq(Iq::Get<MucAdminQuery> { .to = data->jid, .payload = MucAdminQuery { .items = { query } } }).withContext(q);
     if (!isJoined(*data)) {
         co_return QXmppError { u"The room has been left"_s, SendError::Disconnected };
     }
@@ -3235,7 +3253,7 @@ QXmppTask<Result<>> QXmppMucManagerV2Private::admitInvitee(std::shared_ptr<MucRo
     Muc::Item item;
     item.setJid(inviteeJid);
     item.setAffiliation(Muc::Affiliation::None);
-    auto result = co_await q->client()->sendIq(Iq::Set<MucAdminQuery> { .to = jidOrNull(data->roomJid), .payload = MucAdminQuery { .items = { item } } }).withContext(q);
+    auto result = co_await q->client()->sendIq(Iq::Set<MucAdminQuery> { .to = data->jid, .payload = MucAdminQuery { .items = { item } } }).withContext(q);
     if (auto *error = std::get_if<QXmppError>(&result)) {
         co_return QXmppError { u"Could not unban the invitee: "_s + error->description, std::move(error->error) };
     }
@@ -3301,7 +3319,7 @@ QXmppTask<void> QXmppMucManagerV2Private::fetchAffiliations(QString roomJid, uin
     auto query = [&](Affiliation affiliation) {
         Muc::Item item;
         item.setAffiliation(affiliation);
-        return q->client()->sendIq(Iq::Get<MucAdminQuery> { .to = jidOrNull(roomJid), .payload = MucAdminQuery { .items = { item } } });
+        return q->client()->sendIq(Iq::Get<MucAdminQuery> { .to = Jid::fromString(roomJid), .payload = MucAdminQuery { .items = { item } } });
     };
     // requested in parallel
     std::array requests { std::pair { Affiliation::Owner, query(Affiliation::Owner) },
@@ -4152,7 +4170,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setNickname(const QString &nickname)
     if (m_data->state != MucRoomState::Joined) {
         return makeReadyTask<Result<>>(QXmppError { u"Room is not joined."_s });
     }
-    auto normalizedNickname = normalizeNickname(jidOrNull(m_data->roomJid), nickname);
+    auto normalizedNickname = normalizeNickname(m_data->jid, nickname);
     if (auto *error = std::get_if<QXmppError>(&normalizedNickname)) {
         return makeReadyTask<Result<>>(std::move(*error));
     }
@@ -4284,7 +4302,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRole(const QXmppMucParticipant &participa
     item.setRole(role);
     item.setReason(reason);
 
-    return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = jidOrNull(m_data->roomJid), .payload = MucAdminQuery { .items = { item } } });
+    return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = { item } } });
 }
 
 /*!
@@ -4297,7 +4315,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRole(const QXmppMucParticipant &participa
 */
 QXmppTask<Result<>> QXmppMucRoomV2::setRoles(const QList<Muc::Item> &items)
 {
-    return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = jidOrNull(m_data->roomJid), .payload = MucAdminQuery { .items = items } });
+    return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = items } });
 }
 
 /*!
@@ -4308,7 +4326,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRoles(const QList<Muc::Item> &items)
 */
 QXmppTask<Result<>> QXmppMucRoomV2::moderateMessage(const QString &stanzaId, const QString &reason)
 {
-    return m_data->manager->client()->sendIq(Iq::Set<MucModerateQuery> { .to = jidOrNull(m_data->roomJid), .payload = MucModerateQuery { .stanzaId = stanzaId, .reason = reason } });
+    return m_data->manager->client()->sendIq(Iq::Set<MucModerateQuery> { .to = m_data->jid, .payload = MucModerateQuery { .stanzaId = stanzaId, .reason = reason } });
 }
 
 /*!
@@ -4325,7 +4343,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setAffiliation(const QString &jid, QXmpp::Mu
     item.setAffiliation(affiliation);
     item.setReason(reason);
 
-    return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = jidOrNull(m_data->roomJid), .payload = MucAdminQuery { .items = { item } } });
+    return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = { item } } });
 }
 
 /*!
@@ -4338,7 +4356,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setAffiliation(const QString &jid, QXmpp::Mu
 */
 QXmppTask<Result<>> QXmppMucRoomV2::setAffiliations(const QList<Muc::Item> &items)
 {
-    return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = jidOrNull(m_data->roomJid), .payload = MucAdminQuery { .items = items } });
+    return m_data->manager->client()->sendIq(Iq::Set<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = items } });
 }
 
 /*!
@@ -4355,7 +4373,7 @@ QXmppTask<Result<QList<Muc::Item>>> QXmppMucRoomV2::requestAffiliationList(QXmpp
     Muc::Item item;
     item.setAffiliation(affiliation);
 
-    auto result = co_await m_data->manager->client()->sendIq(Iq::Get<MucAdminQuery> { .to = jidOrNull(m_data->roomJid), .payload = MucAdminQuery { .items = { item } } }).withContext(m_data->manager);
+    auto result = co_await m_data->manager->client()->sendIq(Iq::Get<MucAdminQuery> { .to = m_data->jid, .payload = MucAdminQuery { .items = { item } } }).withContext(m_data->manager);
     if (auto *q = std::get_if<MucAdminQuery>(&result)) {
         co_return std::move(q->items);
     }
@@ -4390,7 +4408,7 @@ QXmppTask<Result<QString>> QXmppMucRoomV2::requestReservedNickname()
 */
 QXmppTask<Result<QXmppDataForm>> QXmppMucRoomV2::requestRegistrationForm()
 {
-    auto result = co_await m_data->manager->client()->sendIq(Iq::Get<MucRegisterQuery> { .to = jidOrNull(m_data->roomJid) }).withContext(m_data->manager);
+    auto result = co_await m_data->manager->client()->sendIq(Iq::Get<MucRegisterQuery> { .to = m_data->jid }).withContext(m_data->manager);
     if (auto *q = std::get_if<MucRegisterQuery>(&result)) {
         if (q->form) {
             co_return std::move(*q->form);
@@ -4409,7 +4427,7 @@ QXmppTask<Result<QXmppDataForm>> QXmppMucRoomV2::requestRegistrationForm()
 */
 QXmppTask<Result<>> QXmppMucRoomV2::submitRegistration(const QXmppDataForm &form)
 {
-    return m_data->manager->client()->sendIq(Iq::Set<MucRegisterQuery> { .to = jidOrNull(m_data->roomJid), .payload = MucRegisterQuery { .form = form } });
+    return m_data->manager->client()->sendIq(Iq::Set<MucRegisterQuery> { .to = m_data->jid, .payload = MucRegisterQuery { .form = form } });
 }
 
 /*!
@@ -4682,7 +4700,7 @@ QXmppTask<Result<QXmppMucRoomConfig>> QXmppMucRoomV2::requestRoomConfig(bool wat
         }
     }
 
-    auto result = co_await data->manager->client()->sendIq(Iq::Get<MucOwnerQuery> { .to = jidOrNull(data->roomJid) }).withContext(data->manager);
+    auto result = co_await data->manager->client()->sendIq(Iq::Get<MucOwnerQuery> { .to = data->jid }).withContext(data->manager);
     if (auto *e = std::get_if<QXmppError>(&result)) {
         co_return std::move(*e);
     }
@@ -4745,7 +4763,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::setRoomConfig(const QXmppMucRoomConfig &conf
     auto form = submittedConfig.toDataForm();
     form.setType(QXmppDataForm::Submit);
 
-    auto result = co_await data->manager->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = jidOrNull(data->roomJid), .payload = MucOwnerQuery { .form = std::move(form) } }).withContext(data->manager);
+    auto result = co_await data->manager->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = data->jid, .payload = MucOwnerQuery { .form = std::move(form) } }).withContext(data->manager);
     if (std::holds_alternative<Success>(result)) {
         data->updatePassword(submittedConfig);
     }
@@ -4790,7 +4808,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::cancelRoomCreation()
     QXmppDataForm cancelForm;
     cancelForm.setType(QXmppDataForm::Cancel);
 
-    auto result = co_await data->manager->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = jidOrNull(data->roomJid), .payload = MucOwnerQuery { .form = std::move(cancelForm) } }).withContext(data->manager);
+    auto result = co_await data->manager->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = data->jid, .payload = MucOwnerQuery { .form = std::move(cancelForm) } }).withContext(data->manager);
     // Only tear down if still the creating session — a disconnect during the await may
     // have already deactivated (and a subsequent rejoin revived) the room.
     if (std::holds_alternative<Success>(result) && data->state == MucRoomState::Creating) {
@@ -4823,7 +4841,7 @@ QXmppTask<Result<>> QXmppMucRoomV2::destroyRoom(const QString &reason, const QSt
 
     data->destroying = true;
     const auto sessionId = data->sessionId;
-    auto result = co_await data->manager->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = jidOrNull(data->roomJid), .payload = MucOwnerQuery { .destroy = MucOwnerDestroy { .alternateJid = alternateJid, .reason = reason } } }).withContext(data->manager);
+    auto result = co_await data->manager->client()->sendIq(Iq::Set<MucOwnerQuery> { .to = data->jid, .payload = MucOwnerQuery { .destroy = MucOwnerDestroy { .alternateJid = alternateJid, .reason = reason } } }).withContext(data->manager);
     if (data->sessionId == sessionId) {
         data->destroying = false;
     }
@@ -4867,5 +4885,6 @@ QString QXmppMucParticipant::occupantId() const
 
 QXmpp::Jid QXmppMucParticipant::occupantJid() const
 {
-    return jidOrNull(m_data->presence.value().from());
+    // always valid: presences with malformed addresses are ignored
+    return Jid::fromString(m_data->presence.value().from()).value();
 }

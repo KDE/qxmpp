@@ -657,7 +657,7 @@ QXmppTask<QList<Device>> OmemoManagerPrivate::devices(QString jid)
         trustLevels[std::size_t(version)] = (co_await trustManager->keys(trustNamespace(version), { jid }).withContext(q)).value(jid);
     }
 
-    const auto deviceJid = jidOrNull(jid);
+    const auto deviceJid = Jid::fromString(jid).value();
     QList<Device> devices;
     for (auto version : ALL_VERSIONS) {
         const auto stored = versions.at(version).devices.value(jid);
@@ -747,23 +747,15 @@ void OmemoManagerPrivate::disconnected()
     }
 }
 
-DeviceWatch OmemoManagerPrivate::watch(const QString &jid)
+DeviceWatch OmemoManagerPrivate::watch(const Jid &bareJid)
 {
-    // Requests without a JID would be sent to the own account, whose devices would be stored for
-    // an empty JID.
-    if (jid.isEmpty()) {
-        q->warning(u"Could not watch the devices of a null JID"_s);
-        auto data = std::make_shared<DeviceWatch::Data>();
-        data->state = DeviceWatch::State::Error;
-        return DeviceWatch(data);
-    }
-
+    const auto jid = bareJid.toString();
     if (auto data = watches.value(jid).lock()) {
         return DeviceWatch(data);
     }
 
     auto data = std::make_shared<DeviceWatch::Data>();
-    data->jid = jid;
+    data->jid = bareJid;
     data->release = [manager = QPointer(q), jid] {
         if (manager) {
             manager->d->releaseWatch(jid);
@@ -1735,11 +1727,11 @@ DeviceWatch::DeviceWatch(std::shared_ptr<Data> d)
 }
 
 /*!
-    Returns the bare JID whose devices are watched.
+    Returns the bare JID whose devices are watched, \c std::nullopt for a default-constructed watch.
 */
-Jid DeviceWatch::jid() const
+std::optional<Jid> DeviceWatch::jid() const
 {
-    return jidOrNull(d->jid);
+    return d->jid;
 }
 
 /*!
@@ -1823,13 +1815,10 @@ QBindable<QString> QXmpp::Omemo::DeviceWatch::authenticationUri() const
 
     A chat should keep a watch while it is open. A watch can also be used to show the keys of a
     contact, e.g. to authenticate them.
-
-    If \a jid is null, the returned watch has no devices and its state is
-    \l {QXmpp::Omemo::DeviceWatch::State}{DeviceWatch::State::Error}.
 */
 DeviceWatch OmemoManager::watchDevices(const Jid &jid)
 {
-    return d->watch(jid.bare().toString());
+    return d->watch(jid.bare());
 }
 
 /*!

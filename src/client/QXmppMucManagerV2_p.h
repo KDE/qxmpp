@@ -69,7 +69,7 @@ struct QXmppMucManagerV2Private {
 
     // Room lifetime — see the big header comment on activeRooms/inactiveRooms above.
     std::shared_ptr<QXmpp::Private::MucRoomData> lookupRoom(const QString &jid);
-    std::shared_ptr<QXmpp::Private::MucRoomData> createOrReviveRoom(const QString &jid);
+    std::shared_ptr<QXmpp::Private::MucRoomData> createOrReviveRoom(const QXmpp::Jid &roomJid);
     void deactivateRoom(const QString &jid);
     void handleConnectionLost();
     void suspendRoom(QXmpp::Private::MucRoomData &data);

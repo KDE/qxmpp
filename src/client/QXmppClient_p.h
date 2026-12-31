@@ -48,6 +48,9 @@ constexpr auto StableConnectionDuration = std::chrono::seconds(30);
 
 QXMPP_PRIVATE_EXPORT std::chrono::milliseconds reconnectionDelay(int tries, bool resumable);
 
+// The bare JID of the own account, std::nullopt if it is not configured or invalid.
+QXMPP_PRIVATE_EXPORT std::optional<Jid> ownBareJid(QXmppClient *client);
+
 struct IqRequests {
     // Runs the handler of QXmpp::Iq::Received for an IQ request and sends the reply. Returns
     // false if there is no handler.

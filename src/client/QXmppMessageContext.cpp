@@ -403,9 +403,8 @@ Context::Context(QXmppMessage &&message, Origin origin)
     : d(std::make_unique<ContextPrivate>())
 {
     d->origin = origin;
-    auto bareJid = [](const QString &jid) { return Private::jidOrNull(jid).bare(); };
-    d->senderJid = bareJid(message.from());
-    d->conversationJid = bareJid(origin == Origin::CarbonSent ? message.to() : message.from());
+    d->senderJid = Private::parseBareJid(message.from());
+    d->conversationJid = Private::parseBareJid(origin == Origin::CarbonSent ? message.to() : message.from());
     d->message = std::move(message);
 }
 
@@ -438,12 +437,15 @@ Origin Context::origin() const
 }
 
 /*!
-    Returns the bare JID of the real sender.
+    Returns the bare JID of the real sender, or \c std::nullopt if the message has no valid one,
+    e.g. a forwarded message without 'from'. Such messages can not be decrypted.
 
     For messages from a MUC room, it is set by the QXmpp::Messages::ResolveSender handler of
     the MUC manager if the real JID is known. The decryption uses it to look up the keys.
+
+    When checking the sender, compare it with a JID that is set: two missing JIDs are equal.
 */
-const Jid &Context::senderJid() const
+const std::optional<Jid> &Context::senderJid() const
 {
     return d->senderJid;
 }
@@ -451,18 +453,19 @@ const Jid &Context::senderJid() const
 /*!
     Sets the bare JID of the real sender to \a jid.
 */
-void Context::setSenderJid(Jid jid)
+void Context::setSenderJid(std::optional<Jid> jid)
 {
     d->senderJid = std::move(jid);
 }
 
 /*!
-    Returns the JID of the conversation, i.e. the bare JID of the contact or the room.
+    Returns the JID of the conversation, i.e. the bare JID of the contact or the room, or
+    \c std::nullopt if the message has no valid one.
 
     For private messages of MUC rooms, it is the occupant JID (room\@service/nick), see
     QXmppMucManagerV2.
 */
-const Jid &Context::conversationJid() const
+const std::optional<Jid> &Context::conversationJid() const
 {
     return d->conversationJid;
 }
@@ -470,7 +473,7 @@ const Jid &Context::conversationJid() const
 /*!
     Sets the JID of the conversation to \a jid.
 */
-void Context::setConversationJid(Jid jid)
+void Context::setConversationJid(std::optional<Jid> jid)
 {
     d->conversationJid = std::move(jid);
 }
@@ -735,6 +738,12 @@ std::any *Context::attachInternal(std::type_index type, std::any &&value)
 */
 
 /*!
+    \fn QXmpp::Messages::ArchiveInfo::ArchiveInfo(QXmpp::Jid archiveJid)
+
+    Constructs the information of a message from the archive with the bare JID \a archiveJid.
+*/
+
+/*!
     \fn const QXmpp::Jid &QXmpp::Messages::ArchiveInfo::archiveJid() const
 
     Returns the bare JID of the archive, e.g. of the own account or of a MUC room.
@@ -771,15 +780,15 @@ std::any *Context::attachInternal(std::type_index type, std::any &&value)
 */
 
 /*!
-    \fn const QXmpp::Jid &QXmpp::Messages::ArchiveInfo::occupantJid() const
+    \fn const std::optional<QXmpp::Jid> &QXmpp::Messages::ArchiveInfo::occupantJid() const
 
     Returns the real JID of the sender as reported by a MUC archive (\xep{0313}{Message Archive
-    Management}). It is null if there is none, more than one or it is invalid. It is not checked
-    against the room, see QXmppMucManagerV2.
+    Management}). It is \c std::nullopt if there is none, more than one or it is invalid. It is
+    not checked against the room, see QXmppMucManagerV2.
 */
 
 /*!
-    \fn void QXmpp::Messages::ArchiveInfo::setOccupantJid(QXmpp::Jid jid)
+    \fn void QXmpp::Messages::ArchiveInfo::setOccupantJid(std::optional<QXmpp::Jid> jid)
 
     Sets the real JID of the sender to \a jid.
 */

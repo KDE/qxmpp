@@ -969,9 +969,9 @@ QXmppTask<QXmppE2eeExtension::MessageEncryptResult> ManagerPrivate::encryptMessa
 // The SCE affixes are checked by the pipeline, so they must not be dropped if they are invalid.
 static E2ee::DecryptResult toDecrypted(DecryptionResult &&decrypted)
 {
-    auto sceFrom = jidOrNull(decrypted.sceFrom);
-    auto sceTo = jidOrNull(decrypted.sceTo);
-    if ((!decrypted.sceFrom.isEmpty() && sceFrom.isNull()) || (!decrypted.sceTo.isEmpty() && sceTo.isNull())) {
+    auto sceFrom = Jid::fromString(decrypted.sceFrom);
+    auto sceTo = Jid::fromString(decrypted.sceTo);
+    if ((!decrypted.sceFrom.isEmpty() && !sceFrom) || (!decrypted.sceTo.isEmpty() && !sceTo)) {
         return QXmppError { u"Invalid JID in the SCE envelope"_s, {} };
     }
 

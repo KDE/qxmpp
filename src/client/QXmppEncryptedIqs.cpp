@@ -151,8 +151,7 @@ QXmppTask<EncryptedIqs::Encryption> EncryptedIqs::encrypt(const OutgoingIq &iq, 
         recipientJids.append(std::get<Jid>(to).bare());
     }
 
-    E2ee::EncryptIqRequest request;
-    request.setTo(std::get<Jid>(std::move(to)));
+    E2ee::EncryptIqRequest request(std::get<Jid>(std::move(to)));
     request.setPayload(iq.payload);
     request.setError(iq.error);
     request.setRecipientJids(std::move(recipientJids));
@@ -173,18 +172,15 @@ static QXmppTask<std::variant<DecryptedIq, QXmppError>> decryptIq(QXmppClient *c
         co_return QXmppError { u"No end-to-end encryption provider for IQs encrypted with "_s + encryption, SendError::EncryptionError };
     }
 
-    const auto ownJid = jidOrNull(client->configuration().jidBare()).bare();
+    const auto ownJid = ownBareJid(client);
     // IQs from the server on behalf of the account have no 'from'
     const auto from = iq.attribute(u"from"_s);
-    const auto senderJid = from.isEmpty() ? ownJid : jidOrNull(from).bare();
-    if (senderJid.isNull()) {
+    const auto senderJid = from.isEmpty() ? ownJid : parseBareJid(from);
+    if (!senderJid) {
         co_return QXmppError { u"The IQ has an invalid sender"_s, SendError::EncryptionError };
     }
 
-    E2ee::DecryptIqRequest request;
-    request.setIq(iq);
-    request.setSenderJid(senderJid);
-    auto result = co_await provider->decryptIq(std::move(request)).withContext(client);
+    auto result = co_await provider->decryptIq(E2ee::DecryptIqRequest(iq, *senderJid)).withContext(client);
 
     if (auto *error = std::get_if<QXmppError>(&result)) {
         co_return std::move(*error);
@@ -198,10 +194,10 @@ static QXmppTask<std::variant<DecryptedIq, QXmppError>> decryptIq(QXmppClient *c
 
     auto &decrypted = std::get<E2ee::Decrypted>(result);
     // the affixes of XEP-0420 bind the content to the sender and the recipient
-    if (!decrypted.sceFrom().isNull() && decrypted.sceFrom() != senderJid) {
+    if (decrypted.sceFrom() && decrypted.sceFrom() != senderJid) {
         co_return QXmppError { u"The sender of the encrypted content does not match the sender of the IQ"_s, SendError::EncryptionError };
     }
-    if (!decrypted.sceTo().isNull() && decrypted.sceTo() != ownJid) {
+    if (decrypted.sceTo() && decrypted.sceTo() != ownJid) {
         co_return QXmppError { u"The recipient of the encrypted content does not match the recipient of the IQ"_s, SendError::EncryptionError };
     }
 

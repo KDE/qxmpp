@@ -1978,7 +1978,7 @@ static QString receivedSender(TestClient &client, const QString &from)
     QObject owner;
     QString sender;
     client.hooks(&owner).add<QXmpp::Messages::Received>([&](QXmpp::Messages::Context &context) {
-        sender = context.senderJid();
+        sender = jidString(context.senderJid());
         return QXmpp::HookResult::Stop;
     });
     client.injectMessage(u"<message from='"_s + from + u"' to='hag66@shakespeare.example' type='groupchat'>"
@@ -2033,7 +2033,7 @@ void tst_QXmppMixManager::testResolveSenderDuringRosterSync()
     QObject owner;
     std::optional<QString> sender;
     client.hooks(&owner).add<QXmpp::Messages::Received>([&](QXmpp::Messages::Context &context) {
-        sender = context.senderJid();
+        sender = jidString(context.senderJid());
         return QXmpp::HookResult::Stop;
     });
     client.injectMessage(u"<message from='coven@mix.shakespeare.example/123457' to='hag66@shakespeare.example' type='groupchat'>"

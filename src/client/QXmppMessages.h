@@ -50,6 +50,8 @@ enum class DecryptionState {
 class ArchiveInfo
 {
 public:
+    explicit ArchiveInfo(Jid archiveJid) : m_archiveJid(std::move(archiveJid)) { }
+
     // Bare JID of the archive, e.g. the own account or a MUC room.
     const Jid &archiveJid() const { return m_archiveJid; }
     void setArchiveJid(Jid jid) { m_archiveJid = std::move(jid); }
@@ -62,16 +64,16 @@ public:
     const QString &queryId() const { return m_queryId; }
     void setQueryId(const QString &id) { m_queryId = id; }
 
-    // Real JID of the sender as reported by a MUC archive (XEP-0313), null if there is none, more
-    // than one or it is invalid. Not checked against the room, see QXmppMucManagerV2.
-    const Jid &occupantJid() const { return m_occupantJid; }
-    void setOccupantJid(Jid jid) { m_occupantJid = std::move(jid); }
+    // Real JID of the sender as reported by a MUC archive (XEP-0313), std::nullopt if there is none,
+    // more than one or it is invalid. Not checked against the room, see QXmppMucManagerV2.
+    const std::optional<Jid> &occupantJid() const { return m_occupantJid; }
+    void setOccupantJid(std::optional<Jid> jid) { m_occupantJid = std::move(jid); }
 
 private:
     Jid m_archiveJid;
     QString m_id;
     QString m_queryId;
-    Jid m_occupantJid;
+    std::optional<Jid> m_occupantJid;
 };
 
 struct ResolveSender {

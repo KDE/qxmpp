@@ -17,8 +17,8 @@ class ContextPrivate
 public:
     QXmppMessage message;
     Origin origin;
-    Jid senderJid;
-    Jid conversationJid;
+    std::optional<Jid> senderJid;
+    std::optional<Jid> conversationJid;
     DecryptionState decryptionState = DecryptionState::NotEncrypted;
     QString encryptionNamespace;
     std::optional<QXmppE2eeMetadata> e2eeMetadata;

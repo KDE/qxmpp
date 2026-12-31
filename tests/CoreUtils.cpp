@@ -2019,12 +2019,14 @@ private:
     Q_SLOT void privateHelpers();
 };
 
+static_assert(!std::is_default_constructible_v<Jid>);
+
+// aborts the test on invalid JIDs
 static Jid parsed(QStringView string)
 {
     auto result = Jid::parse(string);
     if (auto *error = std::get_if<JidParsingError>(&result)) {
-        qWarning() << "Unexpected error:" << error->description;
-        return {};
+        qFatal("Unexpected error: %s", qPrintable(error->description));
     }
     return std::get<Jid>(result);
 }
@@ -2089,7 +2091,6 @@ void tst_QXmppJid::valid()
     QFETCH(QString, canonical);
 
     auto jid = parsed(input);
-    QVERIFY(!jid.isNull());
     QCOMPARE(jid.toString(), canonical);
     // enforcement is idempotent
     QCOMPARE(parsed(canonical), jid);
@@ -2186,13 +2187,6 @@ void tst_QXmppJid::parts()
     QVERIFY(!domain.isFull());
     QCOMPARE(domain.resource(), QStringView());
 
-    Jid null;
-    QVERIFY(null.isNull());
-    QVERIFY(!null.isBare());
-    QVERIFY(!null.isFull());
-    QVERIFY(!null.isDomain());
-    QCOMPARE(null.domain(), QStringView());
-
     QCOMPARE(parsed(u"juliet@m\u00FCller.de").domainAce(), QByteArray("xn--mller-kva.de"));
     QCOMPARE(parsed(u"juliet@[::1]").domainAce(), QByteArray("[::1]"));
 
@@ -2248,9 +2242,6 @@ void tst_QXmppJid::modifiers()
     QCOMPARE(std::get<Jid>(parsed(u"example.com").withResource(u"x\u00A0y")), parsed(u"example.com/x y"));
     QVERIFY(std::holds_alternative<JidParsingError>(full.withResource({})));
     QVERIFY(std::holds_alternative<JidParsingError>(full.withResource(u"\u0007")));
-    QVERIFY(std::holds_alternative<JidParsingError>(Jid().withResource(u"foo")));
-    QVERIFY(Jid().bare().isNull());
-    QVERIFY(Jid().domainJid().isNull());
 }
 
 void tst_QXmppJid::escaping_data()
@@ -2351,7 +2342,6 @@ void tst_QXmppJid::display()
 {
     QCOMPARE(parsed(u"d\\27artagnan@musketeers.lit/Foo\\27").toDisplayString(), u"d'artagnan@musketeers.lit/Foo\\27"_s);
     QCOMPARE(parsed(u"musketeers.lit/d\\27").toDisplayString(), u"musketeers.lit/d\\27"_s);
-    QCOMPARE(Jid().toDisplayString(), QString());
 
     QString string = parsed(u"Juliet@Example.com");
     QCOMPARE(string, u"juliet@example.com"_s);

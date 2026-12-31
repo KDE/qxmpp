@@ -53,6 +53,12 @@ inline char *toString(const Jid &jid)
 }
 }  // namespace QXmpp
 
+// empty if the JID is missing
+inline QString jidString(const std::optional<QXmpp::Jid> &jid)
+{
+    return jid ? jid->toString() : QString();
+}
+
 // QVERIFY2 with empty return value (return {};)
 #define QVERIFY_RV(statement, description)                                       \
     if (!QTest::qVerify(statement, #statement, description, __FILE__, __LINE__)) \

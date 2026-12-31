@@ -534,7 +534,7 @@ void tst_QXmppOmemoManager::testMucMessage()
     QObject owner;
     m_bob.client.hooks(&owner).add<QXmpp::Messages::Received>([&](QXmpp::Messages::Context &context) {
         if (context.decryptionState() == QXmpp::Messages::DecryptionState::Decrypted) {
-            bobSenders << context.senderJid();
+            bobSenders << jidString(context.senderJid());
         }
         return QXmpp::HookResult::Continue;
     });
@@ -2673,7 +2673,6 @@ private:
     Q_SLOT void watchAgain();
     Q_SLOT void watchSupportedVersions();
     Q_SLOT void watchSubscriptions();
-    Q_SLOT void watchNullJid();
     Q_SLOT void watchRosterContact_data();
     Q_SLOT void watchRosterContact();
     Q_SLOT void republishOnLogin();
@@ -3074,7 +3073,7 @@ void tst_OmemoManager2::sharedTrustOfNewKeys()
                 return device;
             }
         }
-        return Device {};
+        qFatal("Device not found");
     };
     const auto other = deviceOf(Version::Omemo2, bob2.deviceId());
     QCOMPARE(other.trustLevel, TrustLevel::AutomaticallyDistrusted);
@@ -3139,7 +3138,7 @@ void tst_OmemoManager2::authenticationDistrustsAutomaticallyTrustedKeys()
                 return device;
             }
         }
-        return Device {};
+        qFatal("Device not found");
     };
     // the trust levels of the devices, of the OMEMO 0 key too if it is known
     const auto trustLevels = [&](int index) {
@@ -3248,7 +3247,7 @@ void tst_OmemoManager2::watchUpdates()
     // the keys of both versions.
     auto watch = alice.manager->watchDevices(bob.jid());
     server.process();
-    QTRY_VERIFY(!watch.devices().value().value(0).omemo0Key.isEmpty());
+    QTRY_VERIFY(!watch.devices().value().isEmpty() && !watch.devices().value().constFirst().omemo0Key.isEmpty());
     QCOMPARE(watch.devices().value().size(), 1);
     const auto device = watch.devices().value().constFirst();
     QCOMPARE(device.version, Version::Omemo2);
@@ -3465,24 +3464,6 @@ void tst_OmemoManager2::watchSubscriptions()
     QVERIFY(server.subscribers(CONTACT_JID, V0_DEVICE_LIST).isEmpty());
     QVERIFY(server.subscribers(CONTACT_JID, V2_DEVICE_LIST).isEmpty());
     QVERIFY(storage->allData().result().subscriptions.isEmpty());
-}
-
-// Requests without a JID would be sent to the own account.
-void tst_OmemoManager2::watchNullJid()
-{
-    Account account;
-    expectVariant<Success>(account.setUp());
-    account.service.resetRequestCounts();
-
-    auto watch = account.manager->watchDevices(Jid());
-    account.service.process();
-    QCOMPARE(account.service.requestCount(u"subscribe"_s), 0);
-    QCOMPARE(account.service.requestCount(u"items"_s), 0);
-    QVERIFY(account.storage->allData().result().subscriptions.isEmpty());
-    QVERIFY(std::ranges::none_of(account.storage->allData().result().devices, [](const auto &device) { return device.jid.isEmpty(); }));
-    QVERIFY(watch.jid().isNull());
-    QCOMPARE(watch.state().value(), DeviceWatch::State::Error);
-    QVERIFY(watch.devices().value().isEmpty());
 }
 
 void tst_OmemoManager2::watchRosterContact_data()
@@ -4302,12 +4283,13 @@ void tst_OmemoManager2::authentication()
     };
 
     // Unknown and undecided keys can not be authenticated.
-    QVERIFY((!Device { .trustLevel = TrustLevel::AutomaticallyTrusted }.isAuthenticatable()));
-    QVERIFY((!Device { .key = "key" }.isAuthenticatable()));
-    QVERIFY((Device { .key = "key", .trustLevel = TrustLevel::ManuallyDistrusted }.isAuthenticatable()));
-    QVERIFY((Device { .trustLevel = TrustLevel::AutomaticallyDistrusted }.isDistrusted()));
-    QVERIFY((Device { .trustLevel = TrustLevel::ManuallyDistrusted }.isDistrusted()));
-    QVERIFY((!Device { .trustLevel = TrustLevel::AutomaticallyTrusted }.isDistrusted()));
+    const auto jid = u"bob@builder.lit"_jid;
+    QVERIFY((!Device { .jid = jid, .trustLevel = TrustLevel::AutomaticallyTrusted }.isAuthenticatable()));
+    QVERIFY((!Device { .jid = jid, .key = "key" }.isAuthenticatable()));
+    QVERIFY((Device { .jid = jid, .key = "key", .trustLevel = TrustLevel::ManuallyDistrusted }.isAuthenticatable()));
+    QVERIFY((Device { .jid = jid, .trustLevel = TrustLevel::AutomaticallyDistrusted }.isDistrusted()));
+    QVERIFY((Device { .jid = jid, .trustLevel = TrustLevel::ManuallyDistrusted }.isDistrusted()));
+    QVERIFY((!Device { .jid = jid, .trustLevel = TrustLevel::AutomaticallyTrusted }.isDistrusted()));
     // the trust levels of the keys of both versions
     auto trustLevels = [](const Account &account, const DeviceWatch &watch) {
         QList<TrustLevel> levels;
@@ -4324,7 +4306,7 @@ void tst_OmemoManager2::authentication()
     // without authenticated keys
     auto watch = alice.manager->watchDevices(bob.jid());
     server.process();
-    QTRY_VERIFY(!watch.devices().value().value(0).omemo0Key.isEmpty());
+    QTRY_VERIFY(!watch.devices().value().isEmpty() && !watch.devices().value().constFirst().omemo0Key.isEmpty());
     QCOMPARE(watch.authenticationUri().value(), u"xmpp:bob@builder.lit"_s);
     QVERIFY(!OmemoManager::isAuthenticationUri(parse(watch.authenticationUri().value())));
     QVERIFY(watch.devices().value().constFirst().isAuthenticatable());
@@ -4381,7 +4363,7 @@ void tst_OmemoManager2::authentication()
     awaitTask(frank.manager->authenticate(bob.jid(), { fingerprint }));
     auto frankWatch = frank.manager->watchDevices(bob.jid());
     server.process();
-    QTRY_VERIFY(!frankWatch.devices().value().value(0).omemo0Key.isEmpty());
+    QTRY_VERIFY(!frankWatch.devices().value().isEmpty() && !frankWatch.devices().value().constFirst().omemo0Key.isEmpty());
     QTRY_COMPARE(trustLevels(frank, frankWatch), authenticated);
 }
 
