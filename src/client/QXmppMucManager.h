@@ -97,7 +97,6 @@ private:
 class QXMPP_EXPORT QXmppMucRoom : public QObject
 {
     Q_OBJECT
-    Q_FLAGS(Action Actions)
 
     /*!
         \property QXmppMucRoom::allowedActions
@@ -166,6 +165,7 @@ public:
         KickAction = 8
     };
     Q_DECLARE_FLAGS(Actions, Action)
+    Q_FLAG(Actions)
 
     ~QXmppMucRoom() override;
 

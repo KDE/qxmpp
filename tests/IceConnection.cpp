@@ -68,6 +68,7 @@ private:
     Q_SLOT void testBindStun();
     Q_SLOT void testBindStunNetwork();
     Q_SLOT void testConnect();
+    Q_SLOT void testNominationBeforeRemoteCredentials();
 };
 
 void tst_QXmppIceConnection::testBind()
@@ -234,6 +235,47 @@ void tst_QXmppIceConnection::testConnect()
 
     QTRY_VERIFY(clientL.isConnected());
     QTRY_VERIFY(clientR.isConnected());
+}
+
+void tst_QXmppIceConnection::testNominationBeforeRemoteCredentials()
+{
+    const int componentId = 1024;
+
+    QXmppIceConnection controlling;
+    controlling.setIceControlling(true);
+    controlling.addComponent(componentId);
+    controlling.bind(QXmppIceComponent::discoverAddresses());
+
+    QXmppIceConnection controlled;
+    controlled.setIceControlling(false);
+    controlled.addComponent(componentId);
+    controlled.bind(QXmppIceComponent::discoverAddresses());
+
+    controlling.setRemoteUser(controlled.localUser());
+    controlling.setRemotePassword(controlled.localPassword());
+    const auto controlledCandidates = controlled.localCandidates();
+    for (const auto &candidate : controlledCandidates) {
+        controlling.addRemoteCandidate(candidate);
+    }
+    controlling.connectToHost();
+    QTRY_VERIFY(controlling.isConnected());
+    QVERIFY(!controlled.isConnected());
+
+    controlled.setRemoteUser(controlling.localUser());
+    controlled.setRemotePassword(controlling.localPassword());
+    const auto controllingCandidates = controlling.localCandidates();
+    for (const auto &candidate : controllingCandidates) {
+        controlled.addRemoteCandidate(candidate);
+    }
+    // unreachable candidates with a higher priority
+    for (int i = 1; i <= 20; i++) {
+        auto candidate = controllingCandidates.first();
+        candidate.setId(QString::number(i));
+        candidate.setPort(i);
+        controlled.addRemoteCandidate(candidate);
+    }
+    controlled.connectToHost();
+    QTRY_VERIFY_WITH_TIMEOUT(controlled.isConnected(), 2000);
 }
 
 QTEST_MAIN(tst_QXmppIceConnection)

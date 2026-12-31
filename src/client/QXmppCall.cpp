@@ -197,9 +197,9 @@ QXmppCallPrivate::~QXmppCallPrivate()
             qWarning("QXmppCall: Unable to set the pipeline to the null state");
         }
     }
-    // Delete streams before pipeline.
+    // Delete streams before pipeline, including removed ones waiting for deleteLater().
     // Streams still need to be children of QXmppCall for logging to work.
-    qDeleteAll(streams);
+    qDeleteAll(q->findChildren<QXmppCallStream *>(Qt::FindDirectChildrenOnly));
 }
 
 void QXmppCallPrivate::ssrcActive(uint sessionId, uint ssrc)

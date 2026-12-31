@@ -53,6 +53,7 @@ public:
     ~QXmppCallStreamPrivate();
 
     GstFlowReturn sendDatagram(GstElement *appsink, int component);
+    void setupReceiving(int component, GstElement *appsrc);
     void datagramReceived(const QByteArray &datagram, GstElement *appsrc);
 
     void addEncoder(QXmppCallPrivate::GstCodec &codec);
@@ -60,7 +61,7 @@ public:
     bool isDtlsClient() const;
     void enableDtlsClientMode();
     void onDtlsConnectionStateChanged(QXmpp::Private::GstDtlsConnectionState);
-    void onPeerCertificateReceived(QXmpp::Private::GCharPtr pem);
+    void onPeerCertificateReceived(const QByteArray &digest);
 
     Q_SIGNAL void peerCertificateReceived(bool fingerprintMatches);
 
@@ -104,6 +105,8 @@ public:
     QByteArray ownCertificateDigest;
     QByteArray peerCertificateDigest;
     QByteArray expectedPeerCertificateDigest;
+    bool peerCertificateMismatch = false;
+    bool dtlsClientModeEnabled = false;
     bool dtlsHandshakeComplete = false;
 
     QList<QXmppJinglePayloadType> payloadTypes;

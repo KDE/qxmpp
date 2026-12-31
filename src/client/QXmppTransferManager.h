@@ -78,7 +78,6 @@ private:
 class QXMPP_EXPORT QXmppTransferJob : public QXmppLoggable
 {
     Q_OBJECT
-    Q_FLAGS(Method Methods)
     /*!
         \property QXmppTransferJob::direction
 
@@ -170,6 +169,7 @@ public:
     };
     Q_ENUM(Method)
     Q_DECLARE_FLAGS(Methods, Method)
+    Q_FLAG(Methods)
 
     /*!
         This enum is used to describe the state of a transfer job.

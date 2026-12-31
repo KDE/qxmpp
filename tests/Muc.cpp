@@ -1140,10 +1140,9 @@ void tst_QXmppMuc::joinRoomTimeout()
     test.ignore();  // disco#info IQ
     expectPresence(test, u"<presence to='coven@chat.shakespeare.lit/thirdwitch'><x xmlns='http://jabber.org/protocol/muc'/></presence>"_s);
 
-    // Don't inject any response, let the timer expire
-    QTRY_VERIFY_WITH_TIMEOUT(task.isFinished(), 5000);
-
-    // Task should fail with timeout error
+    // Don't inject any response, let the timer expire. Timers may fire late
+    // (e.g. coalesced timers on macOS), so don't wait for a fixed time.
+    QTRY_VERIFY(task.isFinished());
     auto result = expectVariant<QXmppError>(task.result());
     QVERIFY(result.description.contains(u"timed out"_s));
     // the service may have added us

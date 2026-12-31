@@ -127,6 +127,7 @@ private:
     friend class QXmppCallManager;
     friend class QXmppCallManagerPrivate;
     friend class QXmppCallPrivate;
+    friend class tst_QXmppCallManager;
 };
 
 #endif

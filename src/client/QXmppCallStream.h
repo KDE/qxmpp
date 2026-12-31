@@ -38,6 +38,7 @@ private:
     friend class QXmppCallStreamPrivate;
     friend class QXmppCall;
     friend class QXmppCallPrivate;
+    friend class tst_QXmppCallManager;
 };
 
 #endif

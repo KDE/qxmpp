@@ -31,12 +31,17 @@
 #ifdef WITH_GSTREAMER
 #include "QXmppCall.h"
 #include "QXmppCallManager.h"
+#include "QXmppCallStream.h"
+#include "QXmppCallStream_p.h"
+#include "QXmppCall_p.h"
 
+#include <atomic>
 #include <gst/gst.h>
 #endif
 
 #include <QBuffer>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QObject>
 #include <QTest>
 #include <QTimer>
@@ -1509,6 +1514,8 @@ void tst_QXmppCallInviteManager::testHandleOwnCarbonCopy()
 using namespace QXmpp::Private;
 using Error = QXmppStanza::Error;
 
+struct CallTestSetup;
+
 class tst_QXmppCallManager : public QObject
 {
     Q_OBJECT
@@ -1520,6 +1527,14 @@ private:
     Q_SLOT void senderImpersonation();
     Q_SLOT void testCall();
     Q_SLOT void audioMediaRole();
+    Q_SLOT void testCallAcceptedLater();
+    Q_SLOT void testAddVideo_data();
+    Q_SLOT void testAddVideo();
+    Q_SLOT void testRtcpCertificateMismatch();
+    Q_SLOT void testVideoCertificateMismatch();
+    Q_SLOT void testDestroyAfterStreamRemoval();
+
+    void startVideoCall(std::unique_ptr<CallTestSetup> &setup, quint16 port);
 };
 
 void tst_QXmppCallManager::initTestCase()
@@ -1783,6 +1798,276 @@ void tst_QXmppCallManager::audioMediaRole()
     QVERIFY(gst_bin_remove(pipeline, sink));
     QVERIFY(gst_bin_remove(pipeline, bin));
     QVERIFY(gst_bin_remove(pipeline, customSink));
+}
+
+static bool hasDtlsSrtpElements()
+{
+    for (const auto *name : { "dtlssrtpdec", "dtlssrtpenc", "srtpdec", "srtpenc" }) {
+        auto *factory = gst_element_factory_find(name);
+        if (!factory) {
+            return false;
+        }
+        gst_object_unref(factory);
+    }
+    return true;
+}
+
+struct CallTestSetup {
+    explicit CallTestSetup(quint16 port)
+    {
+        const QHostAddress host(QHostAddress::LocalHost);
+
+        passwordChecker.addCredentials("sender", "testpwd");
+        passwordChecker.addCredentials("receiver", "testpwd");
+        server.setDomain("localhost");
+        server.setPasswordChecker(&passwordChecker);
+        listening = server.listenForClients(host, port);
+
+        QXmppConfiguration config;
+        config.setDomain("localhost");
+        config.setHost(host.toString());
+        config.setPort(port);
+        config.setStreamSecurityMode(QXmppConfiguration::TLSDisabled);
+        config.setPassword("testpwd");
+
+        sender.addNewExtension<QXmppDiscoveryManager>();
+        senderManager = sender.addNewExtension<QXmppCallManager>();
+        senderManager->setDtlsRequired(true);
+        config.setUser("sender");
+        sender.connectToServer(config);
+        sender.waitForConnect();
+
+        receiver.addNewExtension<QXmppDiscoveryManager>();
+        auto *receiverManager = receiver.addNewExtension<QXmppCallManager>();
+        QObject::connect(receiverManager, &QXmppCallManager::callReceived, &receiver, [this](std::unique_ptr<QXmppCall> &call) {
+            receiverCall = std::move(call);
+        });
+        config.setUser("receiver");
+        receiver.connectToServer(config);
+        receiver.waitForConnect();
+    }
+
+    bool isReady() const { return listening && sender.isConnected() && receiver.isConnected(); }
+
+    TestPasswordChecker passwordChecker;
+    QXmppServer server;
+    TestClient sender;
+    TestClient receiver;
+    QXmppCallManager *senderManager = nullptr;
+    bool listening = false;
+    // set on GStreamer's threads, need to outlive the calls
+    std::atomic_bool senderReady = false;
+    std::atomic_bool receiverReady = false;
+    std::unique_ptr<QXmppCall> senderCall;
+    std::unique_ptr<QXmppCall> receiverCall;
+};
+
+void tst_QXmppCallManager::testCallAcceptedLater()
+{
+    if (!qEnvironmentVariableIsEmpty("QXMPP_TESTS_SKIP_CALL_MANAGER")) {
+        QSKIP("Skipping because 'QXMPP_TESTS_SKIP_CALL_MANAGER' was set.");
+    }
+    if (!hasDtlsSrtpElements()) {
+        QSKIP("GStreamer DTLS-SRTP elements not available (install gstreamer-bad plugins)");
+    }
+
+    CallTestSetup s(12004);
+    QVERIFY(s.isReady());
+
+    s.senderCall = s.senderManager->call(s.receiver.configuration().jid());
+    QVERIFY(s.senderCall);
+    QTRY_VERIFY(s.receiverCall);
+
+    // longer than the first DTLS retransmission timeout (1 s)
+    QTest::qWait(1200);
+
+    QVERIFY(s.receiverCall->audioStream());
+    s.receiverCall->audioStream()->setSendPadCallback([&](GstPad *) { s.receiverReady = true; });
+
+    QElapsedTimer timer;
+    timer.start();
+    s.receiverCall->accept();
+    QTRY_VERIFY(s.senderCall->audioStream());
+    s.senderCall->audioStream()->setSendPadCallback([&](GstPad *) { s.senderReady = true; });
+
+    QTRY_VERIFY_WITH_TIMEOUT(s.senderReady && s.receiverReady, 10000);
+    qDebug() << "Media ready after" << timer.elapsed() << "ms";
+    QCOMPARE_LT(timer.elapsed(), 1000);
+
+    s.senderCall->hangUp();
+    QTRY_COMPARE(s.senderCall->state(), QXmppCall::FinishedState);
+    QTRY_COMPARE(s.receiverCall->state(), QXmppCall::FinishedState);
+}
+
+void tst_QXmppCallManager::testAddVideo_data()
+{
+    QTest::addColumn<bool>("addedByCaller");
+
+    QTest::newRow("caller") << true;
+    QTest::newRow("callee") << false;
+}
+
+void tst_QXmppCallManager::testAddVideo()
+{
+    QFETCH(bool, addedByCaller);
+
+    if (!qEnvironmentVariableIsEmpty("QXMPP_TESTS_SKIP_CALL_MANAGER")) {
+        QSKIP("Skipping because 'QXMPP_TESTS_SKIP_CALL_MANAGER' was set.");
+    }
+    if (!hasDtlsSrtpElements()) {
+        QSKIP("GStreamer DTLS-SRTP elements not available (install gstreamer-bad plugins)");
+    }
+
+    CallTestSetup s(12005);
+    QVERIFY(s.isReady());
+
+    s.senderCall = s.senderManager->call(s.receiver.configuration().jid());
+    QVERIFY(s.senderCall);
+    QTRY_VERIFY(s.receiverCall);
+    if (s.receiverCall->d->videoCodecs.isEmpty()) {
+        QSKIP("No GStreamer elements for video codecs available");
+    }
+    s.receiverCall->accept();
+    QTRY_COMPARE(s.senderCall->state(), QXmppCall::ActiveState);
+
+    auto *adding = addedByCaller ? s.senderCall.get() : s.receiverCall.get();
+    auto *accepting = addedByCaller ? s.receiverCall.get() : s.senderCall.get();
+
+    // the callee doesn't know whether the caller supports video
+    adding->d->videoSupported = true;
+
+    QElapsedTimer timer;
+    timer.start();
+    adding->addVideo();
+    QVERIFY(adding->videoStream());
+    adding->videoStream()->setSendPadCallback([&](GstPad *) { s.senderReady = true; });
+    QTRY_VERIFY(accepting->videoStream());
+    accepting->videoStream()->setSendPadCallback([&](GstPad *) { s.receiverReady = true; });
+
+    QTRY_VERIFY_WITH_TIMEOUT(s.senderReady && s.receiverReady, 10000);
+    qDebug() << "Video ready after" << timer.elapsed() << "ms";
+    QCOMPARE_LT(timer.elapsed(), 1000);
+
+    s.senderCall->hangUp();
+    QTRY_COMPARE(s.senderCall->state(), QXmppCall::FinishedState);
+    QTRY_COMPARE(s.receiverCall->state(), QXmppCall::FinishedState);
+}
+
+constexpr auto OTHER_CERTIFICATE_PEM =
+    "-----BEGIN CERTIFICATE-----\n"
+    "MIIBdzCCAR2gAwIBAgIUTmz1tMyrZSEggSPABUyiHZlCOE8wCgYIKoZIzj0EAwIw\n"
+    "EDEOMAwGA1UEAwwFb3RoZXIwIBcNMjYxMjMwMjMzODAyWhgPMjEyNjEyMDYyMzM4\n"
+    "MDJaMBAxDjAMBgNVBAMMBW90aGVyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\n"
+    "6Qxw8P7CFpf02UCzzlqi+WPaa0q+bhXlVvM1JzIs9KvP4nUfVGBVQcq16NHgPqmN\n"
+    "6YFNgAgXevas8Nt1PI1R9KNTMFEwHQYDVR0OBBYEFM2VxKBs3hl5Nt6LqG0s680M\n"
+    "+CaYMB8GA1UdIwQYMBaAFM2VxKBs3hl5Nt6LqG0s680M+CaYMA8GA1UdEwEB/wQF\n"
+    "MAMBAf8wCgYIKoZIzj0EAwIDSAAwRQIhANXLFAhvQrIfNmchbMY2pD7ACv81MKOx\n"
+    "TVmzsQl+tOnGAiAwyq6QHtbgC1VUrkgtjjW9S8FAM+b6kFyMnv9RryOM8g==\n"
+    "-----END CERTIFICATE-----\n"
+    "-----BEGIN PRIVATE KEY-----\n"
+    "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgWuklhg/uxZQLhGKC\n"
+    "jD1uY83ogrAVVUnhFCS4HCoBjrGhRANCAATpDHDw/sIWl/TZQLPOWqL5Y9prSr5u\n"
+    "FeVW8zUnMiz0q8/idR9UYFVByrXo0eA+qY3pgU2ACBd69qzw23U8jVH0\n"
+    "-----END PRIVATE KEY-----\n";
+
+void tst_QXmppCallManager::testRtcpCertificateMismatch()
+{
+    if (!qEnvironmentVariableIsEmpty("QXMPP_TESTS_SKIP_CALL_MANAGER")) {
+        QSKIP("Skipping because 'QXMPP_TESTS_SKIP_CALL_MANAGER' was set.");
+    }
+    if (!hasDtlsSrtpElements()) {
+        QSKIP("GStreamer DTLS-SRTP elements not available (install gstreamer-bad plugins)");
+    }
+
+    CallTestSetup s(12006);
+    QVERIFY(s.isReady());
+
+    s.senderCall = s.senderManager->call(s.receiver.configuration().jid());
+    QVERIFY(s.senderCall);
+    QTRY_VERIFY(s.receiverCall);
+    QVERIFY(s.receiverCall->audioStream());
+
+    // use another certificate for RTCP only
+    auto *stream = s.receiverCall->audioStream()->d;
+    gst_element_set_state(stream->dtlsSrtcpEncoder, GST_STATE_NULL);
+    gst_element_set_state(stream->dtlsSrtcpDecoder, GST_STATE_NULL);
+    g_object_set(stream->dtlsSrtcpDecoder, "pem", OTHER_CERTIFICATE_PEM, nullptr);
+    gst_element_set_state(stream->dtlsSrtcpDecoder, GST_STATE_PLAYING);
+    gst_element_set_state(stream->dtlsSrtcpEncoder, GST_STATE_PLAYING);
+
+    s.receiverCall->accept();
+
+    QTRY_COMPARE(s.senderCall->state(), QXmppCall::FinishedState);
+    QVERIFY(s.senderCall->error().has_value());
+    QCOMPARE(s.senderCall->error()->description, u"DTLS certificate mismatch"_s);
+    QTRY_COMPARE(s.receiverCall->state(), QXmppCall::FinishedState);
+}
+
+// Starts a call with a video stream added by the sender. There is no video stream on failure or skip.
+void tst_QXmppCallManager::startVideoCall(std::unique_ptr<CallTestSetup> &setup, quint16 port)
+{
+    if (!qEnvironmentVariableIsEmpty("QXMPP_TESTS_SKIP_CALL_MANAGER")) {
+        QSKIP("Skipping because 'QXMPP_TESTS_SKIP_CALL_MANAGER' was set.");
+    }
+    if (!hasDtlsSrtpElements()) {
+        QSKIP("GStreamer DTLS-SRTP elements not available (install gstreamer-bad plugins)");
+    }
+
+    setup = std::make_unique<CallTestSetup>(port);
+    auto &s = *setup;
+    QVERIFY(s.isReady());
+
+    s.senderCall = s.senderManager->call(s.receiver.configuration().jid());
+    QVERIFY(s.senderCall);
+    QTRY_VERIFY(s.receiverCall);
+    if (s.receiverCall->d->videoCodecs.isEmpty()) {
+        QSKIP("No GStreamer elements for video codecs available");
+    }
+    s.receiverCall->accept();
+    QTRY_COMPARE(s.senderCall->state(), QXmppCall::ActiveState);
+
+    s.senderCall->d->videoSupported = true;
+    s.senderCall->addVideo();
+    QVERIFY(s.senderCall->videoStream());
+}
+
+void tst_QXmppCallManager::testVideoCertificateMismatch()
+{
+    std::unique_ptr<CallTestSetup> s;
+    startVideoCall(s, 12007);
+    if (!s || !s->senderCall || !s->senderCall->videoStream()) {
+        return;
+    }
+
+    auto *stream = s->senderCall->videoStream()->d;
+    GstElementPtr sendBin = GST_ELEMENT(gst_object_ref(stream->iceSendBin));
+    stream->onPeerCertificateReceived("wrong RTP certificate");
+    stream->onPeerCertificateReceived("wrong RTCP certificate");
+
+    QVERIFY(!s->senderCall->videoStream());
+    QVERIFY(s->senderCall->audioStream());
+    QCOMPARE(s->senderCall->state(), QXmppCall::ActiveState);
+    QVERIFY(!s->senderCall->error().has_value());
+    QTRY_COMPARE(GST_STATE(sendBin.get()), GST_STATE_NULL);
+
+    s->senderCall->hangUp();
+    QTRY_COMPARE(s->senderCall->state(), QXmppCall::FinishedState);
+    QTRY_COMPARE(s->receiverCall->state(), QXmppCall::FinishedState);
+}
+
+void tst_QXmppCallManager::testDestroyAfterStreamRemoval()
+{
+    std::unique_ptr<CallTestSetup> s;
+    startVideoCall(s, 12008);
+    if (!s || !s->senderCall || !s->senderCall->videoStream()) {
+        return;
+    }
+
+    s->senderCall->videoStream()->d->onPeerCertificateReceived("wrong certificate");
+    QVERIFY(!s->senderCall->videoStream());
+
+    // the stream is still waiting for deleteLater()
+    s->senderCall.reset();
 }
 
 #endif  // WITH_GSTREAMER

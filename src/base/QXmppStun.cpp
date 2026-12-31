@@ -2002,6 +2002,18 @@ void QXmppIceComponent::checkCandidates()
     }
     debug(u"Checking remote candidates"_s);
 
+    // pairs nominated by the peer first, regardless of their priority
+    bool nominatedPairChecked = false;
+    for (auto *pair : std::as_const(d->pairs)) {
+        if (pair->state() == CandidatePair::WaitingState && pair->nominating) {
+            d->performCheck(pair, true);
+            nominatedPairChecked = true;
+        }
+    }
+    if (nominatedPairChecked) {
+        return;
+    }
+
     for (auto *pair : std::as_const(d->pairs)) {
         if (pair->state() == CandidatePair::WaitingState) {
             d->performCheck(pair, d->config->iceControlling);
@@ -2174,9 +2186,11 @@ void QXmppIceComponent::handleDatagram(const QByteArray &buffer, const QHostAddr
         case CandidatePair::FrozenState:
         case CandidatePair::WaitingState:
         case CandidatePair::FailedState:
+            // remember the nomination, the peer does not repeat it
+            pair->nominating = pair->nominating || message.useCandidate;
             // send a triggered connectivity test
             if (!d->config->remoteUser.isEmpty()) {
-                d->performCheck(pair, pair->nominating || d->config->iceControlling || message.useCandidate);
+                d->performCheck(pair, pair->nominating || d->config->iceControlling);
             }
             break;
         case CandidatePair::InProgressState:

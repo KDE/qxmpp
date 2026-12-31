@@ -14,6 +14,8 @@
 
 #include <cstring>
 #include <gst/gst.h>
+#include <memory>
+#include <utility>
 
 #include <QRandomGenerator>
 #include <QSslCertificate>
@@ -97,11 +99,15 @@ QXmppCallStreamPrivate::QXmppCallStreamPrivate(QXmppCallStream *parent, GstEleme
         q->debug(u"DTLS-SRTP own certificate fingerprint: %1"_s.arg(QString::fromUtf8(ownCertificateDigest.toHex())));
 
         // peer certificate received
-        g_signal_connect_swapped(
-            dtlsSrtpDecoder, "notify::peer-pem", G_CALLBACK(+[](QXmppCallStreamPrivate *p) {
-                p->onPeerCertificateReceived(getCharProperty(p->dtlsSrtpDecoder, "peer-pem"_L1));
-            }),
-            this);
+        for (auto *decoder : { dtlsSrtpDecoder, dtlsSrtcpDecoder }) {
+            g_signal_connect_swapped(
+                decoder, "notify::peer-pem", G_CALLBACK(+[](QXmppCallStreamPrivate *p, GParamSpec *, GstElement *decoder) {
+                    const QSslCertificate certificate(getCharProperty(decoder, "peer-pem"_L1).get());
+                    // called on a streaming thread
+                    QMetaObject::invokeMethod(p, [p, digest = certificate.digest(QCryptographicHash::Sha256)] { p->onPeerCertificateReceived(digest); }, Qt::QueuedConnection);
+                }),
+                this);
+        }
 
         g_signal_connect_swapped(
             dtlsSrtpDecoder, "notify::connection-state", G_CALLBACK(+[](QXmppCallStreamPrivate *p) {
@@ -159,10 +165,8 @@ QXmppCallStreamPrivate::QXmppCallStreamPrivate(QXmppCallStream *parent, GstEleme
 
     g_object_set(receiveRtp, "is-live", true, nullptr);
     g_object_set(receiveRtcp, "is-live", true, nullptr);
-    connect(connection->component(RTP_COMPONENT), &QXmppIceComponent::datagramReceived,
-            q, [&](const QByteArray &datagram) { datagramReceived(datagram, receiveRtp); });
-    connect(connection->component(RTCP_COMPONENT), &QXmppIceComponent::datagramReceived,
-            q, [&](const QByteArray &datagram) { datagramReceived(datagram, receiveRtcp); });
+    setupReceiving(RTP_COMPONENT, receiveRtp);
+    setupReceiving(RTCP_COMPONENT, receiveRtcp);
 
     if (!gst_bin_add(GST_BIN(iceReceiveBin), receiveRtp) ||
         !gst_bin_add(GST_BIN(iceReceiveBin), receiveRtcp) ||
@@ -232,6 +236,13 @@ QXmppCallStreamPrivate::QXmppCallStreamPrivate(QXmppCallStream *parent, GstEleme
 
 QXmppCallStreamPrivate::~QXmppCallStreamPrivate()
 {
+    // gst_bin_remove() doesn't stop the elements
+    for (auto *bin : { encoderBin, decoderBin, iceSendBin, iceReceiveBin }) {
+        if (bin) {
+            gst_element_set_locked_state(bin, true);
+            gst_element_set_state(bin, GST_STATE_NULL);
+        }
+    }
     connection->close();
 
     // Remove elements from pipeline
@@ -272,6 +283,45 @@ GstFlowReturn QXmppCallStreamPrivate::sendDatagram(GstElement *appsink, int comp
         return GST_FLOW_ERROR;
     }
     return GST_FLOW_OK;
+}
+
+// RFC 7983, section 7
+static bool isDtlsPacket(const QByteArray &datagram)
+{
+    return !datagram.isEmpty() && uchar(datagram[0]) >= 20 && uchar(datagram[0]) <= 63;
+}
+
+void QXmppCallStreamPrivate::setupReceiving(int component, GstElement *appsrc)
+{
+    auto *iceComponent = connection->component(component);
+
+    if (!useDtls) {
+        connect(iceComponent, &QXmppIceComponent::datagramReceived, this, [this, appsrc](const QByteArray &datagram) {
+            datagramReceived(datagram, appsrc);
+        });
+        return;
+    }
+
+    // The peer may be connected before us: keep its DTLS packets until we can respond.
+    constexpr qsizetype MAX_PENDING_DATAGRAMS = 16;
+    auto pending = std::make_shared<QList<QByteArray>>();
+
+    connect(iceComponent, &QXmppIceComponent::datagramReceived, this, [this, iceComponent, appsrc, pending](const QByteArray &datagram) {
+        if (iceComponent->isConnected()) {
+            datagramReceived(datagram, appsrc);
+        } else if (isDtlsPacket(datagram)) {
+            if (pending->size() >= MAX_PENDING_DATAGRAMS) {
+                pending->removeFirst();
+            }
+            pending->append(datagram);
+        }
+    });
+    connect(iceComponent, &QXmppIceComponent::connected, this, [this, appsrc, pending] {
+        const auto datagrams = std::exchange(*pending, {});
+        for (const auto &datagram : datagrams) {
+            datagramReceived(datagram, appsrc);
+        }
+    });
 }
 
 void QXmppCallStreamPrivate::datagramReceived(const QByteArray &datagram, GstElement *appsrc)
@@ -422,12 +472,28 @@ bool QXmppCallStreamPrivate::isDtlsClient() const
 
 void QXmppCallStreamPrivate::enableDtlsClientMode()
 {
-    gst_element_set_state(dtlsSrtpEncoder, GST_STATE_READY);
-    gst_element_set_state(dtlsSrtcpEncoder, GST_STATE_READY);
-    g_object_set(dtlsSrtpEncoder, "is-client", true, nullptr);
-    g_object_set(dtlsSrtcpEncoder, "is-client", true, nullptr);
-    gst_element_set_state(dtlsSrtpEncoder, GST_STATE_PLAYING);
-    gst_element_set_state(dtlsSrtcpEncoder, GST_STATE_PLAYING);
+    if (dtlsClientModeEnabled) {
+        return;
+    }
+    dtlsClientModeEnabled = true;
+
+    // The handshake starts immediately in client mode, but packets are dropped until ICE is connected.
+    const auto startOnceConnected = [this](int component, GstElement *encoder) {
+        const auto start = [encoder]() {
+            gst_element_set_state(encoder, GST_STATE_READY);
+            g_object_set(encoder, "is-client", true, nullptr);
+            gst_element_set_state(encoder, GST_STATE_PLAYING);
+        };
+
+        auto *iceComponent = connection->component(component);
+        if (iceComponent->isConnected()) {
+            start();
+        } else {
+            connect(iceComponent, &QXmppIceComponent::connected, this, start, Qt::SingleShotConnection);
+        }
+    };
+    startOnceConnected(RTP_COMPONENT, dtlsSrtpEncoder);
+    startOnceConnected(RTCP_COMPONENT, dtlsSrtcpEncoder);
 }
 
 void QXmppCallStreamPrivate::onDtlsConnectionStateChanged(GstDtlsConnectionState state)
@@ -445,19 +511,17 @@ void QXmppCallStreamPrivate::onDtlsConnectionStateChanged(GstDtlsConnectionState
     }
 }
 
-void QXmppCallStreamPrivate::onPeerCertificateReceived(GCharPtr pem)
+void QXmppCallStreamPrivate::onPeerCertificateReceived(const QByteArray &digest)
 {
-    QSslCertificate peerCertificate(pem.get());
-    auto digest = peerCertificate.digest(QCryptographicHash::Sha256);
-
-    // ignore subsequent calls with the same certificate (happens)
-    if (peerCertificateDigest == digest) {
+    // ignore subsequent calls with the same certificate (happens) or after a mismatch
+    if (peerCertificateDigest == digest || peerCertificateMismatch) {
         return;
     }
     peerCertificateDigest = digest;
 
     q->debug(u"DTLS-SRTP remote peer fingerprint received: %1"_s.arg(QString::fromUtf8(peerCertificateDigest.toHex())));
-    Q_EMIT peerCertificateReceived(expectedPeerCertificateDigest == peerCertificateDigest);
+    peerCertificateMismatch = expectedPeerCertificateDigest != peerCertificateDigest;
+    Q_EMIT peerCertificateReceived(!peerCertificateMismatch);
 }
 
 /*!

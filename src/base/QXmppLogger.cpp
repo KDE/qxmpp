@@ -327,7 +327,9 @@ void QXmppLogger::log(QXmppLogger::MessageType type, const QString &text)
     case QXmppLogger::FileLogging:
         if (!d->logFile) {
             d->logFile = new QFile(d->logFilePath);
-            d->logFile->open(QIODevice::WriteOnly | QIODevice::Append);
+            if (!d->logFile->open(QIODevice::WriteOnly | QIODevice::Append)) {
+                qWarning("QXmppLogger: Could not open log file %s: %s", qPrintable(d->logFilePath), qPrintable(d->logFile->errorString()));
+            }
         }
         // Never write ANSI escapes to log files.
         QTextStream(d->logFile) << formatted(type, payload, false) << "\n";

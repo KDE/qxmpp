@@ -33,7 +33,6 @@ class QXmppLoggerPrivate;
 class QXMPP_EXPORT QXmppLogger : public QObject
 {
     Q_OBJECT
-    Q_FLAGS(MessageType MessageTypes)
 
     /*!
         \property QXmppLogger::logFilePath
@@ -112,6 +111,7 @@ public:
         AnyMessage = 31
     };
     Q_DECLARE_FLAGS(MessageTypes, MessageType)
+    Q_FLAG(MessageTypes)
 
     /*!
         Controls ANSI color output for pretty-printed XML.
