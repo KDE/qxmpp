@@ -430,6 +430,7 @@ struct UnmetRequirementsError {
     \value OccupantNotPresent The occupant has left the room.
     \value InviteeBanned The user to invite is banned from the room, see
     QXmpp::Muc::InviteOptions::allowUnban.
+    \value UnsupportedConfig The service does not offer an option of the room configuration.
     \value ProtocolViolation The service sent an invalid response.
     \value ManagerUnavailable The manager has been destroyed or removed from the client.
 */
@@ -441,6 +442,7 @@ enum class Error {
     RoomExists,
     OccupantNotPresent,
     InviteeBanned,
+    UnsupportedConfig,
     ProtocolViolation,
     ManagerUnavailable,
 };

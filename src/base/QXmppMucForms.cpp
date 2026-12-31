@@ -542,6 +542,26 @@ void Muc::RoomConfig::setOfferedFields(const Muc::RoomConfig &serviceConfig)
     d->offeredFields = serviceConfig.d->offeredFields;
 }
 
+// Returns the keys of the set fields that are not offered by the service of serviceConfig.
+QStringList Muc::RoomConfig::unsupportedFields(const Muc::RoomConfig &serviceConfig) const
+{
+    auto config = *this;
+    config.d->offeredFields.reset();
+    const auto offered = serviceConfig.d->offeredFields.value_or(QList<QXmppDataForm::Field>());
+
+    QStringList keys;
+    const auto form = config.toDataForm();
+    for (const auto &field : form.constFields()) {
+        const auto isOffered = std::ranges::any_of(offered, [&](const auto &other) {
+            return other.key() == field.key() || (field.key() == u"muc#roomconfig_enablearchiving" && other.key() == u"mam");
+        });
+        if (!isOffered && field.type() != QXmppDataForm::Field::Type::HiddenField) {
+            keys.append(field.key());
+        }
+    }
+    return keys;
+}
+
 /*! Constructs an empty room configuration. */
 Muc::RoomConfig::RoomConfig()
     : d(new MucRoomConfigPrivate {})

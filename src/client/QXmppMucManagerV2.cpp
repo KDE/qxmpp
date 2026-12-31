@@ -899,13 +899,27 @@ static Result<QString> normalizeNickname(const Jid &roomJid, const QString &nick
 
     \section1 Creating a room
 
-    createRoom() creates a new reserved (locked) room. The task resolves once the server confirms
+    createRoom() with a QXmpp::Muc::RoomConfig creates, configures and joins a room at once:
+
+    \code
+    QXmpp::Muc::RoomConfig config;
+    config.setName(u"My New Room"_s);
+    config.setMembersOnly(true);
+    muc->createRoom(u"conference.example.org"_s, u"alice"_s, u"newroom"_s, config).then(this, [](auto result) {
+        if (auto *room = std::get_if<QXmpp::Muc::Room>(&result)) {
+            qDebug() << "Joined" << room->jid();
+        }
+    });
+    \endcode
+
+    To let the user edit the options offered by the service, use createRoom() without a
+    configuration. It creates a reserved (locked) room. The task resolves once the server confirms
     room creation and the configuration form has been fetched. Configure the room via
     QXmpp::Muc::Room::setRoomConfig() to unlock it, or cancel with
     QXmpp::Muc::Room::cancelRoomCreation().
 
     \code
-    muc->createRoom(u"newroom@conference.example.org"_s, u"alice"_s).then(this, [](auto result) {
+    muc->createRoom(u"conference.example.org"_s, u"alice"_s, u"newroom"_s).then(this, [](auto result) {
         if (auto *room = std::get_if<QXmpp::Muc::Room>(&result)) {
             auto config = room->roomConfig().value().value_or(QXmpp::Muc::RoomConfig{});
             config.setName(u"My New Room"_s);
@@ -1411,6 +1425,64 @@ QXmppTask<Result<Muc::Room>> MucManager::createRoom(QString serviceJid,
         }
     }
     co_return co_await createRoomAtJid(roomJid, nickname).withContext(this);
+}
+
+/*!
+    Creates a new MUC room on \a serviceJid with the given \a nickname and \a config, and joins it.
+
+    \a roomId is used like in the other overload. Options that are not set in \a config keep the
+    defaults of the service. With an empty configuration, the room uses only the defaults (instant
+    room).
+
+    If the service does not offer an option that is set in \a config, the task fails with
+    QXmpp::Muc::Error::UnsupportedConfig: a room must not e.g. be public by mistake. If the
+    configuration can not be applied, the creation is canceled, so no room is left behind.
+
+    Use the other overload to let the user edit the configuration offered by the service.
+
+    \since QXmpp 1.18
+*/
+QXmppTask<Result<Muc::Room>> MucManager::createRoom(QString serviceJid,
+                                                    QString nickname,
+                                                    std::optional<QString> roomId,
+                                                    Muc::RoomConfig config)
+{
+    auto created = co_await createRoom(serviceJid, nickname, roomId).withContext(this);
+    if (hasError(created)) {
+        co_return created;
+    }
+    auto room = getValue(std::move(created));
+    const auto sessionId = room.m_data->sessionId;
+
+    std::optional<QXmppError> error;
+    if (const auto serviceConfig = room.roomConfig().value()) {
+        if (const auto fields = config.unsupportedFields(*serviceConfig); !fields.isEmpty()) {
+            error = QXmppError { u"The service does not support these options: %1"_s.arg(fields.join(u", "_s)), Muc::Error::UnsupportedConfig };
+        }
+        config.setOfferedFields(*serviceConfig);
+    } else {
+        error = QXmppError { u"Server returned an invalid or missing muc#roomconfig form."_s, Muc::Error::ProtocolViolation };
+    }
+
+    if (!error) {
+        auto result = co_await room.setRoomConfig(config).withContext(this);
+        if (!hasError(result)) {
+            co_return room;
+        }
+        error = getError(std::move(result));
+    }
+
+    auto isCreating = [&] { return room.m_data->state == MucRoomState::Creating && room.m_data->sessionId == sessionId; };
+    if (isCreating()) {
+        co_await room.cancelRoomCreation().withContext(this);
+    }
+    if (isCreating()) {
+        // the locked room is destroyed when its owner leaves (XEP-0045 §10.1.3)
+        d->sendLeavePresence(room.jid(), room.m_data->nickname.value());
+        d->deactivateRoom(room.jid());
+        d->rescheduleSelfPing();
+    }
+    co_return std::move(*error);
 }
 
 QXmppTask<Result<Muc::Room>> MucManager::createRoomAtJid(const QString &requestedJid, const QString &requestedNickname)

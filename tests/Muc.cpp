@@ -238,6 +238,8 @@ private:
     // Room creation and configuration
     Q_SLOT void joinRoomNotFound();
     Q_SLOT void createRoom();
+    Q_SLOT void createRoomConfigured();
+    Q_SLOT void createRoomConfigFailed();
     Q_SLOT void createRoomAlreadyExists();
     Q_SLOT void createRoomNotAllowed();
     Q_SLOT void createRoomOccupantId_data();
@@ -5860,6 +5862,91 @@ void tst_QXmppMuc::createRoom()
     const auto &config = room.roomConfig().value();
     QVERIFY(config.has_value());
     QCOMPARE(config->name(), u"New Room"_s);
+}
+
+// Creates a room with a configuration until the form of the service has been received.
+static QXmppTask<Result<Muc::Room>> createConfiguredRoom(TestClient &test, MucManager *muc, const Muc::RoomConfig &config)
+{
+    auto task = muc->createRoom(u"chat.shakespeare.lit"_s, u"thirdwitch"_s, u"newroom"_s, config);
+    test.ignore();  // presence
+    QXmppPresence selfPresence;
+    parsePacket(selfPresence, "<presence from='newroom@chat.shakespeare.lit/thirdwitch'>"
+                              "<x xmlns='http://jabber.org/protocol/muc#user'>"
+                              "<item affiliation='owner' role='moderator'/><status code='110'/><status code='201'/>"
+                              "</x></presence>");
+    test.injectPresence(selfPresence);
+    test.ignore();  // form request
+    test.inject(u"<iq id='qx1' type='result'><query xmlns='http://jabber.org/protocol/muc#owner'>"
+                "<x xmlns='jabber:x:data' type='form'>"
+                "<field type='hidden' var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field>"
+                "<field type='text-single' var='muc#roomconfig_roomname'><value/></field>"
+                "<field type='boolean' var='muc#roomconfig_publicroom'><value>1</value></field>"
+                "<field type='boolean' var='mam'><value>0</value></field>"
+                "</x></query></iq>"_s);
+    return task;
+}
+
+void tst_QXmppMuc::createRoomConfigured()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<MucManager>();
+
+    Muc::RoomConfig config;
+    config.setName(u"Coven"_s);
+    config.setEnableArchiving(true);
+    auto task = createConfiguredRoom(test, muc, config);
+
+    // only the set options are submitted
+    const auto submitted = test.takePacket();
+    QVERIFY(submitted.contains(u"<value>Coven</value>"_s));
+    QVERIFY(submitted.contains(u"var=\"mam\""_s));
+    QVERIFY(!submitted.contains(u"muc#roomconfig_publicroom"_s));
+    QVERIFY(!task.isFinished());
+    test.inject(u"<iq id='qx1' from='newroom@chat.shakespeare.lit' type='result'/>"_s);
+    test.expect(u"<iq id='qx1' to='newroom@chat.shakespeare.lit' type='get'><query xmlns='http://jabber.org/protocol/disco#info'/></iq>"_s);
+    injectRoomInfo(test, u"newroom@chat.shakespeare.lit"_s, u"<feature var='http://jabber.org/protocol/muc'/>"_s);
+
+    auto room = expectFutureVariant<Muc::Room>(task);
+    QCOMPARE(room.state().value(), Muc::RoomState::Joined);
+}
+
+void tst_QXmppMuc::createRoomConfigFailed()
+{
+    TestClient test(true);
+    test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
+    test.addNewExtension<QXmppDiscoveryManager>();
+    auto *muc = test.addNewExtension<MucManager>();
+
+    const auto cancelRequest = u"<iq id='qx1' to='newroom@chat.shakespeare.lit' type='set'>"
+                               "<query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='cancel'/></query></iq>"_s;
+    const auto errorResponse = u"<iq id='qx1' from='newroom@chat.shakespeare.lit' type='error'>"
+                               "<error type='cancel'><not-acceptable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>"_s;
+
+    // not offered by the service
+    Muc::RoomConfig config;
+    config.setMembersOnly(true);
+    auto task = createConfiguredRoom(test, muc, config);
+    test.expect(QString(cancelRequest));
+    QVERIFY(!task.isFinished());
+    test.inject(u"<iq id='qx1' from='newroom@chat.shakespeare.lit' type='result'/>"_s);
+    auto error = expectFutureVariant<QXmppError>(task);
+    QCOMPARE(error.value<Muc::Error>(), Muc::Error::UnsupportedConfig);
+    QVERIFY(error.description.contains(u"muc#roomconfig_membersonly"_s));
+    QVERIFY(!muc->findRoom(u"newroom@chat.shakespeare.lit"_s));
+    test.expectNoPacket();
+
+    // rejected by the service, which can not cancel either
+    task = createConfiguredRoom(test, muc, {});
+    QVERIFY(test.takePacket().contains(u"type=\"submit\""_s));
+    test.inject(errorResponse);
+    test.expect(QString(QString(cancelRequest).replace(u"qx1"_s, u"qx2"_s)));
+    test.inject(QString(QString(errorResponse).replace(u"qx1"_s, u"qx2"_s)));
+    expectPresence(test, u"<presence to='newroom@chat.shakespeare.lit/thirdwitch' type='unavailable'/>"_s);
+    QVERIFY(expectFutureVariant<QXmppError>(task).value<QXmppStanza::Error>());
+    QVERIFY(!muc->findRoom(u"newroom@chat.shakespeare.lit"_s));
+    test.expectNoPacket();
 }
 
 void tst_QXmppMuc::createRoomAlreadyExists()

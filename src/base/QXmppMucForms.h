@@ -13,6 +13,10 @@ struct MucRoomInfoPrivate;
 struct MucVoiceRequestPrivate;
 }  // namespace QXmpp::Private
 
+namespace QXmpp {
+class MucManager;
+}
+
 namespace QXmpp::Muc {
 
 class QXMPP_EXPORT RoomInfo : public QXmppExtensibleDataFormBase
@@ -199,8 +203,10 @@ protected:
 private:
     bool hasOfferedFields() const;
     void setOfferedFields(const RoomConfig &serviceConfig);
+    QStringList unsupportedFields(const RoomConfig &serviceConfig) const;
 
     friend class Room;
+    friend class QXmpp::MucManager;
     QSharedDataPointer<Private::MucRoomConfigPrivate> d;
 };
 

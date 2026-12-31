@@ -181,6 +181,10 @@ public:
     QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> createRoom(QString serviceJid,
                                                           QString nickname,
                                                           std::optional<QString> roomId = std::nullopt);
+    QXmppTask<QXmpp::Result<QXmpp::Muc::Room>> createRoom(QString serviceJid,
+                                                          QString nickname,
+                                                          std::optional<QString> roomId,
+                                                          QXmpp::Muc::RoomConfig config);
     /*! Emitted when \a occupant joins the room at \a roomJid. */
     Q_SIGNAL void occupantJoined(const QString &roomJid, const QXmpp::Muc::Occupant &occupant);
     /*! Emitted when \a occupant leaves the room at \a roomJid, \a removal contains the reason. */
