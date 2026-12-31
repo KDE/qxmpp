@@ -74,7 +74,7 @@
 #include <sys/xattr.h>
 #endif
 
-// The new API is implemented on top of the deprecated QXmppFileUpload and QXmppFileDownload.
+// The deprecated types are implemented here, on top of the jobs used by the new API.
 QT_WARNING_DISABLE_DEPRECATED
 
 using namespace std::chrono_literals;
@@ -497,13 +497,23 @@ private:
 
 namespace {
 
+using Handlers = std::vector<std::function<void()>>;
+
+static void notify(const Handlers &handlers)
+{
+    // a handler may add handlers
+    const auto copy = handlers;
+    for (const auto &handler : copy) {
+        handler();
+    }
+}
+
 // Hashes a file, generates its metadata and uploads it. The deprecated QXmppFileUpload and the
 // handles of uploads and of files being sent only observe it.
 class UploadJob : public std::enable_shared_from_this<UploadJob>
 {
 public:
     using Result = std::variant<FileSharing::Uploaded, Cancelled, QXmppError>;
-    using Handlers = std::vector<std::function<void()>>;
 
     ~UploadJob() { m_hashesFuture.cancel(); }
 
@@ -570,7 +580,6 @@ private:
     void startMetadataTimeoutIfDue();
     void finishSuccessfully();
     void finish();
-    static void notify(const Handlers &handlers);
 
     QPointer<QXmppFileSharingManager> m_manager;
     std::chrono::milliseconds m_metadataTimeout {};
@@ -871,14 +880,59 @@ void QXmppFileUpload::reportFinished()
     Q_EMIT finished();
 }
 
+namespace {
+
+// Downloads a file from one source and verifies it. The deprecated QXmppFileDownload and
+// QXmpp::FileSharing::Download only observe it.
+class DownloadJob
+{
+public:
+    using Result = std::variant<FileSharing::Integrity, Cancelled, QXmppError>;
+
+    quint64 bytesReceived = 0;
+    quint64 bytesTotal = 0;
+    std::shared_ptr<QXmppFileSharingProvider::Download> providerDownload;
+    // removed once the job has finished
+    Handlers progressHandlers;
+    Handlers finishedHandlers;
+
+    bool isFinished() const { return m_result.has_value(); }
+    // The job must be finished when calling this.
+    const Result &result() const { return *m_result; }
+
+    void cancel()
+    {
+        // finishing the download releases the provider's download
+        if (auto download = providerDownload) {
+            download->cancel();
+        }
+    }
+    void reportProgress(quint64 received, quint64 total)
+    {
+        bytesReceived = received;
+        bytesTotal = total;
+        notify(progressHandlers);
+    }
+    void finish(Result &&result)
+    {
+        if (isFinished()) {
+            return;
+        }
+        m_result = std::move(result);
+        progressHandlers.clear();
+        notify(std::exchange(finishedHandlers, {}));
+    }
+
+private:
+    std::optional<Result> m_result;
+};
+
+}  // namespace
+
 class QXmppFileDownloadPrivate
 {
 public:
-    std::shared_ptr<QXmppFileSharingProvider::Download> providerDownload;
-    QXmppFileDownload::Result result;
-    quint64 bytesReceived = 0;
-    quint64 bytesTotal = 0;
-    bool finished = false;
+    std::shared_ptr<DownloadJob> job;
 };
 
 /*!
@@ -921,7 +975,7 @@ QXmppFileDownload::~QXmppFileDownload() = default;
 /*! Returns the current progress between 0.0 and 1.0. */
 float QXmppFileDownload::progress() const
 {
-    return calculateProgress(d->bytesReceived, d->bytesTotal);
+    return calculateProgress(d->job->bytesReceived, d->job->bytesTotal);
 }
 
 /*!
@@ -933,28 +987,25 @@ float QXmppFileDownload::progress() const
 /*! \brief Cancels the file transfer. finished() will be emitted. */
 void QXmppFileDownload::cancel()
 {
-    // finishing the download drops the reference of d
-    if (auto providerDownload = d->providerDownload) {
-        providerDownload->cancel();
-    }
+    d->job->cancel();
 }
 
 /*! \brief Returns whether the file transfer is finished. */
 bool QXmppFileDownload::isFinished() const
 {
-    return d->finished;
+    return d->job->isFinished();
 }
 
 /*! \brief Returns the number of bytes that have been uploaded or downloaded. */
 quint64 QXmppFileDownload::bytesTransferred() const
 {
-    return d->bytesReceived;
+    return d->job->bytesReceived;
 }
 
 /*! \brief Returns the number of bytes that totally need to be transferred. */
 quint64 QXmppFileDownload::bytesTotal() const
 {
-    return d->bytesTotal;
+    return d->job->bytesTotal;
 }
 
 /*!
@@ -964,8 +1015,16 @@ quint64 QXmppFileDownload::bytesTotal() const
 */
 QXmppFileDownload::Result QXmppFileDownload::result() const
 {
-    Q_ASSERT(d->finished);
-    return d->result;
+    Q_ASSERT(d->job->isFinished());
+    return std::visit(
+        overloaded {
+            [](FileSharing::Integrity integrity) -> Result {
+                return Downloaded { integrity == FileSharing::Integrity::HashVerified ? HashVerified : NoStrongHashes };
+            },
+            [](const Cancelled &cancelled) -> Result { return cancelled; },
+            [](const QXmppError &error) -> Result { return error; },
+        },
+        d->job->result());
 }
 
 /*!
@@ -979,17 +1038,13 @@ QXmppFileDownload::QXmppFileDownload()
 {
 }
 
-void QXmppFileDownload::reportProgress(quint64 bytesReceived, quint64 bytesTotal)
+void QXmppFileDownload::reportProgress(quint64, quint64)
 {
-    d->bytesReceived = bytesReceived;
-    d->bytesTotal = bytesTotal;
     Q_EMIT progressChanged();
 }
 
-void QXmppFileDownload::reportFinished(Result result)
+void QXmppFileDownload::reportFinished(Result)
 {
-    d->finished = true;
-    d->result = std::move(result);
     Q_EMIT finished();
 }
 
@@ -3331,7 +3386,7 @@ public:
     std::shared_ptr<UploadJob> createUpload(std::shared_ptr<QXmppFileSharingProvider> provider, const QString &filePath, const std::optional<QString> &description, const StartUploadOptions &options = {});
     void warning(const QString &message) { q->warning(message); }
     QXmpp::Hooks hooks() const { return q->hooks(); }
-    std::shared_ptr<QXmppFileDownload> startDownload(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, std::optional<quint64> maxSize = {}, std::optional<quint64> maxSizeIfUnknown = {});
+    std::shared_ptr<DownloadJob> startDownload(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, std::optional<quint64> maxSize = {}, std::optional<quint64> maxSizeIfUnknown = {});
     void queueDownload(const std::shared_ptr<FileSharing::Download::Data> &data, const FileSharing::StoredFile &file, const FileSharing::DownloadOptions &options);
     static void addFileSource(QXmppFileShare &fileShare, const std::any &source) { fileShare.addSource(source); }
     // Registers a transfer that is finished via finish when the manager is destroyed.
@@ -4434,15 +4489,6 @@ static QXmppError changedSinceSentError()
     return QXmppError { u"The file has been changed since it was sent"_s, QFileDevice::ReadError };
 }
 
-void UploadJob::notify(const Handlers &handlers)
-{
-    // a handler may add handlers
-    const auto copy = handlers;
-    for (const auto &handler : copy) {
-        handler();
-    }
-}
-
 // Starts hashing the file, generating its metadata and uploading it via provider.
 void UploadJob::start(QXmppFileSharingManagerPrivate &manager, std::shared_ptr<QXmppFileSharingProvider> provider)
 {
@@ -4772,7 +4818,22 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManager::downloadFile(
     const QXmppFileShare &fileShare,
     std::unique_ptr<QIODevice> output)
 {
-    return d->startDownload(fileShare, std::move(output));
+    auto job = d->startDownload(fileShare, std::move(output));
+    std::shared_ptr<QXmppFileDownload> download(new QXmppFileDownload());
+    download->d->job = job;
+    if (!job->isFinished()) {
+        job->progressHandlers.push_back([download = QPointer(download.get())] {
+            if (download) {
+                download->reportProgress({}, {});
+            }
+        });
+        job->finishedHandlers.push_back([download = QPointer(download.get())] {
+            if (download) {
+                download->reportFinished({});
+            }
+        });
+    }
+    return download;
 }
 
 /*!
@@ -5093,9 +5154,9 @@ void QXmppFileSharingManagerPrivate::fetchSize(QNetworkAccessManager *manager, c
 }
 
 // Downloads a file into output, verifying its hash.
-std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, std::optional<quint64> maxSize, std::optional<quint64> maxSizeIfUnknown)
+std::shared_ptr<DownloadJob> QXmppFileSharingManagerPrivate::startDownload(const QXmppFileShare &fileShare, std::unique_ptr<QIODevice> output, std::optional<quint64> maxSize, std::optional<quint64> maxSizeIfUnknown)
 {
-    std::shared_ptr<QXmppFileDownload> download(new QXmppFileDownload());
+    auto download = std::make_shared<DownloadJob>();
 
     auto verification = std::make_shared<DownloadVerification>();
     verification->maxRemaining = maxSize;
@@ -5129,15 +5190,19 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload
     // set if the decrypted file is larger than allowed by its size
     auto sizeExceeded = std::make_shared<bool>(false);
 
-    auto onFinished = [download, verification, fileToRestore, sizeExceeded](QXmppFileSharingProvider::DownloadResult result) mutable {
-        // breaks the reference cycle of the provider's download, its callbacks and the download
-        download->d->providerDownload.reset();
+    // AES-GCM authenticates the data, downloads without a valid authentication tag fail unless the
+    // hash is verified
+    auto authenticated = std::make_shared<bool>(false);
 
-        auto finish = [&](QXmppFileDownload::Result &&result) {
-            if (fileToRestore && !std::holds_alternative<QXmppFileDownload::Downloaded>(result)) {
+    auto onFinished = [download, verification, fileToRestore, sizeExceeded, authenticated](QXmppFileSharingProvider::DownloadResult result) mutable {
+        // breaks the reference cycle of the provider's download, its callbacks and the download
+        download->providerDownload.reset();
+
+        auto finish = [&](DownloadJob::Result &&result) {
+            if (fileToRestore && !std::holds_alternative<FileSharing::Integrity>(result)) {
                 QFile::resize(fileToRestore->first, fileToRestore->second);
             }
-            download->reportFinished(std::move(result));
+            download->finish(std::move(result));
         };
 
         if (verification->maxSizeExceeded) {
@@ -5171,14 +5236,14 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload
             return;
         }
         if (!verification->digest) {
-            finish(QXmppFileDownload::Downloaded { QXmppFileDownload::NoStrongHashes });
+            finish(*authenticated ? FileSharing::Integrity::Authenticated : FileSharing::Integrity::Unverified);
             return;
         }
         if (verification->digest->result() != verification->expectedHash) {
             finish(unauthenticatedError ? std::move(*unauthenticatedError) : makeTransferError(u"Checksum does not match"_s, FileSharing::TransferError::Type::IntegrityError));
             return;
         }
-        finish(QXmppFileDownload::Downloaded { QXmppFileDownload::HashVerified });
+        finish(FileSharing::Integrity::HashVerified);
     };
 
     bool hasProvider = false;
@@ -5200,7 +5265,9 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload
         }
         const auto &source = *secure;
         const auto size = fileShare.metadata().size();
-        const bool encrypted = source.type() == typeid(QXmppEncryptedFileSource);
+        const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&source);
+        const bool encrypted = encryptedSource != nullptr;
+        *authenticated = encrypted && (encryptedSource->cipher() == Aes128GcmNoPad || encryptedSource->cipher() == Aes256GcmNoPad);
         // The size of encrypted files may differ, e.g. by a padding.
         if (size && !encrypted) {
             verification->remaining = *size;
@@ -5213,17 +5280,17 @@ std::shared_ptr<QXmppFileDownload> QXmppFileSharingManagerPrivate::startDownload
         }
         hasProvider = true;
         auto providerDownload = provider->downloadFile(source, std::move(target), std::move(onProgress), std::move(onFinished));
-        if (!download->d->finished) {
-            download->d->providerDownload = std::move(providerDownload);
+        if (!download->isFinished()) {
+            download->providerDownload = std::move(providerDownload);
         }
         return true;
     });
     if (!hasProvider) {
         if (hashMissing) {
-            download->reportFinished(makeTransferError(u"The file is encrypted without authentication and has no strong hash to verify it"_s, FileSharing::TransferError::Type::IntegrityError));
+            download->finish(makeTransferError(u"The file is encrypted without authentication and has no strong hash to verify it"_s, FileSharing::TransferError::Type::IntegrityError));
         } else {
-            download->reportFinished(makeTransferError(insecureSources ? u"The file has no strong hash and only sources without TLS"_s : u"The file has no source that can be downloaded"_s,
-                                                       FileSharing::TransferError::Type::NoSupportedSource));
+            download->finish(makeTransferError(insecureSources ? u"The file has no strong hash and only sources without TLS"_s : u"The file has no source that can be downloaded"_s,
+                                               FileSharing::TransferError::Type::NoSupportedSource));
         }
     }
 
@@ -5294,35 +5361,27 @@ void QXmppFileSharingManagerPrivate::downloadFromSource(std::shared_ptr<FileShar
     }
 
     const auto nextSource = sources.takeFirst();
-    // AES-GCM authenticates the data, downloads without a valid authentication tag fail unless
-    // the hash is verified
-    const auto *encryptedSource = std::any_cast<QXmppEncryptedFileSource>(&nextSource);
-    const bool authenticated = encryptedSource && (encryptedSource->cipher() == Aes128GcmNoPad || encryptedSource->cipher() == Aes256GcmNoPad);
     QXmppFileShare source;
     source.setMetadata(fileShare.metadata());
     source.addSource(nextSource);
     auto transfer = startDownload(source, std::move(output), data->maxSize, data->maxSizeIfUnknown);
 
-    std::weak_ptr<QXmppFileDownload> weakTransfer = transfer;
-    auto onFinished = [this, data, weakTransfer, fileShare, sources, nextSource, authenticated]() {
-        const auto transfer = weakTransfer.lock();
+    // The handlers are held by the job, so they do not hold it.
+    auto onFinished = [this, context = QPointer(q), data, job = transfer.get(), fileShare, sources, nextSource]() {
+        if (!context) {
+            return;
+        }
         data->cancelTransfer = {};
         if (data->cancelled) {
             data->finish(Cancelled());
             return;
         }
-        const auto result = transfer->result();
-        if (auto *downloaded = std::get_if<QXmppFileDownload::Downloaded>(&result)) {
-            auto integrity = FileSharing::Integrity::Unverified;
-            if (downloaded->hashVerificationResult == QXmppFileDownload::HashVerified) {
-                integrity = FileSharing::Integrity::HashVerified;
-            } else if (authenticated) {
-                integrity = FileSharing::Integrity::Authenticated;
-            }
+        const auto &result = job->result();
+        if (const auto *integrity = std::get_if<FileSharing::Integrity>(&result)) {
             if (data->output) {
-                data->finish(FileSharing::Downloaded { {}, integrity });
+                data->finish(FileSharing::Downloaded { {}, *integrity });
             } else if (auto filePath = moveToUniqueName(data->partialFilePath, data->directory, data->filename)) {
-                data->finish(FileSharing::Downloaded { *filePath, integrity });
+                data->finish(FileSharing::Downloaded { *filePath, *integrity });
             } else {
                 data->finish(makeTransferError(u"The downloaded file could not be renamed"_s, FileSharing::TransferError::Type::FileError));
             }
@@ -5350,15 +5409,16 @@ void QXmppFileSharingManagerPrivate::downloadFromSource(std::shared_ptr<FileShar
         return;
     }
 
-    QObject::connect(transfer.get(), &QXmppFileDownload::progressChanged, q, [weakTransfer, data]() {
-        if (const auto transfer = weakTransfer.lock()) {
-            data->bytesTransferred = transfer->bytesTransferred();
-            if (transfer->bytesTotal() > 0) {
-                data->bytesTotal = transfer->bytesTotal();
-            }
+    transfer->progressHandlers.push_back([context = QPointer(q), data, job = transfer.get()]() {
+        if (!context) {
+            return;
+        }
+        data->bytesTransferred = job->bytesReceived;
+        if (job->bytesTotal > 0) {
+            data->bytesTotal = job->bytesTotal;
         }
     });
-    QObject::connect(transfer.get(), &QXmppFileDownload::finished, q, onFinished);
+    transfer->finishedHandlers.push_back(onFinished);
     // also keeps the transfer alive
     data->cancelTransfer = [transfer] {
         transfer->cancel();
