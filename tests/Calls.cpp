@@ -1533,6 +1533,7 @@ private:
     Q_SLOT void testRtcpCertificateMismatch();
     Q_SLOT void testVideoCertificateMismatch();
     Q_SLOT void testDestroyAfterStreamRemoval();
+    Q_SLOT void testVideoFrames();
 
     void startVideoCall(std::unique_ptr<CallTestSetup> &setup, quint16 port);
 };
@@ -2068,6 +2069,59 @@ void tst_QXmppCallManager::testDestroyAfterStreamRemoval()
 
     // the stream is still waiting for deleteLater()
     s->senderCall.reset();
+}
+
+// Adds elements to the pipeline of the call and links them with the pad.
+static void addToCall(QXmppCall *call, GstPad *pad, const char *description)
+{
+    auto *bin = gst_parse_bin_from_description(description, true, nullptr);
+    gst_bin_add(GST_BIN(call->pipeline()), bin);
+    auto *binPad = gst_element_get_static_pad(bin, GST_PAD_IS_SRC(pad) ? "sink" : "src");
+    GST_PAD_IS_SRC(pad) ? gst_pad_link(pad, binPad) : gst_pad_link(binPad, pad);
+    gst_object_unref(binPad);
+    gst_element_sync_state_with_parent(bin);
+}
+
+static void addTestVideo(QXmppCall *call)
+{
+    call->videoStream()->setSendPadCallback([call](GstPad *pad) {
+        // Cameras often provide 4:2:2.
+        addToCall(call, pad, "videotestsrc is-live=true ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 ! videoconvert");
+    });
+    call->videoStream()->setReceivePadCallback([call](GstPad *pad) {
+        addToCall(call, pad, "videoconvert ! video/x-raw,format=I420,width=640,height=480 ! fakesink name=videoSink sync=false async=false");
+    });
+}
+
+static guint64 receivedVideoFrames(QXmppCall *call)
+{
+    guint64 frames = 0;
+    if (auto *sink = gst_bin_get_by_name(GST_BIN(call->pipeline()), "videoSink")) {
+        GstStructure *stats = nullptr;
+        g_object_get(sink, "stats", &stats, nullptr);
+        gst_structure_get_uint64(stats, "rendered", &frames);
+        gst_structure_free(stats);
+        gst_object_unref(sink);
+    }
+    return frames;
+}
+
+void tst_QXmppCallManager::testVideoFrames()
+{
+    std::unique_ptr<CallTestSetup> s;
+    startVideoCall(s, 12009);
+    if (!s || !s->senderCall || !s->senderCall->videoStream()) {
+        return;
+    }
+    QTRY_VERIFY(s->receiverCall->videoStream());
+
+    addTestVideo(s->senderCall.get());
+    addTestVideo(s->receiverCall.get());
+    QTRY_VERIFY_WITH_TIMEOUT(receivedVideoFrames(s->senderCall.get()) > 30 && receivedVideoFrames(s->receiverCall.get()) > 30, 20'000);
+
+    s->senderCall->hangUp();
+    QTRY_COMPARE(s->senderCall->state(), QXmppCall::FinishedState);
+    QTRY_COMPARE(s->receiverCall->state(), QXmppCall::FinishedState);
 }
 
 #endif  // WITH_GSTREAMER

@@ -365,14 +365,20 @@ void QXmppCallStreamPrivate::addEncoder(QXmppCallPrivate::GstCodec &codec)
         return;
     }
 
-    GstElement *pay = gst_element_factory_make(codec.gstPay.data(), nullptr);
+    GstElement *pay = createElement(codec.gstPay);
     if (!pay) {
         qFatal("Failed to create payloader");
         return;
     }
     g_object_set(pay, "pt", codec.pt, "ssrc", localSsrc, nullptr);
 
-    GstElement *encoder = createElement(codec.gstEnc);
+    auto encoderDescription = codec.encoder();
+    q->debug(u"Using encoder %1"_s.arg(encoderDescription));
+    if (media == VIDEO_MEDIA) {
+        // Hardware decoders only support 4:2:0, but x264enc would also encode the 4:2:2 of cameras.
+        encoderDescription.prepend(u"videoconvert ! capsfilter caps=video/x-raw,format=(string){I420,NV12} ! "_s);
+    }
+    GstElement *encoder = createBin(encoderDescription);
     if (!encoder) {
         qFatal("Failed to create encoder");
         return;
@@ -419,15 +425,9 @@ void QXmppCallStreamPrivate::addDecoder(GstPad *pad, QXmppCallPrivate::GstCodec 
     gst_element_add_pad(decoderBin, internalReceivePad);
 
     // Create new elements
-    GstElement *depay = gst_element_factory_make(codec.gstDepay.data(), nullptr);
+    GstElement *depay = createBin(codec.depayloader());
     if (!depay) {
         qFatal("Failed to create depayloader");
-        return;
-    }
-
-    GstElement *decoder = gst_element_factory_make(codec.gstDec.data(), nullptr);
-    if (!decoder) {
-        qFatal("Failed to create decoder");
         return;
     }
 
@@ -437,7 +437,7 @@ void QXmppCallStreamPrivate::addDecoder(GstPad *pad, QXmppCallPrivate::GstCodec 
         return;
     }
 
-    gst_bin_add_many(GST_BIN(decoderBin), depay, decoder, queue, nullptr);
+    gst_bin_add_many(GST_BIN(decoderBin), depay, queue, nullptr);
 
     GstPadPtr depaySinkPad = gst_element_get_static_pad(depay, "sink");
     if (!gst_ghost_pad_set_target(GST_GHOST_PAD(internalReceivePad), depaySinkPad)) {
@@ -450,10 +450,19 @@ void QXmppCallStreamPrivate::addDecoder(GstPad *pad, QXmppCallPrivate::GstCodec 
     }
 
     linkPads(pad, internalReceivePad);
-    if (!gst_element_link_many(depay, decoder, queue, nullptr)) {
-        qFatal("Could not link all decoder pads");
-        return;
-    }
+
+    // Which hardware decoders can be used depends on the profile and resolution of the stream.
+    GstPadPtr depaySrcPad = gst_element_get_static_pad(depay, "src");
+    onFirstCaps(depaySrcPad, [bin = decoderBin, depay, queue, codec](GstCaps *caps) {
+        const auto description = codec.decoder(caps);
+        GstElement *decoder = createBin(description);
+        if (!decoder || !gst_bin_add(GST_BIN(bin), decoder) || !gst_element_link_many(depay, decoder, queue, nullptr)) {
+            qWarning() << "QXmppCall: Could not add decoder" << description << "for" << GCharPtr(gst_caps_to_string(caps)).get();
+            return;
+        }
+        gst_element_sync_state_with_parent(decoder);
+        qDebug() << "QXmppCall: Using decoder" << description;
+    });
 
     gst_element_sync_state_with_parent(decoderBin);
 

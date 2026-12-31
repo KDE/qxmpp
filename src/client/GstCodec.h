@@ -6,12 +6,14 @@
 #ifndef GSTCODEC_H
 #define GSTCODEC_H
 
+#include "GstWrapper.h"
+
 #include <QList>
 #include <QString>
 
 namespace QXmpp::Private {
 
-// The elements are described like in gst-launch-1.0, see createElement().
+// The elements are described like in gst-launch-1.0, see createBin().
 struct GstCodec {
     int pt;
     QString name;
@@ -21,8 +23,22 @@ struct GstCodec {
     QLatin1String gstDepay;
     QLatin1String gstEnc;
     QLatin1String gstDec;
+    // Hardware elements in the order of preference, gstEnc and gstDec are used if none of them works.
+    QList<QLatin1String> hardwareEncoders = {};
+    QList<QLatin1String> hardwareDecoders = {};
+    // Determines the profile, resolution etc. and converts to the stream format of the decoder
+    QLatin1String gstParse = {};
 
     bool isSupported() const;
+    // Description of the best working encoder, empty if there is none
+    QString encoder() const;
+    // Description of the best working decoder for the caps, empty if there is none
+    QString decoder(GstCaps *caps = nullptr) const;
+    // Description of the depayloader and the parser
+    QString depayloader() const;
+
+private:
+    QString parser() const;
 };
 
 QList<GstCodec> supportedVideoCodecs();

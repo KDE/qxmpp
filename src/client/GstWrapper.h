@@ -12,6 +12,7 @@
 #include <QString>
 #include <gst/gst.h>
 // clang-format on
+#include <functional>
 #include <memory>
 
 namespace QXmpp::Private {
@@ -71,6 +72,8 @@ using GstPadPtr = CustomUniquePtr<GstPad, void, gst_object_unref>;
 using GstSamplePtr = CustomUniquePtr<GstSample, GstSample, gst_sample_unref>;
 using GstBufferPtr = CustomUniquePtr<GstBuffer, GstBuffer, gst_buffer_unref>;
 using GstCapsPtr = CustomUniquePtr<GstCaps, GstCaps, gst_caps_unref>;
+using GstBusPtr = CustomUniquePtr<GstBus, void, gst_object_unref>;
+using GstMessagePtr = CustomUniquePtr<GstMessage, GstMessage, gst_message_unref>;
 using GCharPtr = CustomUniquePtr<gchar, void, g_free>;
 
 enum class GstDtlsConnectionState {
@@ -88,8 +91,13 @@ int getIntProperty(gpointer, QLatin1String propertyName, int defaultValue = -1);
 // gst_parse_launch(), properties that do not exist are ignored. Which ones are available depends on the
 // version of GStreamer and for hardware encoders also on the device and its driver.
 GstElement *createElement(const QString &description);
+// Creates a bin with linked elements from a description like "h264parse ! avdec_h264". The unlinked pads
+// at both ends are available as "sink" and "src" of the bin. See also createElement().
+GstElement *createBin(const QString &description);
 bool isElementAvailable(const QString &description);
 void linkPads(GstPad *srcPad, GstPad *sinkPad);
+// Calls the function once, as soon as the caps of the stream are known. They are passed on afterwards.
+void onFirstCaps(GstPad *pad, std::function<void(GstCaps *)> function);
 
 }  // namespace QXmpp::Private
 
