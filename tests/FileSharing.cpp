@@ -6349,14 +6349,11 @@ void tst_QXmppFileSharingManager::acceptedSources()
 
 }  // namespace FileSharingManager
 
-int main(int argc, char *argv[])
-{
-    QCoreApplication app(argc, argv);
-    int status = runTests<HttpUpload::tst_QXmppHttpUploadManager, Transfer::tst_QXmppTransferManager, FileHashing::tst_FileHashing, HttpUploadIq::tst_QXmppHttpUploadIq, StreamInitiationIq::tst_QXmppStreamInitiationIq, HttpFileSharingProvider::tst_QXmppHttpFileSharingProvider, FileSharingManager::tst_QXmppFileSharingManager>(argc, argv);
+// one runTests() call, so a test function given on the command line is looked up in all classes
 #ifdef WITH_ENCRYPTION
-    status |= runTests<FileEncryption::tst_QXmppFileEncryption>(argc, argv);
+QXMPP_TEST_MAIN(HttpUpload::tst_QXmppHttpUploadManager, Transfer::tst_QXmppTransferManager, FileHashing::tst_FileHashing, HttpUploadIq::tst_QXmppHttpUploadIq, StreamInitiationIq::tst_QXmppStreamInitiationIq, HttpFileSharingProvider::tst_QXmppHttpFileSharingProvider, FileSharingManager::tst_QXmppFileSharingManager, FileEncryption::tst_QXmppFileEncryption)
+#else
+QXMPP_TEST_MAIN(HttpUpload::tst_QXmppHttpUploadManager, Transfer::tst_QXmppTransferManager, FileHashing::tst_FileHashing, HttpUploadIq::tst_QXmppHttpUploadIq, StreamInitiationIq::tst_QXmppStreamInitiationIq, HttpFileSharingProvider::tst_QXmppHttpFileSharingProvider, FileSharingManager::tst_QXmppFileSharingManager)
 #endif
-    return status;
-}
 
 #include "FileSharing.moc"
