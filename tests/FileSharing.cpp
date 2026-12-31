@@ -1294,6 +1294,7 @@ private:
     Q_SLOT void deviceEncryptReadAfterEnd();
     Q_SLOT void deviceDecryptFinishTwice();
     Q_SLOT void errorQueueCleared();
+    Q_SLOT void invalidKeyOrIv();
 };
 
 void tst_QXmppFileEncryption::basic()
@@ -1451,6 +1452,35 @@ void tst_QXmppFileEncryption::errorQueueCleared()
     QVERIFY(process(QByteArray(17, 'a'), Aes256CbcPkcs7, Decode, key, iv).isEmpty());
 
     // errors must not be left in the thread's error queue (would break QSslSocket)
+    QCOMPARE(ERR_peek_error(), 0UL);
+}
+
+void tst_QXmppFileEncryption::invalidKeyOrIv()
+{
+    const QByteArray data = "This is an example text message";
+    const QByteArray key(32, 'k');
+    const QByteArray shortIv(8, 'i');
+
+    // received keys and IVs may have any length, OpenSSL must never read beyond them
+    QVERIFY(process(data, Aes256CbcPkcs7, Decode, QByteArray(5, 'k'), QByteArray(16, 'i')).isEmpty());
+    QVERIFY(process(data, Aes256CbcPkcs7, Decode, key, shortIv).isEmpty());
+    QVERIFY(process(data, Aes256GcmNoPad, Decode, QByteArray(20, 'k'), QByteArray(12, 'i')).isEmpty());
+    QVERIFY(process(data, Aes128GcmNoPad, Decode, key, QByteArray(12, 'i')).isEmpty());
+
+    QByteArray decrypted;
+    auto output = std::make_unique<QBuffer>(&decrypted);
+    output->open(QIODevice::WriteOnly);
+    DecryptionDevice decDev(std::move(output), Aes256CbcPkcs7, key, shortIv);
+    QCOMPARE(decDev.write(data), -1);
+    QVERIFY(decrypted.isEmpty());
+
+    auto input = std::make_unique<QBuffer>();
+    input->setData(data);
+    input->open(QIODevice::ReadOnly);
+    EncryptionDevice encDev(std::move(input), Aes256CbcPkcs7, QByteArray(5, 'k'), QByteArray(16, 'i'));
+    QCOMPARE(encDev.read(1024), QByteArray());
+    QVERIFY(!encDev.errorString().isEmpty());
+
     QCOMPARE(ERR_peek_error(), 0UL);
 }
 
@@ -5300,7 +5330,8 @@ void tst_QXmppFileSharingManager::storedFile()
         const QXmppHttpFileSource httpSource { QUrl(url) };
         QXmppEncryptedFileSource encryptedSource;
         encryptedSource.setCipher(Aes256GcmNoPad);
-        encryptedSource.setKey(key);
+        // padded to the key size of the cipher, keys with another size are not parsed
+        encryptedSource.setKey(key.leftJustified(32, ' '));
         encryptedSource.setIv("iv"_ba);
         encryptedSource.setHttpSources({ httpSource });
         AcceptedSources accepted { {}, fromThirdParty };
@@ -5311,7 +5342,7 @@ void tst_QXmppFileSharingManager::storedFile()
     auto keys = [](const auto &sources) {
         QByteArrayList keys;
         for (const auto &source : sources.encryptedSources()) {
-            keys.append(source.key());
+            keys.append(source.key().trimmed());
         }
         return keys;
     };

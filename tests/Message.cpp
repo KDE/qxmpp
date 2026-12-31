@@ -1805,7 +1805,7 @@ void tst_QXmppMessage::testEncryptedFileSource()
     {
         QByteArray xml(
             "<encrypted xmlns='urn:xmpp:esfs:0' cipher='urn:xmpp:ciphers:aes-128-gcm-nopadding:0'>"
-            "<key>SuRJ2agVm/pQbJQlPq/B23Xt1YOOJCcEGJA5HrcYOGQ=</key>"
+            "<key>SuRJ2agVm/pQbJQlPq/B2w==</key>"
             "<iv>T8RDMBaiqn6Ci4Nw</iv>"
             "<hash xmlns='urn:xmpp:hashes:2' algo='sha3-256'>BgKI2gp2kNCRsARNvhFmw5kFf9BBo2pTbV2D8XHTMWI=</hash>"
             "<hash xmlns='urn:xmpp:hashes:2' algo='blake2b-256'>id4cnqqy9/ssfCkM4vYSkiXXrlE=</hash>"
@@ -1823,7 +1823,7 @@ void tst_QXmppMessage::testEncryptedFileSource()
         QByteArray xml(
             "<encrypted xmlns='urn:xmpp:esfs:0' cipher='urn:xmpp:ciphers:aes-256-cbc-pkcs7:0'>"
             "<key>SuRJ2agVm/pQbJQlPq/B23Xt1YOOJCcEGJA5HrcYOGQ=</key>"
-            "<iv>T8RDMBaiqn6Ci4Nw</iv>"
+            "<iv>T8RDMBaiqn6Ci4NwT8RDMA==</iv>"
             "<hash xmlns='urn:xmpp:hashes:2' algo='sha3-256'>BgKI2gp2kNCRsARNvhFmw5kFf9BBo2pTbV2D8XHTMWI=</hash>"
             "<hash xmlns='urn:xmpp:hashes:2' algo='blake2b-256'>id4cnqqy9/ssfCkM4vYSkiXXrlE=</hash>"
             "<sources xmlns='urn:xmpp:sfs:0'>"
@@ -1835,6 +1835,28 @@ void tst_QXmppMessage::testEncryptedFileSource()
         parsePacket(encryptedSource, xml);
         serializePacket(encryptedSource, xml);
     }
+
+    // keys and IVs that do not fit the cipher
+    const auto parsesWith = [](QStringView cipher, QStringView key, QStringView iv) {
+        const auto xml = u"<encrypted xmlns='urn:xmpp:esfs:0' cipher='urn:xmpp:ciphers:%1:0'>"
+                         u"<key>%2</key><iv>%3</iv><sources xmlns='urn:xmpp:sfs:0'/></encrypted>"_s
+                             .arg(cipher, key, iv);
+        return QXmppEncryptedFileSource().parse(xmlToDom(xml.toUtf8()));
+    };
+    const auto key16 = u"SuRJ2agVm/pQbJQlPq/B2w=="_s;
+    const auto key32 = u"SuRJ2agVm/pQbJQlPq/B23Xt1YOOJCcEGJA5HrcYOGQ="_s;
+    const auto iv12 = u"T8RDMBaiqn6Ci4Nw"_s;
+    const auto iv16 = u"T8RDMBaiqn6Ci4NwT8RDMA=="_s;
+    QVERIFY(parsesWith(u"aes-128-gcm-nopadding", key16, iv12));
+    QVERIFY(!parsesWith(u"aes-128-gcm-nopadding", key32, iv12));
+    QVERIFY(parsesWith(u"aes-256-gcm-nopadding", key32, iv12));
+    QVERIFY(!parsesWith(u"aes-256-gcm-nopadding", key16, iv12));
+    QVERIFY(!parsesWith(u"aes-256-gcm-nopadding", key32, {}));
+    QVERIFY(parsesWith(u"aes-256-cbc-pkcs7", key32, iv16));
+    // QXmpp up to 1.17 sent 32 bytes
+    QVERIFY(parsesWith(u"aes-256-cbc-pkcs7", key32, key32));
+    QVERIFY(!parsesWith(u"aes-256-cbc-pkcs7", key32, iv12));
+    QVERIFY(!parsesWith(u"aes-256-cbc-pkcs7", key16, iv16));
 }
 
 void tst_QXmppMessage::mucOccupantId()

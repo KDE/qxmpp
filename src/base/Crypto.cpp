@@ -50,10 +50,27 @@ static bool isCbc(Cipher cipher)
     return cipher == Aes256CbcPkcs7;
 }
 
+// Whether key and IV fit the cipher, so OpenSSL does not read beyond them. QXmpp up to 1.17 sent
+// 32 bytes as the IV of AES-CBC, of which only the first 16 are used.
+static bool validKeyAndIv(const EVP_CIPHER *cipher, const QByteArray &key, const QByteArray &iv)
+{
+    if (key.size() != EVP_CIPHER_key_length(cipher)) {
+        return false;
+    }
+    if (EVP_CIPHER_mode(cipher) == EVP_CIPH_GCM_MODE) {
+        return !iv.isEmpty();
+    }
+    return iv.size() >= EVP_CIPHER_iv_length(cipher);
+}
+
 static QByteArray aesProcess(const QByteArray &data, const QByteArray &key, const QByteArray &iv,
                              const EVP_CIPHER *cipher, bool encrypt, bool padding)
 {
     ErrorQueueGuard errorQueueGuard;
+
+    if (!validKeyAndIv(cipher, key, iv)) {
+        return {};
+    }
 
     auto *ctx = EVP_CIPHER_CTX_new();
     if (!ctx) {
@@ -103,6 +120,10 @@ QByteArray aesGcmEncrypt(const QByteArray &data, const QByteArray &key, const QB
     }
 
     const auto *evp = key.size() == 16 ? EVP_aes_128_gcm() : EVP_aes_256_gcm();
+    if (!validKeyAndIv(evp, key, iv)) {
+        EVP_CIPHER_CTX_free(ctx);
+        return {};
+    }
 
     if (EVP_EncryptInit_ex(ctx, evp, nullptr, nullptr, nullptr) != 1) {
         EVP_CIPHER_CTX_free(ctx);
@@ -151,6 +172,10 @@ QByteArray aesGcmDecrypt(const QByteArray &data, const QByteArray &key, const QB
     }
 
     const auto *evp = key.size() == 16 ? EVP_aes_128_gcm() : EVP_aes_256_gcm();
+    if (!validKeyAndIv(evp, key, iv)) {
+        EVP_CIPHER_CTX_free(ctx);
+        return {};
+    }
 
     if (EVP_DecryptInit_ex(ctx, evp, nullptr, nullptr, nullptr) != 1) {
         EVP_CIPHER_CTX_free(ctx);
@@ -330,6 +355,12 @@ CipherContext::CipherContext(Cipher cipher, Direction direction, const QByteArra
     const auto *evp = evpCipher(cipher);
     const int enc = direction == Encrypt ? 1 : 0;
 
+    if (!validKeyAndIv(evp, key, iv)) {
+        EVP_CIPHER_CTX_free(m_ctx);
+        m_ctx = nullptr;
+        return;
+    }
+
     if (isGcm(cipher)) {
         if (EVP_CipherInit_ex(m_ctx, evp, nullptr, nullptr, nullptr, enc) != 1) {
             EVP_CIPHER_CTX_free(m_ctx);
@@ -417,12 +448,9 @@ QByteArray CipherContext::finalize()
     return output;
 }
 
-bool CipherContext::validKeyLength(int length) const
+bool CipherContext::isValid() const
 {
-    if (!m_ctx) {
-        return false;
-    }
-    return length == EVP_CIPHER_CTX_key_length(m_ctx);
+    return m_ctx != nullptr;
 }
 
 // SecureByteArray

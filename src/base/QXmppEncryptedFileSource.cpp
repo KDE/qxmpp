@@ -152,6 +152,21 @@ void QXmppEncryptedFileSource::setHttpSources(const QList<QXmppHttpFileSource> &
     d->httpSources = newHttpSources;
 }
 
+// Whether the key and IV can be used with the cipher. QXmpp up to 1.17 sent 32 bytes as the IV of
+// AES-CBC, of which only the first 16 are used.
+static bool hasValidKeyAndIv(Cipher cipher, const QByteArray &key, const QByteArray &iv)
+{
+    switch (cipher) {
+    case Aes128GcmNoPad:
+        return key.size() == 16 && !iv.isEmpty();
+    case Aes256GcmNoPad:
+        return key.size() == 32 && !iv.isEmpty();
+    case Aes256CbcPkcs7:
+        return key.size() == 32 && iv.size() >= 16;
+    }
+    return false;
+}
+
 bool QXmppEncryptedFileSource::parse(const QDomElement &el)
 {
     if (auto parsedCipher = Enums::fromString<Cipher>(el.attribute(u"cipher"_s))) {
@@ -177,6 +192,9 @@ bool QXmppEncryptedFileSource::parse(const QDomElement &el)
     if (auto data = parseBase64(ivEl.text())) {
         d->iv = std::move(*data);
     } else {
+        return false;
+    }
+    if (!hasValidKeyAndIv(d->cipher, d->key, d->iv)) {
         return false;
     }
     d->hashes = parseChildElements<QList<QXmppHash>>(el);

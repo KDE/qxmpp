@@ -5,6 +5,7 @@
 #include "QXmppFileEncryption.h"
 
 #include "Crypto.h"
+#include "StringLiterals.h"
 
 #include <QByteArray>
 
@@ -42,6 +43,10 @@ QByteArray process(const QByteArray &data, QXmpp::Cipher cipherConfig, Direction
     switch (cipherConfig) {
     case Aes128GcmNoPad:
     case Aes256GcmNoPad:
+        // the AES variant is chosen by the size of the key
+        if (std::size_t(key.size()) != keySize(cipherConfig)) {
+            return {};
+        }
         return direction == Encode
             ? aesGcmEncrypt(data, key, iv)
             : aesGcmDecrypt(data, key, iv);
@@ -89,8 +94,6 @@ EncryptionDevice::EncryptionDevice(std::unique_ptr<QIODevice> input,
     Q_ASSERT(m_outputBuffer.empty());
 
     setOpenMode(m_input->openMode() & QIODevice::ReadOnly);
-
-    Q_ASSERT(m_cipher->validKeyLength(int(key.length())));
 }
 
 EncryptionDevice::~EncryptionDevice() = default;
@@ -126,6 +129,11 @@ qint64 EncryptionDevice::size() const
 
 qint64 EncryptionDevice::readData(char *data, qint64 len)
 {
+    if (!m_cipher->isValid()) {
+        setErrorString(u"Invalid key or IV for encryption"_s);
+        return -1;
+    }
+
     auto requestedLen = len;
     qint64 read = 0;
 
@@ -202,8 +210,6 @@ DecryptionDevice::DecryptionDevice(std::unique_ptr<QIODevice> input,
     Q_ASSERT(m_outputBuffer.empty());
 
     setOpenMode(m_output->openMode() & QIODevice::WriteOnly);
-
-    Q_ASSERT(m_cipher->validKeyLength(int(key.length())));
 }
 
 DecryptionDevice::~DecryptionDevice() = default;
@@ -236,8 +242,16 @@ qint64 DecryptionDevice::readData(char *, qint64)
 
 qint64 DecryptionDevice::writeData(const char *data, qint64 len)
 {
+    if (!m_cipher->isValid()) {
+        setErrorString(u"Invalid key or IV for decryption"_s);
+        return -1;
+    }
+
     auto decrypted = m_cipher->update(QByteArray(data, len));
-    m_output->write(decrypted.constData(), decrypted.size());
+    if (m_output->write(decrypted.constData(), decrypted.size()) != decrypted.size()) {
+        setErrorString(m_output->errorString());
+        return -1;
+    }
     return len;
 }
 

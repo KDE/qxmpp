@@ -89,7 +89,8 @@ public:
 
     QByteArray update(const QByteArray &data);
     QByteArray finalize();
-    bool validKeyLength(int length) const;
+    // false if the key or IV do not fit the cipher or OpenSSL failed
+    bool isValid() const;
 
 private:
     evp_cipher_ctx_st *m_ctx = nullptr;
