@@ -1438,6 +1438,8 @@ void tst_QXmppCallInviteManager::testHandleMessageLeft()
 using namespace QXmpp::Private;
 using Error = QXmppStanza::Error;
 
+struct CallTestSetup;
+
 class tst_QXmppCallManager : public QObject
 {
     Q_OBJECT
@@ -1453,6 +1455,9 @@ private:
     Q_SLOT void testAddVideo();
     Q_SLOT void testRtcpCertificateMismatch();
     Q_SLOT void testVideoCertificateMismatch();
+    Q_SLOT void testDestroyAfterStreamRemoval();
+
+    void startVideoCall(std::unique_ptr<CallTestSetup> &setup, quint16 port);
 };
 
 void tst_QXmppCallManager::initTestCase()
@@ -1867,7 +1872,8 @@ void tst_QXmppCallManager::testRtcpCertificateMismatch()
     QTRY_COMPARE(s.receiverCall->state(), QXmppCall::FinishedState);
 }
 
-void tst_QXmppCallManager::testVideoCertificateMismatch()
+// Starts a call with a video stream added by the sender. There is no video stream on failure or skip.
+void tst_QXmppCallManager::startVideoCall(std::unique_ptr<CallTestSetup> &setup, quint16 port)
 {
     if (!qEnvironmentVariableIsEmpty("QXMPP_TESTS_SKIP_CALL_MANAGER")) {
         QSKIP("Skipping because 'QXMPP_TESTS_SKIP_CALL_MANAGER' was set.");
@@ -1876,7 +1882,8 @@ void tst_QXmppCallManager::testVideoCertificateMismatch()
         QSKIP("GStreamer DTLS-SRTP elements not available (install gstreamer-bad plugins)");
     }
 
-    CallTestSetup s(12007);
+    setup = std::make_unique<CallTestSetup>(port);
+    auto &s = *setup;
     QVERIFY(s.isReady());
 
     s.senderCall = s.senderManager->call(s.receiver.configuration().jid());
@@ -1891,19 +1898,45 @@ void tst_QXmppCallManager::testVideoCertificateMismatch()
     s.senderCall->d->videoSupported = true;
     s.senderCall->addVideo();
     QVERIFY(s.senderCall->videoStream());
+}
 
-    auto *stream = s.senderCall->videoStream()->d;
+void tst_QXmppCallManager::testVideoCertificateMismatch()
+{
+    std::unique_ptr<CallTestSetup> s;
+    startVideoCall(s, 12007);
+    if (!s || !s->senderCall || !s->senderCall->videoStream()) {
+        return;
+    }
+
+    auto *stream = s->senderCall->videoStream()->d;
+    GstElementPtr sendBin = GST_ELEMENT(gst_object_ref(stream->iceSendBin));
     stream->onPeerCertificateReceived("wrong RTP certificate");
     stream->onPeerCertificateReceived("wrong RTCP certificate");
 
-    QVERIFY(!s.senderCall->videoStream());
-    QVERIFY(s.senderCall->audioStream());
-    QCOMPARE(s.senderCall->state(), QXmppCall::ActiveState);
-    QVERIFY(!s.senderCall->error().has_value());
+    QVERIFY(!s->senderCall->videoStream());
+    QVERIFY(s->senderCall->audioStream());
+    QCOMPARE(s->senderCall->state(), QXmppCall::ActiveState);
+    QVERIFY(!s->senderCall->error().has_value());
+    QTRY_COMPARE(GST_STATE(sendBin.get()), GST_STATE_NULL);
 
-    s.senderCall->hangUp();
-    QTRY_COMPARE(s.senderCall->state(), QXmppCall::FinishedState);
-    QTRY_COMPARE(s.receiverCall->state(), QXmppCall::FinishedState);
+    s->senderCall->hangUp();
+    QTRY_COMPARE(s->senderCall->state(), QXmppCall::FinishedState);
+    QTRY_COMPARE(s->receiverCall->state(), QXmppCall::FinishedState);
+}
+
+void tst_QXmppCallManager::testDestroyAfterStreamRemoval()
+{
+    std::unique_ptr<CallTestSetup> s;
+    startVideoCall(s, 12008);
+    if (!s || !s->senderCall || !s->senderCall->videoStream()) {
+        return;
+    }
+
+    s->senderCall->videoStream()->d->onPeerCertificateReceived("wrong certificate");
+    QVERIFY(!s->senderCall->videoStream());
+
+    // the stream is still waiting for deleteLater()
+    s->senderCall.reset();
 }
 
 #endif  // WITH_GSTREAMER

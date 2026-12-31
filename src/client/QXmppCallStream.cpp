@@ -236,6 +236,13 @@ QXmppCallStreamPrivate::QXmppCallStreamPrivate(QXmppCallStream *parent, GstEleme
 
 QXmppCallStreamPrivate::~QXmppCallStreamPrivate()
 {
+    // gst_bin_remove() doesn't stop the elements
+    for (auto *bin : { encoderBin, decoderBin, iceSendBin, iceReceiveBin }) {
+        if (bin) {
+            gst_element_set_locked_state(bin, true);
+            gst_element_set_state(bin, GST_STATE_NULL);
+        }
+    }
     connection->close();
 
     // Remove elements from pipeline
