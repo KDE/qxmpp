@@ -67,6 +67,23 @@ struct History {
 };
 
 /*!
+    \struct QXmpp::Muc::Registration
+    \inmodule QXmpp
+    \inheaderfile QXmppMucManagerV2.h
+
+    \brief Registration of the user with a \xep{0045}{Multi-User Chat} room.
+
+    \sa QXmpp::Muc::Room::requestRegistration()
+    \since QXmpp 1.18
+*/
+struct Registration {
+    /*! Whether the user is already registered. */
+    bool isRegistered = false;
+    /*! Form for registering or changing the registration, not all rooms send it to registered users. */
+    std::optional<QXmppDataForm> form = {};
+};
+
+/*!
     \struct QXmpp::Muc::Service
     \inmodule QXmpp
     \inheaderfile QXmppMucManagerV2.h
@@ -404,8 +421,9 @@ public:
     QXmppTask<QXmpp::Result<QList<QXmpp::Muc::Item>>> requestAffiliationList(QXmpp::Muc::Affiliation affiliation) const;
     QXmppTask<QXmpp::Result<QList<QXmpp::Muc::Item>>> requestRoleList(QXmpp::Muc::Role role) const;
     QXmppTask<QXmpp::Result<QString>> requestReservedNickname() const;
-    QXmppTask<QXmpp::Result<QXmppDataForm>> requestRegistrationForm() const;
+    QXmppTask<QXmpp::Result<Registration>> requestRegistration() const;
     QXmppTask<QXmpp::Result<>> submitRegistration(const QXmppDataForm &form) const;
+    QXmppTask<QXmpp::Result<>> removeRegistration() const;
 
     QXmppTask<QXmpp::Result<>> requestVoice() const;
     QXmppTask<QXmpp::Result<>> approveVoiceRequest(const QXmpp::Muc::VoiceRequest &request) const;

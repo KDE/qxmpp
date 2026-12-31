@@ -52,6 +52,7 @@ struct MucOwnerQuery {
 struct MucRegisterQuery {
     std::optional<QXmppDataForm> form;
     bool isRegistered = false;
+    bool remove = false;
 
     static constexpr std::tuple XmlTag = { u"query", ns_register };
     static std::optional<MucRegisterQuery> fromDom(const QDomElement &el);

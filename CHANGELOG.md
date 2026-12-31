@@ -187,6 +187,7 @@ Breaking changes:
  - HttpUploadManager: Add `watchServices()`; deprecate `services()`, `servicesChanged()`, `support()` and `supportChanged()`; uploads wait for a running service discovery (@lnj, !881)
  - MixManager: Add `watchServices()`; deprecate `services()` and `servicesChanged()` (@lnj, !881)
  - MucManager: Add `room()` returning a handle of any room and `QXmpp::Muc::Room::join()`, `waitForJoined()` and `requestRoomInfo()`, e.g. for previews of rooms that are not joined; `joinRoom()` and `findRoom()` have been removed (@lnj, !909)
+ - MucManager: Add `QXmpp::Muc::Room::requestRegistration()` telling whether the user is registered, replacing `requestRegistrationForm()`, and `removeRegistration()`; the reserved nickname is no longer cached (@lnj, !909)
  - MucManager: Add `createRoom()` with a `QXmpp::Muc::RoomConfig` creating, configuring and joining a room at once (@lnj, !909)
  - MucManager: Add `QXmpp::Muc::Room::watchConfig()` and `watchAvatar()`, which watch as long as the returned object exists; remove `setWatchRoomConfig()`, `setWatchAvatar()` and the parameter of `requestRoomConfig()` (@lnj, !909)
  - MucManager: Add `watchServices()`; deprecate `mucServices()`, `mucServiceInfos()` and `mucServicesLoaded()` (@lnj, !881)

@@ -312,12 +312,13 @@ std::optional<MucRegisterQuery> MucRegisterQuery::fromDom(const QDomElement &el)
     MucRegisterQuery q;
     q.form = parseOptionalChildElement<QXmppDataForm>(el);
     q.isRegistered = !el.firstChildElement(u"registered"_s).isNull();
+    q.remove = !el.firstChildElement(u"remove"_s).isNull();
     return q;
 }
 
 void MucRegisterQuery::toXml(QXmlStreamWriter *writer) const
 {
-    XmlWriter(writer).write(Element { Tag { u"query", ns_register }, form });
+    XmlWriter(writer).write(Element { Tag { u"query", ns_register }, OptionalContent { remove, Element { u"remove" } }, form });
 }
 
 std::optional<MucUniqueQuery> MucUniqueQuery::fromDom(const QDomElement &el)

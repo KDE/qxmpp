@@ -799,7 +799,7 @@ static Result<QString> normalizeNickname(const Jid &roomJid, const QString &nick
     Before joining, the handle can be used to show a preview of the room via
     QXmpp::Muc::Room::requestRoomInfo(), and to retrieve the reserved nickname of the user or to
     register with the room via QXmpp::Muc::Room::requestReservedNickname() and
-    QXmpp::Muc::Room::requestRegistrationForm().
+    QXmpp::Muc::Room::requestRegistration().
 
     \section1 Rejoining rooms
 
@@ -4850,7 +4850,9 @@ QXmppTask<Result<QString>> Muc::Room::requestReservedNickname() const
     if (auto error = MucManagerPrivate::managerError(*m_data)) {
         co_return std::move(*error);
     }
-    auto result = co_await m_data->manager->d->disco()->info(m_data->roomJid, u"x-roomuser-item"_s, QXmppDiscoveryManager::CachePolicy::Strict).withContext(m_data->manager);
+    // not via the discovery manager: it would cache the result while the room is joined, but the
+    // room does not announce changes of the nickname
+    auto result = co_await m_data->manager->client()->sendIq(Iq::Get<QXmppDiscoInfo> { .to = m_data->jid, .payload = QXmppDiscoInfo(u"x-roomuser-item"_s) }).withContext(m_data->manager);
     if (auto *info = std::get_if<QXmppDiscoInfo>(&result)) {
         for (const auto &identity : info->identities()) {
             if (identity.category() == u"conference") {
@@ -4863,39 +4865,62 @@ QXmppTask<Result<QString>> Muc::Room::requestReservedNickname() const
 }
 
 /*!
+    Requests whether the user is registered with this room and the registration form
+    (\xep{0045}{Multi-User Chat} §7.10).
 
-    Requests the registration form for this room (XEP-0045 §7.10).
+    Registering reserves a nickname, and may make the user a member of the room, depending on the
+    service. This is also possible before joining the room.
 
-    Returns the data form that needs to be filled in and submitted via submitRegistration().
+    \sa submitRegistration(), removeRegistration(), requestReservedNickname()
+    \since QXmpp 1.18
 */
-QXmppTask<Result<QXmppDataForm>> Muc::Room::requestRegistrationForm() const
+QXmppTask<Result<Muc::Registration>> Muc::Room::requestRegistration() const
 {
     if (auto error = MucManagerPrivate::managerError(*m_data)) {
         co_return std::move(*error);
     }
     auto result = co_await m_data->manager->client()->sendIq(Iq::Get<MucRegisterQuery> { .to = m_data->jid }).withContext(m_data->manager);
-    if (auto *q = std::get_if<MucRegisterQuery>(&result)) {
-        if (q->form) {
-            co_return std::move(*q->form);
-        }
+    if (hasError(result)) {
+        co_return getError(std::move(result));
+    }
+    auto &query = getValue(result);
+    if (!query.form && !query.isRegistered) {
         co_return QXmppError { u"Server did not return a registration form."_s, Muc::Error::ProtocolViolation };
     }
-    co_return std::get<QXmppError>(std::move(result));
+    co_return Muc::Registration { .isRegistered = query.isRegistered, .form = std::move(query.form) };
 }
 
 /*!
+    Submits a filled-in registration form to the room (\xep{0045}{Multi-User Chat} §7.10).
 
-    Submits a filled-in registration form to the room (XEP-0045 §7.10).
-
-    The \a form should be the form returned by requestRegistrationForm(), filled in by the user,
-    with its type set to \c QXmppDataForm::Submit.
+    The \a form should be the form returned by requestRegistration(), filled in by the user. Its
+    type is set to QXmppDataForm::Submit.
 */
 QXmppTask<Result<>> Muc::Room::submitRegistration(const QXmppDataForm &form) const
 {
     if (auto error = MucManagerPrivate::managerError(*m_data)) {
         return makeReadyTask<Result<>>(std::move(*error));
     }
-    return m_data->manager->client()->sendIq(Iq::Set<MucRegisterQuery> { .to = m_data->jid, .payload = MucRegisterQuery { .form = form } });
+    auto submittedForm = form;
+    submittedForm.setType(QXmppDataForm::Submit);
+    return m_data->manager->client()->sendIq(Iq::Set<MucRegisterQuery> { .to = m_data->jid, .payload = MucRegisterQuery { .form = std::move(submittedForm) } });
+}
+
+/*!
+    Removes the registration of the user with the room, so that the nickname is no longer reserved
+    (\xep{0077}{In-Band Registration} §3.2).
+
+    Depending on the service, this also ends the membership.
+
+    \sa requestRegistration()
+    \since QXmpp 1.18
+*/
+QXmppTask<Result<>> Muc::Room::removeRegistration() const
+{
+    if (auto error = MucManagerPrivate::managerError(*m_data)) {
+        return makeReadyTask<Result<>>(std::move(*error));
+    }
+    return m_data->manager->client()->sendIq(Iq::Set<MucRegisterQuery> { .to = m_data->jid, .payload = MucRegisterQuery { .remove = true } });
 }
 
 /*!

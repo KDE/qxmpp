@@ -242,7 +242,7 @@ private:
     Q_SLOT void rejoinRequirementsError();
     Q_SLOT void requestReservedNickname();
     Q_SLOT void requestReservedNicknameNone();
-    Q_SLOT void requestRegistrationForm();
+    Q_SLOT void requestRegistration();
     Q_SLOT void submitRegistration();
 
     // Room creation and configuration
@@ -8005,6 +8005,15 @@ void tst_QXmppMuc::requestReservedNickname()
 
     QVERIFY(task.isFinished());
     QCOMPARE(expectFutureVariant<QString>(task), u"thirdwitch"_s);
+
+    // not cached, it changes e.g. by registering
+    task = room.requestReservedNickname();
+    test.ignore();
+    test.inject(u"<iq id='qx1' type='result' from='coven@chat.shakespeare.lit'>"
+                "<query xmlns='http://jabber.org/protocol/disco#info' node='x-roomuser-item'>"
+                "<identity category='conference' type='text' name='firstwitch'/>"
+                "</query></iq>"_s);
+    QCOMPARE(expectFutureVariant<QString>(task), u"firstwitch"_s);
 }
 
 void tst_QXmppMuc::requestReservedNicknameNone()
@@ -8030,7 +8039,7 @@ void tst_QXmppMuc::requestReservedNicknameNone()
     QCOMPARE(expectFutureVariant<QString>(task), QString());
 }
 
-void tst_QXmppMuc::requestRegistrationForm()
+void tst_QXmppMuc::requestRegistration()
 {
     TestClient test(true);
     test.configuration().setJid(u"hag66@shakespeare.lit/pda"_s);
@@ -8038,7 +8047,7 @@ void tst_QXmppMuc::requestRegistrationForm()
     auto *muc = test.addNewExtension<MucManager>();
 
     auto room = joinedRoom(test, muc);
-    auto task = room.requestRegistrationForm();
+    auto task = room.requestRegistration();
     QVERIFY(!task.isFinished());
     test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='get'>"
                 "<query xmlns='jabber:iq:register'/>"
@@ -8058,8 +8067,21 @@ void tst_QXmppMuc::requestRegistrationForm()
                 "</query></iq>"_s);
 
     QVERIFY(task.isFinished());
-    auto form = expectFutureVariant<QXmppDataForm>(task);
-    QCOMPARE(form.type(), QXmppDataForm::Form);
+    auto registration = expectFutureVariant<Muc::Registration>(task);
+    QVERIFY(registration.isRegistered);
+    QCOMPARE(registration.form->type(), QXmppDataForm::Form);
+
+    // the form is optional for registered users only
+    task = room.requestRegistration();
+    test.ignore();
+    test.inject(u"<iq id='qx1' type='result' from='coven@chat.shakespeare.lit'><query xmlns='jabber:iq:register'><registered/></query></iq>"_s);
+    registration = expectFutureVariant<Muc::Registration>(task);
+    QVERIFY(registration.isRegistered);
+    QVERIFY(!registration.form);
+    task = room.requestRegistration();
+    test.ignore();
+    test.inject(u"<iq id='qx1' type='result' from='coven@chat.shakespeare.lit'><query xmlns='jabber:iq:register'/></iq>"_s);
+    QCOMPARE(expectFutureVariant<QXmppError>(task).value<Muc::Error>(), Muc::Error::ProtocolViolation);
 }
 
 void tst_QXmppMuc::submitRegistration()
@@ -8072,7 +8094,7 @@ void tst_QXmppMuc::submitRegistration()
     auto room = joinedRoom(test, muc);
 
     QXmppDataForm form;
-    form.setType(QXmppDataForm::Submit);
+    form.setType(QXmppDataForm::Form);
     QXmppDataForm::Field formType;
     formType.setKey(u"FORM_TYPE"_s);
     formType.setType(QXmppDataForm::Field::HiddenField);
@@ -8095,6 +8117,11 @@ void tst_QXmppMuc::submitRegistration()
     test.inject(u"<iq id='qx1' type='result'/>"_s);
     QVERIFY(task.isFinished());
     expectVariant<QXmpp::Success>(task.result());
+
+    task = room.removeRegistration();
+    test.expect(u"<iq id='qx1' to='coven@chat.shakespeare.lit' type='set'><query xmlns='jabber:iq:register'><remove/></query></iq>"_s);
+    test.inject(u"<iq id='qx1' type='result'/>"_s);
+    expectFutureVariant<QXmpp::Success>(task);
 }
 
 void tst_QXmppMuc::occupantIdSupported()
@@ -8582,8 +8609,9 @@ void tst_QXmppMuc::handleSurvivesManager()
     check(room.waitForJoined(), NotJoined);
     check(room.requestRoomInfo(), ManagerUnavailable);
     check(room.requestReservedNickname(), ManagerUnavailable);
-    check(room.requestRegistrationForm(), ManagerUnavailable);
+    check(room.requestRegistration(), ManagerUnavailable);
     check(room.submitRegistration({}), ManagerUnavailable);
+    check(room.removeRegistration(), ManagerUnavailable);
     check(room.setSubject(u"Subject"_s), NotJoined);
     check(room.setNickname(u"a"_s), NotJoined);
     check(room.setPresence({}), NotJoined);
