@@ -84,6 +84,8 @@ public:
 
     QByteArray update(const QByteArray &data);
     QByteArray finalize();
+    // Whether the data decrypted so far ends with the AES-GCM authentication tag \a tag.
+    bool verifyGcmTag(const QByteArray &tag) const;
     bool validKeyLength(int length) const;
 
 private:

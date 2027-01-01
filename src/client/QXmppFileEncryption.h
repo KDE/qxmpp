@@ -68,6 +68,9 @@ public:
 private:
     Cipher m_cipherConfig;
     bool m_finished = false;
+    // End of the data written so far, not decrypted yet because it may be the authentication tag
+    // of AES-GCM, which newer versions append.
+    QByteArray m_pending;
     std::vector<char> m_outputBuffer;
     std::unique_ptr<QIODevice> m_output;
     std::unique_ptr<CipherContext> m_cipher;

@@ -6,8 +6,11 @@
 
 #include "Crypto.h"
 
+#include <algorithm>
+
 #include <QByteArray>
 
+#undef max
 #undef min
 
 using namespace QXmpp::Private::Crypto;
@@ -15,6 +18,7 @@ using namespace QXmpp::Private::Crypto;
 constexpr std::size_t AES128_BLOCK_SIZE = 128 / 8;
 constexpr std::size_t AES256_BLOCK_SIZE = 256 / 8;
 constexpr int GCM_IV_SIZE = 12;
+constexpr qsizetype GCM_TAG_SIZE = 16;
 
 namespace QXmpp::Private::Encryption {
 
@@ -232,9 +236,23 @@ qint64 DecryptionDevice::readData(char *, qint64)
     return 0;
 }
 
+static bool isGcm(QXmpp::Cipher cipher)
+{
+    return cipher == Aes128GcmNoPad || cipher == Aes256GcmNoPad;
+}
+
 qint64 DecryptionDevice::writeData(const char *data, qint64 len)
 {
-    auto decrypted = m_cipher->update(QByteArray(data, len));
+    QByteArray input(data, len);
+    if (isGcm(m_cipherConfig)) {
+        // the last bytes may be the authentication tag, this is only known in finish()
+        m_pending.append(input);
+        const auto size = std::max<qsizetype>(m_pending.size() - GCM_TAG_SIZE, 0);
+        input = m_pending.first(size);
+        m_pending.remove(0, size);
+    }
+
+    auto decrypted = m_cipher->update(input);
     m_output->write(decrypted.constData(), decrypted.size());
     return len;
 }
@@ -246,6 +264,15 @@ void DecryptionDevice::finish()
         return;
     }
     m_finished = true;
+
+    // QXmpp 1.18 and other clients append the authentication tag of AES-GCM (XEP-0448, XEP-0454),
+    // which is not part of the file. Files of older versions of QXmpp have no tag, their last
+    // bytes are data.
+    if (!m_pending.isEmpty() && !m_cipher->verifyGcmTag(m_pending)) {
+        auto decrypted = m_cipher->update(m_pending);
+        m_output->write(decrypted.constData(), decrypted.size());
+    }
+    m_pending.clear();
 
     auto finalized = m_cipher->finalize();
     if (!finalized.isEmpty()) {

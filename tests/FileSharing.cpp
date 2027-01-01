@@ -26,6 +26,7 @@
 #include "QXmppFileEncryption.h"
 
 #include <openssl/err.h>
+#include <openssl/evp.h>
 #endif
 
 #include "QXmppStreamInitiationIq_p.h"
@@ -723,8 +724,27 @@ private:
     Q_SLOT void paddingSize();
     Q_SLOT void deviceEncryptReadAfterEnd();
     Q_SLOT void deviceDecryptFinishTwice();
+    Q_SLOT void deviceDecryptGcmTag_data();
+    Q_SLOT void deviceDecryptGcmTag();
     Q_SLOT void errorQueueCleared();
 };
+
+// AES-256-GCM with the authentication tag appended, as sent by QXmpp 1.18 and other clients
+static QByteArray aesGcmEncryptWithTag(const QByteArray &data, const QByteArray &key, const QByteArray &iv)
+{
+    auto *ctx = EVP_CIPHER_CTX_new();
+    QByteArray output(data.size() + 16, Qt::Uninitialized);
+    int len = 0;
+    int finalLen = 0;
+    const bool success = EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr, nullptr) == 1 &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, int(iv.size()), nullptr) == 1 &&
+        EVP_EncryptInit_ex(ctx, nullptr, nullptr, reinterpret_cast<const unsigned char *>(key.constData()), reinterpret_cast<const unsigned char *>(iv.constData())) == 1 &&
+        EVP_EncryptUpdate(ctx, reinterpret_cast<unsigned char *>(output.data()), &len, reinterpret_cast<const unsigned char *>(data.constData()), int(data.size())) == 1 &&
+        EVP_EncryptFinal_ex(ctx, reinterpret_cast<unsigned char *>(output.data()) + len, &finalLen) == 1 &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, output.data() + len + finalLen) == 1;
+    EVP_CIPHER_CTX_free(ctx);
+    return success ? output : QByteArray();
+}
 
 void tst_QXmppFileEncryption::basic()
 {
@@ -869,6 +889,65 @@ void tst_QXmppFileEncryption::deviceDecryptFinishTwice()
     decDev.finish();
 
     QCOMPARE(decrypted, data);
+    QCOMPARE(ERR_peek_error(), 0UL);
+}
+
+void tst_QXmppFileEncryption::deviceDecryptGcmTag_data()
+{
+    QTest::addColumn<bool>("withTag");
+    QTest::addColumn<bool>("validTag");
+    QTest::addColumn<int>("dataSize");
+    QTest::addColumn<int>("chunkSize");
+
+    QTest::newRow("tag") << true << true << 1000 << 1000;
+    QTest::newRow("tag-chunks") << true << true << 1000 << 7;
+    QTest::newRow("tag-single-bytes") << true << true << 100 << 1;
+    QTest::newRow("tag-empty-file") << true << true << 0 << 16;
+    QTest::newRow("invalid-tag") << true << false << 1000 << 100;
+    QTest::newRow("no-tag") << false << false << 1000 << 100;
+    QTest::newRow("no-tag-short") << false << false << 10 << 3;
+}
+
+void tst_QXmppFileEncryption::deviceDecryptGcmTag()
+{
+    QFETCH(bool, withTag);
+    QFETCH(bool, validTag);
+    QFETCH(int, dataSize);
+    QFETCH(int, chunkSize);
+
+    QByteArray data(dataSize, Qt::Uninitialized);
+    for (int i = 0; i < dataSize; i++) {
+        data[i] = char(i * 7);
+    }
+    QByteArray key = "12345678901234567890123456789012";
+    QByteArray iv = "123456789012";
+
+    auto encrypted = withTag ? aesGcmEncryptWithTag(data, key, iv) : process(data, Aes256GcmNoPad, Encode, key, iv);
+    QCOMPARE(encrypted.size(), dataSize + (withTag ? 16 : 0));
+    if (withTag && !validTag) {
+        encrypted.back() ^= 1;
+    }
+
+    QByteArray decrypted;
+    auto buffer = std::make_unique<QBuffer>(&decrypted);
+    buffer->open(QIODevice::WriteOnly);
+
+    DecryptionDevice decDev(std::move(buffer), Aes256GcmNoPad, key, iv);
+    for (qsizetype i = 0; i < encrypted.size(); i += chunkSize) {
+        decDev.write(encrypted.mid(i, chunkSize));
+    }
+    decDev.close();
+
+    if (withTag && validTag) {
+        // the tag is removed
+        QCOMPARE(decrypted, data);
+    } else if (withTag) {
+        // handled as file without tag, so the hash does not match
+        QCOMPARE(decrypted.size(), dataSize + 16);
+        QCOMPARE(decrypted.first(dataSize), data);
+    } else {
+        QCOMPARE(decrypted, data);
+    }
     QCOMPARE(ERR_peek_error(), 0UL);
 }
 

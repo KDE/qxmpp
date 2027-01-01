@@ -416,6 +416,27 @@ QByteArray CipherContext::finalize()
     return output;
 }
 
+bool CipherContext::verifyGcmTag(const QByteArray &tag) const
+{
+    constexpr int GCM_TAG_SIZE = 16;
+    if (!m_ctx || !isGcm(m_cipher) || tag.size() != GCM_TAG_SIZE) {
+        return false;
+    }
+
+    ErrorQueueGuard errorQueueGuard;
+
+    // a copy, so the decryption can be continued if the tag does not match
+    auto *ctx = EVP_CIPHER_CTX_new();
+    // GCM does not output data on finalization
+    unsigned char unused[EVP_MAX_BLOCK_LENGTH];
+    int outLen = 0;
+    const bool valid = ctx && EVP_CIPHER_CTX_copy(ctx, m_ctx) == 1 &&
+        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, GCM_TAG_SIZE, const_cast<char *>(tag.constData())) == 1 &&
+        EVP_DecryptFinal_ex(ctx, unused, &outLen) == 1;
+    EVP_CIPHER_CTX_free(ctx);
+    return valid;
+}
+
 bool CipherContext::validKeyLength(int length) const
 {
     if (!m_ctx) {
